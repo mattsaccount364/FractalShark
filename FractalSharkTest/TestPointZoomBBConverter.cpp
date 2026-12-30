@@ -1,5 +1,5 @@
-#include "FeatureFinder.h"
-#include "FeatureSummary.h"
+#include "FeatureFinder/FeatureFinder.h"
+#include "FeatureFinder/FeatureSummary.h"
 #include "PointZoomBBConverter.h"
 #include "PrecisionCalculator.h"
 #include "ScopedMpir.h"
@@ -91,12 +91,12 @@ TEST(ResumedFeatureSummaryKeepsLinearAndSquaredRadiiSeparate)
 
 TEST(NRCheckpointPreviewZoomUsesIntrinsicRadiusWhenStepIsSmaller)
 {
-    DiagnosticState diag;
+    FeatureFinderDiagnostics diag;
     diag.valid = true;
-    diag.step_norm = HDRFloat<double>{0.0625};
+    diag.stepNorm = HDRFloat<double>{0.0625};
     diag.err = HDRFloat<double>{10000.0};
 
-    const std::string previewZoom = ComputeNRCheckpointPreviewZoom(diag, HighPrecision{0.5});
+    const std::string previewZoom = ComputeFeatureFinderCheckpointPreviewZoom(diag, HighPrecision{0.5});
     const std::string expected = FeatureSummary::ComputeZoomFactorForRadius(HighPrecision{0.5}).str();
 
     ASSERT_EQ(previewZoom, expected);
@@ -104,12 +104,12 @@ TEST(NRCheckpointPreviewZoomUsesIntrinsicRadiusWhenStepIsSmaller)
 
 TEST(NRCheckpointPreviewZoomUsesStepDistanceWhenLarger)
 {
-    DiagnosticState diag;
+    FeatureFinderDiagnostics diag;
     diag.valid = true;
-    diag.step_norm = HDRFloat<double>{1.0};
+    diag.stepNorm = HDRFloat<double>{1.0};
     diag.err = HDRFloat<double>{0.0001};
 
-    const std::string previewZoom = ComputeNRCheckpointPreviewZoom(diag, HighPrecision{0.25});
+    const std::string previewZoom = ComputeFeatureFinderCheckpointPreviewZoom(diag, HighPrecision{0.25});
     const std::string expected = FeatureSummary::ComputeZoomFactorForRadius(HighPrecision{1.0}).str();
 
     ASSERT_EQ(previewZoom, expected);
@@ -117,17 +117,18 @@ TEST(NRCheckpointPreviewZoomUsesStepDistanceWhenLarger)
 
 TEST(NRCheckpointPreviewZoomUnavailableForInvalidInputs)
 {
-    DiagnosticState diag;
+    FeatureFinderDiagnostics diag;
     diag.valid = true;
-    diag.step_norm = HDRFloat<double>{0.25};
+    diag.stepNorm = HDRFloat<double>{0.25};
 
-    ASSERT_EQ(ComputeNRCheckpointPreviewZoom(DiagnosticState{}, HighPrecision{0.5}), "unavailable");
+    ASSERT_EQ(ComputeFeatureFinderCheckpointPreviewZoom(FeatureFinderDiagnostics{}, HighPrecision{0.5}),
+              "unavailable");
 
-    diag.step_norm = HDRFloat<double>{0.0};
-    ASSERT_EQ(ComputeNRCheckpointPreviewZoom(diag, HighPrecision{0.5}), "unavailable");
+    diag.stepNorm = HDRFloat<double>{0.0};
+    ASSERT_EQ(ComputeFeatureFinderCheckpointPreviewZoom(diag, HighPrecision{0.5}), "unavailable");
 
-    diag.step_norm = HDRFloat<double>{0.25};
-    ASSERT_EQ(ComputeNRCheckpointPreviewZoom(diag, HighPrecision{0}), "unavailable");
+    diag.stepNorm = HDRFloat<double>{0.25};
+    ASSERT_EQ(ComputeFeatureFinderCheckpointPreviewZoom(diag, HighPrecision{0}), "unavailable");
 }
 
 TEST(BoundingBoxConstruction)

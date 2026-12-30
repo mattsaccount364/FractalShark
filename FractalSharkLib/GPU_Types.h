@@ -174,9 +174,7 @@ template <typename IterType, typename Type, PerturbExtras PExtras> class GPUPert
 
 template <typename IterType, class T, class SubType> class GPU_LAReference;
 
-namespace OrbitStorage::Blocks {
-class Upload;
-}
+class RefOrbitGpuBlockUpload;
 
 struct PerturbResultsCollection {
 private:
@@ -207,8 +205,8 @@ public:
     template <typename IterType, typename Type, PerturbExtras PExtras>
     GPUPerturbSingleResults<IterType, Type, PExtras> *GetPtr2();
 
-    void SetOrbitBlocks(size_t generation, std::unique_ptr<OrbitStorage::Blocks::Upload> orbit);
-    const OrbitStorage::Blocks::Upload *GetBlocks() const;
+    void SetOrbitBlocks(size_t generation, std::unique_ptr<RefOrbitGpuBlockUpload> orbit);
+    const RefOrbitGpuBlockUpload *GetBlocks() const;
     size_t GetHostGenerationNumber1() const;
     size_t GetHostGenerationNumber2() const;
     size_t GetHostLaGenerationNumber1() const;

@@ -9,7 +9,7 @@
 #include <type_traits>
 
 namespace HpShark {
-struct NewtonWindow;
+struct FeatureFinderWindow;
 }
 
 namespace HpShark::DirectConvolution {
@@ -22,11 +22,11 @@ constexpr int Threads = 256;
 constexpr int Warps = Threads / Warp;
 
 // Newton updates the two components of Z and its complex derivative.
-constexpr int NewtonComponents = 4;
+constexpr int FeatureFinderComponents = 4;
 // The staged Newton kernel dedicates whole blocks to X^2 - Y^2, 2XY and
 // the four signed products in 2 Z D. Each role only needs two inputs.
-enum class NewtonRole : int { Real, Imag, XU, YV, XV, YU, Count };
-constexpr int NewtonRoles = int(NewtonRole::Count);
+enum class FeatureFinderRole : int { Real, Imag, XU, YV, XV, YU, Count };
+constexpr int FeatureFinderRoles = int(FeatureFinderRole::Count);
 
 CUDA_CRAP_BOTH constexpr int
 ColumnCount(int active)
@@ -66,19 +66,19 @@ Stripe(int block, int blocks, int warp)
 // A device can have an uneven number of blocks per role. Interleaving
 // roles assigns the remainder to the first roles without dropping columns.
 CUDA_CRAP_BOTH constexpr ColumnStripe
-NewtonStripe(int block, int blocks, int warp)
+FeatureFinderStripe(int block, int blocks, int warp)
 {
-    const int role = block % NewtonRoles;
-    const int roleBlocks = (blocks + NewtonRoles - 1 - role) / NewtonRoles;
-    return Stripe<1>(block / NewtonRoles, roleBlocks, warp);
+    const int role = block % FeatureFinderRoles;
+    const int roleBlocks = (blocks + FeatureFinderRoles - 1 - role) / FeatureFinderRoles;
+    return Stripe<1>(block / FeatureFinderRoles, roleBlocks, warp);
 }
 
 constexpr int
-StagedNewtonBlocks(int active, int capacity)
+StagedFeatureFinderBlocks(int active, int capacity)
 {
     const int perRole = (ColumnCount(active) + Warps - 1) / Warps;
-    const int blocks = std::min(capacity, NewtonRoles * perRole);
-    return blocks >= NewtonRoles ? blocks : 0;
+    const int blocks = std::min(capacity, FeatureFinderRoles * perRole);
+    return blocks >= FeatureFinderRoles ? blocks : 0;
 }
 
 // A render warp produces both components. Newton needs four warps per
@@ -86,11 +86,12 @@ StagedNewtonBlocks(int active, int capacity)
 constexpr int
 ResidentBlocks(int active, ReferenceConsumer consumer, int capacity)
 {
-    const bool newton = consumer == ReferenceConsumer::Newton;
-    const int work = ColumnCount(active) * (newton ? NewtonComponents : 1);
+    const bool newton = consumer == ReferenceConsumer::FeatureFinder;
+    const int work = ColumnCount(active) * (newton ? FeatureFinderComponents : 1);
     const int blocks = std::min(capacity, (work + Warps - 1) / Warps);
     if (newton)
-        return blocks >= NewtonComponents && blocks * Threads >= active + AlignmentWords ? blocks : 0;
+        return blocks >= FeatureFinderComponents && blocks * Threads >= active + AlignmentWords ? blocks
+                                                                                                : 0;
     return blocks >= 2 ? blocks : 0; // one carry block per component
 }
 
@@ -107,14 +108,14 @@ struct Policy {
         uint32_t ExtraWordNs;
     };
     static constexpr Rate Render{2240, 16};
-    static constexpr Rate Newton{2176, 48};
+    static constexpr Rate FeatureFinder{2176, 48};
 
     static constexpr OrbitProduct
     Select(ReferenceConsumer consumer, uint32_t active, uint64_t remaining, OrbitTables tables)
     {
         if (active < MinimumEffectiveLimbs(MinSupportedLimbCount) || active > MaxActive)
             return OrbitProduct::Transform;
-        const auto rate = consumer == ReferenceConsumer::Newton ? Newton : Render;
+        const auto rate = consumer == ReferenceConsumer::FeatureFinder ? FeatureFinder : Render;
         if (active <= rate.SustainedWords)
             return OrbitProduct::Complete;
         // The call may be a resumed solve. Never multiply a 64-bit
@@ -127,8 +128,8 @@ struct Policy {
 };
 
 template <class P>
-using Endpoint =
-    std::conditional_t<P::EnableNewtonRaphson, HpSharkNewtonResults<P>, HpSharkReferenceResults<P>>;
+using Endpoint = std::
+    conditional_t<P::EnableFeatureFinder, HpSharkFeatureFinderResults<P>, HpSharkReferenceResults<P>>;
 
 // Typed host interface for the two independent cooperative loops.
 // Exponent separation stays inside the original launch. Only completed
@@ -161,14 +162,14 @@ public:
     size_t Capture(uint64_t count, CaptureWindow *output);
 
     // Separate cooperative launch shape for the observed Newton specialization.
-    static Plan SelectAdaptiveNewton(uint32_t active)
-    requires(P::EnableNewtonRaphson);
-    void AdvanceAdaptiveNewton(uint32_t count, NewtonWindow window)
-    requires(P::EnableNewtonRaphson);
+    static Plan SelectAdaptiveFeatureFinder(uint32_t active)
+    requires(P::EnableFeatureFinder);
+    void AdvanceAdaptiveFeatureFinder(uint32_t count, FeatureFinderWindow window)
+    requires(P::EnableFeatureFinder);
 
     // Only explicit Newton comparisons use the staged kernel.
-    static Plan SelectStagedNewton(uint32_t active)
-    requires(P::EnableNewtonRaphson);
+    static Plan SelectStagedFeatureFinder(uint32_t active)
+    requires(P::EnableFeatureFinder);
     Session(const HpShark::LaunchParams &launch,
             typename P::Float radius,
             const HpSharkFloat<P> &x,
@@ -184,7 +185,7 @@ public:
     // wrapper visible to the caller so only unconstrained methods cross the CUDA boundary.
     void
     InvokeRenderChunk(uint64_t count)
-    requires(!P::EnableNewtonRaphson)
+    requires(!P::EnableFeatureFinder)
     {
         if (!Advance(count) && GetResults().PeriodicityStatus == PeriodicityResult::Continue)
             throw FractalShark::FractalSharkSeriousException("Column render failed to advance");

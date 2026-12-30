@@ -6,7 +6,7 @@
 
 namespace FractalShark {
 class PointZoomBBConverter;
-struct OrbitProgressSink;
+struct RefOrbitProgressSink;
 
 namespace Formula {
 CudaDblflt<MattDblflt> ProjectPair(const HighPrecision &value, HighPrecision &scratch);
@@ -16,7 +16,7 @@ struct OrbitRequest {
     uint64_t Limit;
     uint64_t OverrideBits;
     AddPointOptions Storage;
-    const OrbitProgressSink *Progress;
+    const RefOrbitProgressSink *Progress;
 };
 
 // Borrowed until the next update. Samples include the initial value, so

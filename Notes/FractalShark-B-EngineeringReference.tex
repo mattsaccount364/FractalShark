@@ -98,29 +98,39 @@ GPU generation uses the fused \code{HpSharkFloat} recurrence. On the
 CPU, fixed and dynamic MT9 illustrate how a single product engine can
 support two precision policies.
 
-\code{ReturnMapDriver.h} feeds the CPU stopping tests and storage
-builder from one checked pair per row for every Adaptive selection
-in \cref{sec:ref-orbit-return-maps}. \code{AdaptiveReturnMap.cpp}
-owns the trajectory, return candidates and local recovery.
-\code{HybridTrajectory.h} selects a recurrence
-and restores batches. \code{HybridCapture.h} owns device capture
-and prefix lookup. \code{ReturnMapArithmetic.h} supplies arithmetic
-bounds. \code{HybridPolynomial.h} trains CPU polynomials, and
-\code{HybridInterpolation.cpp} verifies sparse endpoint jumps.
-\code{RefOrbitCalc.cpp} owns the provisional result and any restart.
-For Feature Finder, \code{NewtonAdaptive.cpp} owns the adaptive
-Newton and Halley loop and its ordinary validation pass. Both use
-\code{SelectAdaptiveBackend} to resolve an automatic request or
-keep a manually selected engine.
-\code{NewtonAdaptiveTrajectory.cpp} advances CPU and GPU stages
+In the \code{RefOrbit} folder, \code{RefOrbitCalc.cpp} owns the
+provisional result and any restart. Its \code{GenerateAdaptiveRefOrbit}
+function passes each checked pair to the CPU stopping tests and the
+storage builder (\cref{sec:ref-orbit-return-maps}).
+\code{RefOrbitAdaptiveGenerator} coordinates the trajectory, return
+candidates and local recovery. \code{RefOrbitAdaptiveTrajectory.h}
+selects a recurrence and restores batches. \code{RefOrbitAdaptiveCapture.h}
+handles device capture and prefix lookup. \code{RefOrbitAdaptivePolynomial.h}
+trains CPU polynomials, and \code{RefOrbitAdaptiveInterpolation.cpp}
+verifies sparse endpoint jumps.
+
+In the \code{FeatureFinder} folder, \code{FeatureFinderAdaptive.h}
+exposes the refinement and checkpoint inspection operations.
+\code{RefineAdaptiveCandidate} coordinates the Newton and Halley corrections
+and the independent validation pass. Both use
+\code{SelectFeatureFinderAdaptiveBackend} to resolve an automatic
+request or keep a manually selected engine.
+\code{FeatureFinderAdaptiveTrajectory.cpp} advances CPU and GPU stages
 through the observed forms of the endpoint evaluators.
-\code{NewtonAdaptiveMath.h} carries three error disks.
-\code{NewtonAdaptiveMaps.cpp} fits, checks and chains jumps.
-\code{NewtonAdaptiveCheckpoint.cpp} stores the partial trajectory
+\code{FeatureFinderDerivativeMath.h} carries three error disks.
+\code{FeatureFinderAdaptive\allowbreak Maps.cpp} fits, checks and chains jumps.
+\code{FeatureFinderAdaptiveCheckpoint.cpp} stores the partial trajectory
 and rollback state. Only the \code{FractalSharkTest} target builds
-\code{NewtonCertificate.cpp}. Its integer enclosures check solver
+\code{FeatureFinderCertificate.cpp}. Its integer enclosures check solver
 outputs independently of the runtime validation pass
 (\cref{sec:newton-return-maps,subsec:proof-return-newton}).
+
+The \code{ReturnMap} folder supplies both algorithms with bounded
+complex arithmetic, outward error estimates and file-backed scratch
+storage. \code{ScopedMpirComplex} restores each operand's allocation
+precision before releasing its limbs. The reference generator checks
+the published renderer samples. Feature Finder also propagates the
+slope and curvature bounds required for a correction.
 
 \emph{Products and storage.}
 \code{RefOrbit\allowbreak Karatsuba\allowbreak ProductsT<\allowbreak DynamicPrecision>}
@@ -128,7 +138,7 @@ owns eight persistent workers, operand snapshots, and buffers for
 exact integer assembly (\cref{subsec:ref-orbit-mt9}). Both compile-time
 specializations allocate maximum capacity once. After joining the
 preceding batch, the dynamic version publishes the active limb lengths
-for the next batch. \code{RefOrbitRawPrecisionGuard} clips the state
+for the next batch. \code{RefOrbitStatePrecision} clips the state
 explicitly and restores the allocation precision before destruction.
 The guard, schedule, workers, and all MPIR objects must finish their
 lifetimes within the caller's allocator scope, before shutdown of the
@@ -328,7 +338,7 @@ controls the precision of the per-pixel inner loop.
 
 The \code{PerturbExtras} argument to \code{PerturbationResults}
 determines which auxiliary fields a physical entry can carry.
-\code{OrbitStorage::Layout} maps rendering choices to entry types
+\code{RefOrbitStorageLayout} maps rendering choices to entry types
 once at dispatch (\cref{subsec:orbit-storage}).
 \begin{itemize}
   \item \code{Disable} supplies a plain coordinate pair. Uncompressed
@@ -340,13 +350,14 @@ once at dispatch (\cref{subsec:orbit-storage}).
   \item \code{MaxCompression} supplies index and rebase information
         for Imagina interchange (\cref{subsec:imagina-format}).
 \end{itemize}
-The shared method catalog in \code{OrbitStorage.h} defines the
-interactive names and command-line keys. Each method has a matching
-\code{OrbitStorage} header. A builder consumes published samples,
-a reader can inspect a growing result, and a cursor retains the
-state for consecutive reads. CPU and CUDA specialization keeps
+The shared method catalog in \code{RefOrbitStorage.h} defines the
+interactive names and command-line keys. \code{RefOrbitStorageBuilder}
+consumes published samples while \code{RefOrbitStorageReader} can inspect
+a growing result. \code{RefOrbitVectorCursor.h} supplies consecutive
+reads for plain entries and Lossy RC waypoints. The three lossless
+methods share the predictors in \code{RefOrbitBlockPredictor.h} and the
+cursor in \code{RefOrbitBlockCursor.h}. CPU and CUDA specialization keeps
 virtual calls out of the per-pixel loop.
-
 
 \subsubsection{Instantiation combinatorics}
 \label{subsec:template-combinatorics}
@@ -402,7 +413,7 @@ the list for the twelve slots of the selected family, using the same
 parameter types as dispatch. Together the units define 1,056 explicit
 instantiations. A signature change requires editing just its operation
 list. Callers continue to use declarations.
-A batch such as \code{ReferenceGpuLoop} compiles in a separate
+A batch such as \code{RefOrbitGpuLoop} compiles in a separate
 translation unit for each applicable parameter family. Rendering uses
 the periodic and nonperiodic float families and the double and
 double-float families. Newton refinement uses its own family.
@@ -416,14 +427,14 @@ Newton kernels specialize the column arithmetic in
 \code{Direct\allowbreak Convolution.cuh} for each workload.
 Their implementations reside in
 \code{DirectConvolution\allowbreak Reference.cu} and
-\code{DirectConvolution\allowbreak Newton.cu}, respectively.
+\code{DirectConvolution\allowbreak FeatureFinder.cu}, respectively.
 The Direct render unit explicitly instantiates one session for each
 of five storage widths and three output formats. Each session uses one
 render kernel, for 15 specializations in total. These instantiations
 are independent of the NTT and reference-loop units.
 Both engines publish results through the descriptors in \code{HpShark}.
 Once the product is normalized, the shared functions in
-\code{HpShark::\allowbreak OrbitArithmetic} apply the same periodicity
+\code{HpShark::\allowbreak RefOrbitArithmetic} apply the same periodicity
 test, publication rounding, and Newton curvature update
 (\cref{subsec:gpu-product-routing,subsec:gpu-direct-schedule}).
 
@@ -435,7 +446,7 @@ parameterization one step further by encoding not only type choices but
 also \emph{algorithmic configuration} in a template parameter.
 The struct
 \code{GenericSharkFloatParams<pNumDigits,\allowbreak Periodicity,\allowbreak
-NewtonRaphson,\allowbreak SubTypeT>}
+ForFeatureFinder,\allowbreak SubTypeT>}
 bundles several \code{static constexpr} members that the CUDA compiler
 can fold into kernel code:
 
@@ -447,12 +458,12 @@ of fixed-size operations. The active precision and the aligned
 transform length can both vary within a specialization.
 \item \code{EnablePeriodicity} selects the near-return check.
 The check is disabled for both \code{SharkParamsNP*}
-and \code{SharkParamsNR*}.
-\item \code{EnableNewtonRaphson}---when set, the kernel additionally
+and \code{SharkParamsFeatureFinder*}.
+\item \code{EnableFeatureFinder}---when set, the kernel additionally
         tracks the derivative $d_n = \partial z_n/\partial c$ alongside
         the orbit, allocating extra GPU scratch memory and executing the
         derivative recurrence at each iteration.  This derivative is required by
-        the Feature Finder's Newton's method solver
+        the Feature Finder's refinement solver
         (\cref{sec:feature-finder}).
   \item \code{HpShark::NTT::Plan} describes the base transform for a
         given storage width. The function \code{HpShark::NTT::\allowbreak BuildPlan}
@@ -474,7 +485,7 @@ bucket can use as few as 129 limbs, or 4,128 bits. Digit packing
 and the resulting transform size are discussed in
 \cref{subsec:hpfloat-model}.
 Additional alias families---\code{SharkParamsNP*} (no periodicity),
-\code{SharkParamsNR*} (Newton--Raphson enabled),
+\code{SharkParamsFeatureFinder*} (Newton--Raphson enabled),
 \code{SharkParamsDbl*} (\code{double} sub-type), and
 \code{SharkParamsDbf*} (\code{CudaDblflt} sub-type)---provide the
 remaining feature-flag and sub-type permutations.  Non-production and test
@@ -678,12 +689,12 @@ change more frequently than this appendix.
   \begin{itemize}
     \item In \code{HpShark::DirectConvolution}, each warp in the
           \code{Render} kernel computes both components of a column. Refinement uses
-          \code{Newton}. The CUDA tests can also select \code{NewtonStaged}
+          \code{FeatureFinder}. The CUDA tests can also select \code{FeatureFinderStaged}
           to compare block-local staging with global capture.
     \item For NTT rendering, \code{HpShark::NTT::HpSharkReferenceSetupKernel}
           prepares the tables used by \code{HpShark::NTT::HpSharkReferenceGpuLoop}.
-    \item For NTT refinement, \code{HpShark::NTT::HpSharkNewtonSetupKernel}
-          prepares the tables used by \code{HpShark::NTT::HpSharkNewtonGpuLoop}.
+    \item For NTT refinement, \code{HpShark::NTT::HpSharkFeatureFinderSetupKernel}
+          prepares the tables used by \code{HpShark::NTT::HpSharkFeatureFinderGpuLoop}.
           The solver can reuse compatible tables across endpoints.
   \end{itemize}
 

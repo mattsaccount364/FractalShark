@@ -1,6 +1,6 @@
 #include "AbortMonitor.h"
+#include "FeatureFinderProgress.h"
 #include "MpirOrbitEval.h"
-#include "NewtonProgress.h"
 #include "TestFramework.h"
 
 #include <climits>
@@ -244,7 +244,8 @@ TEST(MpirEval_CheckpointAndCancelFromNonalignedPrefix)
     // the absolute cancellation mask. At -1 the odd state is (-1, 1, 2).
     constexpr mp_bitcnt_t bits = 256;
     constexpr uint64_t prefix = 3;
-    constexpr uint64_t stop = HpShark::NewtonCheckpointIterations + AbortMonitor::AbortCheckInterval;
+    constexpr uint64_t stop =
+        HpShark::FeatureFinderCheckpointIterations + AbortMonitor::AbortCheckInterval;
     constexpr uint64_t period = stop + 1;
     ScopedMpfComplex c{bits}, z{bits}, d{bits};
     mpf_set_si(c.z.re, -1);
@@ -268,7 +269,7 @@ TEST(MpirEval_CheckpointAndCancelFromNonalignedPrefix)
     ASSERT_EQ(run(prefix, period), stop);
     abort.ResetStopCalculating();
     ASSERT_EQ(saves, 1u);
-    ASSERT_EQ(boundary, prefix + HpShark::NewtonCheckpointIterations);
+    ASSERT_EQ(boundary, prefix + HpShark::FeatureFinderCheckpointIterations);
     ASSERT_TRUE(consistent);
     ASSERT_EQ(run(stop, period), period);
     ASSERT_EQ(saves, 1u);

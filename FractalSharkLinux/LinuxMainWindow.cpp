@@ -7,7 +7,7 @@
 #include "DesktopIntegration.h"
 #include "Environment.h"
 #include "Exceptions.h"
-#include "FeatureFinderMode.h"
+#include "FeatureFinder/FeatureFinderMode.h"
 #include "Fractal.h"
 #include "GuiFileOperations.h"
 #include "GuiHelp.h"

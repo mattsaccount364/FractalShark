@@ -291,7 +291,7 @@ template <class SharkFloatParams> struct HpSharkReferenceResults {
 
 } // namespace HpShark
 
-#include "HpSharkNewtonResults.h"
+#include "HpSharkFeatureFinderResults.h"
 
 #ifdef _MSC_VER
 #pragma warning(pop)

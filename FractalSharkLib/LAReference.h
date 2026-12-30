@@ -52,9 +52,7 @@ struct LAConstructionStudy {
     bool Identical{true};
 };
 
-namespace OrbitStorage {
-template <typename IterType, class T, PerturbExtras PExtras> class Reader;
-}
+template <typename IterType, class T, PerturbExtras PExtras> class RefOrbitStorageReader;
 
 template <typename IterType, class T, PerturbExtras PExtras> class PerturbationResults;
 
@@ -687,7 +685,7 @@ private:
     bool InitializeOrbitStage(const LAParametersRuntime<Float> &parameters,
                               const PerturbationResults<IterType, PerturbType, PExtras> &results,
                               IterType maxRefIteration,
-                              OrbitStorage::Reader<IterType, Float, PExtras> &decompressor,
+                              RefOrbitStorageReader<IterType, Float, PExtras> &decompressor,
                               OrbitStageState &state,
                               ConstructionTable &constructionTable)
     requires(PExtras != PerturbExtras::MaxCompression);
@@ -695,7 +693,7 @@ private:
     template <typename PerturbType>
     ConstructionEntry MakeOrbitEntry(const LAParametersRuntime<Float> &parameters,
                                      const PerturbationResults<IterType, PerturbType, PExtras> &results,
-                                     OrbitStorage::Reader<IterType, Float, PExtras> &decompressor,
+                                     RefOrbitStorageReader<IterType, Float, PExtras> &decompressor,
                                      IterType index,
                                      bool appendNext);
 

@@ -5,7 +5,7 @@
 #include "FractalViewPresets.h"
 #include "MenuState.h"
 #include "MenuTree.h"
-#include "OrbitStorageCommands.h"
+#include "RefOrbit/RefOrbitStorageCommands.h"
 #include "RenderAlgorithm.h"
 #include "ScopedMpir.h"
 
@@ -83,7 +83,7 @@ TEST(MenuPolicy_CatalogCoverage)
             ASSERT_TRUE(EffectOf(entry.Command) == CommandEffect::Deferred);
         }
     }
-    for (const auto &entry : NewtonChoices) {
+    for (const auto &entry : FeatureFinderChoices) {
         ASSERT_TRUE(fixed.contains(entry.Command));
         ASSERT_TRUE(EffectOf(entry.Command) == CommandEffect::Plain);
     }
@@ -91,7 +91,7 @@ TEST(MenuPolicy_CatalogCoverage)
     ASSERT_TRUE(EffectOf(FractalCommand::SaveRefOrbitImagExact) == CommandEffect::Plain);
     // A shortcut entry alone does not make a choice available in the
     // shared Windows/Linux menu. All five alternatives use the same effect.
-    for (const auto &entry : OrbitStorage::Commands) {
+    for (const auto &entry : RefOrbitStorageCommands) {
         ASSERT_TRUE(fixed.contains(entry.Id));
         ASSERT_TRUE(EffectOf(entry.Id) == CommandEffect::Deferred);
     }
@@ -216,7 +216,7 @@ TEST(MenuState_EnablementRulesUseSharedRuntimeState)
 
     const std::filesystem::path checkpoint{"nr_checkpoint.txt"};
     const bool checkpointInitiallyExists = std::filesystem::exists(checkpoint);
-    ASSERT_EQ(state.IsEnabled(FractalShark::Rule::EnableIfNRCheckpointExists),
+    ASSERT_EQ(state.IsEnabled(FractalShark::Rule::EnableIfFeatureFinderCheckpointExists),
               checkpointInitiallyExists);
 
     if (!checkpointInitiallyExists) {
@@ -224,7 +224,7 @@ TEST(MenuState_EnablementRulesUseSharedRuntimeState)
             std::ofstream output(checkpoint);
             output << "menu-state test\n";
         }
-        ASSERT_TRUE(state.IsEnabled(FractalShark::Rule::EnableIfNRCheckpointExists));
+        ASSERT_TRUE(state.IsEnabled(FractalShark::Rule::EnableIfFeatureFinderCheckpointExists));
         std::error_code error;
         std::filesystem::remove(checkpoint, error);
         ASSERT_FALSE(error);
@@ -284,7 +284,7 @@ TEST(MenuState_OrbitAndNewtonChoices)
         32, 32, nullptr, false, std::numeric_limits<uint64_t>::max(), true, GpuMode::Disabled);
     FractalShark::MenuState state(fractal);
     const auto nr = [&] {
-        return state.GetRadioSelection(FractalShark::RadioGroup::NRInnerLoopBackend);
+        return state.GetRadioSelection(FractalShark::RadioGroup::FeatureFinderBackend);
     };
     const auto reference = [&] {
         return state.GetRadioSelection(FractalShark::RadioGroup::PerturbationMode);
@@ -292,16 +292,16 @@ TEST(MenuState_OrbitAndNewtonChoices)
     ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));
     ASSERT_EQ(reference(), static_cast<uint32_t>(IDM_PERTURBATION_AUTO));
     ASSERT_FALSE(state.IsEnabled(FractalShark::Rule::EnableIfGpuActive));
-    for (const auto &choice : NewtonChoices) {
+    for (const auto &choice : FeatureFinderChoices) {
         const auto command = IdmFromCommand(choice.Command);
         const auto *entry = FindMenuNode(menu, command);
         ASSERT_TRUE(entry && entry->checkKind == CheckKind::Radio);
-        ASSERT_TRUE(entry->radioGroup == RadioGroup::NRInnerLoopBackend);
-        ASSERT_EQ(state.IsEnabled(entry->enableRule), !Newton::IsGpu(choice.Backend));
-        fractal.SetNRInnerLoopBackend(choice.Backend);
+        ASSERT_TRUE(entry->radioGroup == RadioGroup::FeatureFinderBackend);
+        ASSERT_EQ(state.IsEnabled(entry->enableRule), !IsGpuFeatureFinderBackend(choice.Backend));
+        fractal.SetFeatureFinderBackend(choice.Backend);
         ASSERT_EQ(nr(), command);
     }
-    fractal.SetNRInnerLoopBackend(NRInnerLoopBackend::Auto);
+    fractal.SetFeatureFinderBackend(FeatureFinderBackend::Auto);
     const FractalShark::Node *orbitMenu = nullptr;
     for (const auto &node : menu) {
         if (node.adornGroup == FractalShark::RadioGroup::PerturbationMode) {
@@ -373,8 +373,8 @@ TEST(MenuState_SharedRadioGroupsAndFileCommands)
             continue;
         ASSERT_TRUE(i >= 2 && root[i - 2].text == L"Choose Render Algorithm");
         ASSERT_TRUE(root[i - 1].text == L"Orbit storage");
-        ASSERT_EQ(root[i - 1].kids.size(), OrbitStorage::Methods.size());
-        for (const auto &entry : OrbitStorage::Commands)
+        ASSERT_EQ(root[i - 1].kids.size(), RefOrbitStorageMethods.size());
+        for (const auto &entry : RefOrbitStorageCommands)
             ASSERT_TRUE(FindMenuNode(root[i - 1].kids, IdmFromCommand(entry.Id)));
         ASSERT_TRUE(FindMenuNode(root[i].kids, IdmFromCommand(FractalCommand::LaCompact)));
         ASSERT_TRUE(FindMenuNode(root[i].kids, IdmFromCommand(FractalCommand::LaDeduplicated)));
@@ -402,9 +402,9 @@ TEST(MenuState_OrbitStorageAndIndependentLAControls)
     selected(RadioGroup::LaAcceptance, FractalCommand::LaStandard);
     ASSERT_TRUE(fractal.SetRenderAlgorithm(
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
-    for (const auto &entry : OrbitStorage::Commands) {
+    for (const auto &entry : RefOrbitStorageCommands) {
         ASSERT_TRUE(state.CommandEnabled(IdmFromCommand(entry.Id)));
-        ASSERT_TRUE(OrbitStorage::FromCommand(entry.Id) == entry.Method);
+        ASSERT_TRUE(RefOrbitStorageFromCommand(entry.Id) == entry.Method);
         fractal.SetOrbitStorage({entry.Method});
         selected(RadioGroup::OrbitStorage, entry.Id);
         selected(RadioGroup::LaGrouping, FractalCommand::LaFine);
@@ -413,16 +413,16 @@ TEST(MenuState_OrbitStorageAndIndependentLAControls)
     fractal.GetLAParameters().SetGrouping(LAParameters::Grouping::Compact);
     fractal.GetLAParameters().SetAcceptance(LAParameters::Acceptance::Relaxed);
     fractal.GetLAParameters().SetStorage(LAParameters::Storage::Deduplicated);
-    fractal.SetOrbitStorage({OrbitStorage::Mode::LossyRC});
+    fractal.SetOrbitStorage({RefOrbitStorageMode::LossyRC});
     selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLossyRC);
     selected(RadioGroup::LaGrouping, FractalCommand::LaCompact);
     selected(RadioGroup::LaAcceptance, FractalCommand::LaRelaxed);
     selected(RadioGroup::LaStorage, FractalCommand::LaDeduplicated);
 
     ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64)));
-    for (const auto &entry : OrbitStorage::Commands) {
+    for (const auto &entry : RefOrbitStorageCommands) {
         ASSERT_EQ(state.CommandEnabled(IdmFromCommand(entry.Id)),
-                  entry.Method == OrbitStorage::Mode::Uncompressed);
+                  entry.Method == RefOrbitStorageMode::Uncompressed);
         fractal.SetOrbitStorage({entry.Method});
         selected(RadioGroup::OrbitStorage, FractalCommand::OrbitUncompressed);
     }
@@ -430,7 +430,7 @@ TEST(MenuState_OrbitStorageAndIndependentLAControls)
     ASSERT_TRUE(fractal.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::AUTO)));
     fractal.View(5, false);
     ASSERT_TRUE(SupportsOrbitStorage(fractal.GetRenderAlgorithm().Algorithm));
-    fractal.SetOrbitStorage({OrbitStorage::Mode::LosslessFixedBitmap});
+    fractal.SetOrbitStorage({RefOrbitStorageMode::LosslessFixedBitmap});
     selected(RadioGroup::OrbitStorage, FractalCommand::OrbitLosslessFixedBitmap);
     fractal.View(0, false);
     selected(RadioGroup::OrbitStorage, FractalCommand::OrbitUncompressed);
@@ -456,7 +456,7 @@ TEST(MenuState_RadioGroupsFollowFractalState)
     fractal.UsePalette(12);
     fractal.SetResultsAutosave(AddPointOptions::DontSave);
     fractal.SetIterType(IterTypeEnum::Bits64);
-    fractal.SetNRInnerLoopBackend(NRInnerLoopBackend::CpuST);
+    fractal.SetFeatureFinderBackend(FeatureFinderBackend::CpuST);
 
     ASSERT_EQ(state.GetRadioSelection(FractalShark::RadioGroup::RenderAlgorithm),
               CommandForAlgorithm(RenderAlgorithmEnum::Cpu64));
@@ -476,7 +476,7 @@ TEST(MenuState_RadioGroupsFollowFractalState)
               static_cast<uint32_t>(IDM_PERTURB_AUTOSAVE_OFF));
     ASSERT_EQ(state.GetRadioSelection(FractalShark::RadioGroup::IterationsWidth),
               static_cast<uint32_t>(IDM_64BIT_ITERATIONS));
-    ASSERT_EQ(state.GetRadioSelection(FractalShark::RadioGroup::NRInnerLoopBackend),
+    ASSERT_EQ(state.GetRadioSelection(FractalShark::RadioGroup::FeatureFinderBackend),
               static_cast<uint32_t>(IDM_NR_INNERLOOP_CPUST));
     ASSERT_EQ(state.GetRadioSelection(FractalShark::RadioGroup::None), 0u);
 }

@@ -7,16 +7,16 @@ namespace HpShark::Tests {
 enum class BasicCorrectnessMode : int {
     Error = 0,
     Correctness_P1 = 1,
-    Correctness_NR = 2,
+    CorrectnessFeatureFinder = 2,
     PerfSweep = 3,
     // Non-NR perf views
     PerfSingleView5 = 4,
     PerfSingleView30 = 5,
     PerfSingleView32 = 6,
     // NR perf views
-    PerfSingleNRView5 = 7,
-    PerfSingleNRView30 = 8,
-    PerfSingleNRView32 = 9,
+    PerfSingleFeatureFinderView5 = 7,
+    PerfSingleFeatureFinderView30 = 8,
+    PerfSingleFeatureFinderView32 = 9,
     Correctness_P1_to_P5 = 10,
     PerfSingleRef = 11,
     PerfSingleViewAny = 12 // run reference-orbit perf test for any view 1..34

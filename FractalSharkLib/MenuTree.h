@@ -28,8 +28,8 @@
 
 #include "CommandCatalog.h"
 #include "FeatureAutoZoomPlayback.h"
-#include "FeatureFinderMode.h"
-#include "RefOrbitBackendPolicy.h"
+#include "FeatureFinder/FeatureFinderMode.h"
+#include "RefOrbit/RefOrbitBackendPolicy.h"
 
 #include <array>
 #include <cstddef>
@@ -69,7 +69,7 @@ enum class RadioGroup : uint16_t {
     PaletteBitDepth,
     MemoryAutosave,
     IterationsWidth,
-    NRInnerLoopBackend,
+    FeatureFinderBackend,
     FeatureAutoZoomSpeed,
 };
 
@@ -80,7 +80,7 @@ enum class Rule : uint16_t {
     EnableIfGpuActive,
     EnableIfCpuActive,
     EnableIfPerturbationAvailable,
-    EnableIfNRCheckpointExists,
+    EnableIfFeatureFinderCheckpointExists,
     EnableIfCustomPaletteLoaded,
 };
 
@@ -337,46 +337,46 @@ inline constexpr auto FeatureAutoZoomItems = [] {
 
 // One mapping for the radio mark and for dispatch in both native menus.
 // GPU product selection inside Auto is never a separate user request.
-struct NewtonMenuEntry {
-    NRInnerLoopBackend Backend;
+struct FeatureFinderMenuEntry {
+    FeatureFinderBackend Backend;
     FractalCommand Command;
     std::wstring_view Label;
 };
 
-inline constexpr NewtonMenuEntry NewtonChoices[] = {
-    {NRInnerLoopBackend::Auto, FractalCommand::NrInnerLoopAuto, L"NR Inner Loop: Auto (CPU or GPU)"},
-    {NRInnerLoopBackend::CpuST, FractalCommand::NrInnerLoopCpuSt, L"NR Inner Loop: CPU ST"},
-    {NRInnerLoopBackend::CpuMT, FractalCommand::NrInnerLoopCpu, L"NR Inner Loop: CPU MT"},
-    {NRInnerLoopBackend::GpuDirect,
+inline constexpr FeatureFinderMenuEntry FeatureFinderChoices[] = {
+    {FeatureFinderBackend::Auto, FractalCommand::NrInnerLoopAuto, L"NR Inner Loop: Auto (CPU or GPU)"},
+    {FeatureFinderBackend::CpuST, FractalCommand::NrInnerLoopCpuSt, L"NR Inner Loop: CPU ST"},
+    {FeatureFinderBackend::CpuMT, FractalCommand::NrInnerLoopCpu, L"NR Inner Loop: CPU MT"},
+    {FeatureFinderBackend::GpuDirect,
      FractalCommand::NrInnerLoopGpuDirect,
      L"NR Inner Loop: GPU Direct Convolution"},
-    {NRInnerLoopBackend::GpuNtt, FractalCommand::NrInnerLoopGpuNtt, L"NR Inner Loop: GPU NTT"},
-    {NRInnerLoopBackend::AdaptiveReturnMap,
+    {FeatureFinderBackend::GpuNtt, FractalCommand::NrInnerLoopGpuNtt, L"NR Inner Loop: GPU NTT"},
+    {FeatureFinderBackend::AdaptiveReturnMap,
      FractalCommand::NrInnerLoopAdaptiveReturnMap,
      L"NR Inner Loop: Auto - Adaptive (Experimental)"},
-    {NRInnerLoopBackend::AdaptiveCpuST,
+    {FeatureFinderBackend::AdaptiveCpuST,
      FractalCommand::NrInnerLoopAdaptiveCpuST,
      L"NR Inner Loop: CPU ST - Adaptive"},
-    {NRInnerLoopBackend::AdaptiveCpuMT,
+    {FeatureFinderBackend::AdaptiveCpuMT,
      FractalCommand::NrInnerLoopAdaptiveCpuMT,
      L"NR Inner Loop: CPU MT - Adaptive"},
-    {NRInnerLoopBackend::AdaptiveGpuDirect,
+    {FeatureFinderBackend::AdaptiveGpuDirect,
      FractalCommand::NrInnerLoopAdaptiveGpuDirect,
      L"NR Inner Loop: GPU Direct - Adaptive"},
-    {NRInnerLoopBackend::AdaptiveGpuNtt,
+    {FeatureFinderBackend::AdaptiveGpuNtt,
      FractalCommand::NrInnerLoopAdaptiveGpuNtt,
      L"NR Inner Loop: GPU NTT - Adaptive"},
 };
 
 constexpr Node
-NewtonChoice(NRInnerLoopBackend backend)
+FeatureFinderChoice(FeatureFinderBackend backend)
 {
-    for (const auto &entry : NewtonChoices)
+    for (const auto &entry : FeatureFinderChoices)
         if (entry.Backend == backend)
             return Radio(entry.Label,
                          entry.Command,
-                         RadioGroup::NRInnerLoopBackend,
-                         Newton::IsGpu(backend) ? Rule::EnableIfGpuActive : Rule::Always);
+                         RadioGroup::FeatureFinderBackend,
+                         IsGpuFeatureFinderBackend(backend) ? Rule::EnableIfGpuActive : Rule::Always);
     return {};
 }
 

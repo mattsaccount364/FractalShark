@@ -189,7 +189,7 @@ Aligned(const HpSharkFloat<P> &v, int i, int active, int shift)
     const int j = i - (shift >> 5);
     const unsigned s = unsigned(shift) & 31u;
     const uint32_t a = unsigned(j) < unsigned(active) ? src[j] : 0u;
-    if constexpr (P::EnableNewtonRaphson) {
+    if constexpr (P::EnableFeatureFinder) {
         // Each Newton operand pair has at least one word-aligned input
         // in common-origin mode. The entire warp can skip its second load.
         if (s == 0)
@@ -378,7 +378,7 @@ template <ReferenceConsumer consumer, Component C, Alignment Mode, bool capture 
 __device__ inline void
 Convolve(const Inputs &s, Column *dest, Column *second, int column, int length)
 {
-    static_assert(consumer == ReferenceConsumer::Newton || C == Component::Real);
+    static_assert(consumer == ReferenceConsumer::FeatureFinder || C == Component::Real);
     const int lane = threadIdx.x % Warp;
     const int first = max(column - length + 1, 0);
     const int last = min(column, length - 1);
@@ -415,7 +415,7 @@ Convolve(const Inputs &s, Column *dest, Column *second, int column, int length)
     // Cross products use both off-diagonal orders but never more
     // than length unsigned products before doubling. The same 24-bit
     // fields therefore suffice for all three capture reductions.
-    constexpr bool compact = consumer == ReferenceConsumer::Newton || capture;
+    constexpr bool compact = consumer == ReferenceConsumer::FeatureFinder || capture;
     a = SumWarp<compact>(a);
     if constexpr (C != Component::Imag)
         b = SumWarp<compact>(b);
@@ -669,11 +669,11 @@ Finish(Component component,
     // even when the exact digits need a longer global stream.
     auto *highs = reinterpret_cast<int64_t *>(shared + productPairs);
     auto *maps = reinterpret_cast<uint32_t *>(highs + warps);
-    static_assert(!splitSlope || P::EnableNewtonRaphson);
+    static_assert(!splitSlope || P::EnableFeatureFinder);
     // The capture producer and derivative kernel both consume the exact
     // normalized result. Carry tile summaries in registers on these paths.
     // Regular render publication retains its original shared-memory scan.
-    constexpr bool registers = P::EnableNewtonRaphson || capture;
+    constexpr bool registers = P::EnableFeatureFinder || capture;
     __shared__ Width width;
     __shared__ int64_t renderHigh;
     __shared__ int renderBit;
@@ -810,7 +810,7 @@ Finish(Component component,
     for (int i = storage - required + t; i < storage; i += lanes)
         output.Digits[i] = mag.At(offset + i * WordBits);
 
-    if constexpr (!capture && !P::EnableNewtonRaphson && HpSharkReferenceResults<P>::PublishesBinary64) {
+    if constexpr (!capture && !P::EnableFeatureFinder && HpSharkReferenceResults<P>::PublishesBinary64) {
         // A partial step normally omits storage-required low digits.
         // Complete just the ambiguous components from the same immutable
         // signed magnitude. The next probe then sees the same suffix as a
@@ -848,7 +848,7 @@ __device__ inline void
 FinishComponents(
     Endpoint<P> &state, Workspace &work, const Snapshot &s, int active, int required, uint64_t *shared)
 {
-    if (blockIdx.x < NewtonComponents) {
+    if (blockIdx.x < FeatureFinderComponents) {
         const auto component = Component(blockIdx.x);
         auto *output = blockIdx.x == 0 ? &state.ZReal : &state.ZImag;
         const auto *constant = blockIdx.x == 0 ? &state.CReal : &state.CImag;
@@ -887,22 +887,22 @@ Step(cooperative_groups::grid_group &grid,
 {
     const int length = active + AlignmentWords;
     const int warp = threadIdx.x / Warp;
-    const int channel = warp % NewtonComponents;
-    const auto stripe = Stripe<NewtonComponents>(blockIdx.x, gridDim.x, warp);
+    const int channel = warp % FeatureFinderComponents;
+    const auto stripe = Stripe<FeatureFinderComponents>(blockIdx.x, gridDim.x, warp);
     auto *target = work.Columns + channel * MaxColumns;
     auto *second = work.Second + channel * MaxColumns;
     for (int column = stripe.First; column < ColumnCount(active); column += stripe.Step) {
         if (channel == 0)
-            Convolve<ReferenceConsumer::Newton, Component::Real, Mode>(
+            Convolve<ReferenceConsumer::FeatureFinder, Component::Real, Mode>(
                 s, target, second, column, length);
         else if (channel == 1)
-            Convolve<ReferenceConsumer::Newton, Component::Imag, Mode>(
+            Convolve<ReferenceConsumer::FeatureFinder, Component::Imag, Mode>(
                 s, target, second, column, length);
         else if (channel == 2)
-            Convolve<ReferenceConsumer::Newton, Component::SlopeReal, Mode>(
+            Convolve<ReferenceConsumer::FeatureFinder, Component::SlopeReal, Mode>(
                 s, target, second, column, length);
         else
-            Convolve<ReferenceConsumer::Newton, Component::SlopeImag, Mode>(
+            Convolve<ReferenceConsumer::FeatureFinder, Component::SlopeImag, Mode>(
                 s, target, second, column, length);
     }
     grid.sync();

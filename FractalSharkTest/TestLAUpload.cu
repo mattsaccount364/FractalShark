@@ -8,18 +8,18 @@
 #include "GPU_LAReference.h"
 #include "GPU_ReferenceIter.h"
 #include "KernelInvoke.h"
-#include "KernelInvokeNewton.h"
+#include "KernelInvokeFeatureFinder.h"
 #include "KernelInvokeReferenceSetup.h"
 #include "LAReference.h"
 #include "LAStudy.h"
-#include "OrbitStorageTrace.h"
 #include "PerturbationResultsHelpers.h"
 #include "QuadraticStudy.h"
+#include "RefOrbitStorageTrace.h"
 #include "TestFramework.h"
 
 // Perturb.cuh consumes the orbit descriptor and type traits above.
-#include "../FractalSharkGpuLib/OrbitStorageBlocks.cuh"
 #include "../FractalSharkGpuLib/Perturb.cuh"
+#include "../FractalSharkGpuLib/RefOrbitGpuBlocks.cuh"
 
 #include <algorithm>
 #include <array>
@@ -361,7 +361,7 @@ CUDA_CRAP uint64_t
 ComponentBits(const T &value, int32_t &exponent)
 {
     if constexpr (std::is_same_v<T, double> || std::is_same_v<T, float>) {
-        return OrbitStorage::Blocks::Bits(value);
+        return RefOrbitWordBits(value);
     } else if constexpr (std::is_same_v<T, CudaDblflt<MattDblflt>>) {
 #if defined(__CUDA_ARCH__)
         return __float_as_uint(value.d.head) |
@@ -389,7 +389,7 @@ CaptureFields(const T &x, const T &y)
 
 template <class I, class T, class Path>
 __global__ void
-ReadOrbitBlockSamples(OrbitStorage::Blocks::Reader<I, T, Path> reader,
+ReadOrbitBlockSamples(RefOrbitGpuBlockReader<I, T, Path> reader,
                       SampleWords *random,
                       SampleWords *sequential)
 {
@@ -406,7 +406,7 @@ ReadOrbitBlockSamples(OrbitStorage::Blocks::Reader<I, T, Path> reader,
     const I first = lane * length;
     if (first >= count)
         return;
-    typename OrbitStorage::Blocks::Reader<I, T, Path>::SeqWorkspace workspace{reader, first};
+    typename RefOrbitGpuBlockReader<I, T, Path>::SeqWorkspace workspace{reader, first};
     for (I i = first; i < first + length && i < count; ++i) {
         if (i != first)
             reader.GetIterSeq(workspace);
@@ -416,16 +416,15 @@ ReadOrbitBlockSamples(OrbitStorage::Blocks::Reader<I, T, Path> reader,
 
 template <class I, class T>
 void
-CheckOrbitBlocksDevice(const OrbitStorage::Blocks::View &view,
-                       const std::vector<OrbitStorage::Blocks::Sample> &samples)
+CheckOrbitBlocksDevice(const RefOrbitBlockView &view, const std::vector<RefOrbitSampleWords> &samples)
 {
     constexpr bool extended = !std::is_same_v<T, double> && !std::is_same_v<T, float> &&
                               !std::is_same_v<T, CudaDblflt<MattDblflt>>;
     std::vector<SampleWords> expected;
     for (const auto &sample : samples) {
         if constexpr (std::is_same_v<T, HDRFloat<float>>) {
-            const T x{sample.Ex, OrbitStorage::Blocks::RestoreSingle(sample.X)};
-            const T y{sample.Ey, OrbitStorage::Blocks::RestoreSingle(sample.Y)};
+            const T x{sample.Ex, RestoreRefOrbitFloat(sample.X)};
+            const T y{sample.Ey, RestoreRefOrbitFloat(sample.Y)};
             expected.push_back(CaptureFields(x, y));
         } else if constexpr (extended) {
             const T x{HDRFloat<double>{sample.Ex, sample.X}};
@@ -442,7 +441,7 @@ CheckOrbitBlocksDevice(const OrbitStorage::Blocks::View &view,
     using Entry = GPUReferenceIter<T, PerturbExtras::Disable>;
     const bool smallerPacked = view.Bytes() < view.PreferredUploadBytes(sizeof(Entry));
     const auto check = [&](size_t deviceBytes, bool direct, bool host) {
-        OrbitStorage::Blocks::Upload upload{stream.m_Stream};
+        RefOrbitGpuBlockUpload upload{stream.m_Stream};
         ASSERT_EQ(upload.Initialize<T>(view, 0, deviceBytes), cudaSuccess);
         ASSERT_TRUE(upload.Direct() == direct);
         ASSERT_TRUE(upload.OnHost() == host);
@@ -481,8 +480,8 @@ CheckOrbitBlocksDevice(const OrbitStorage::Blocks::View &view,
 } // namespace
 
 void
-LAStudy::CheckOrbitBlockWords(const OrbitStorage::Blocks::View &view,
-                              const std::vector<OrbitStorage::Blocks::Sample> &samples)
+LAStudy::CheckOrbitBlockWords(const RefOrbitBlockView &view,
+                              const std::vector<RefOrbitSampleWords> &samples)
 {
     if (view.Single) {
         if (view.Extended)
@@ -506,7 +505,7 @@ namespace {
 // plus one aggregate transform and one scalar-tail record.
 template <class I, class T, class M> struct TraceJumps {
     const GPU_LAReference<I, T, M> &source;
-    OrbitStorageTrace::Event *Events;
+    RefOrbitStorageTrace::Event *Events;
     I *Size;
     mutable I Current{}, Pending{};
 
@@ -532,7 +531,7 @@ template <class I, class T, class M> struct TraceJumps {
     Accepted(I stage, bool) const
     {
         const auto length = Row(stage, Pending).GetLAi().StepLength;
-        Events[(*Size)++] = {OrbitStorageTrace::Kind::Jump, Current, length, stage, Pending};
+        Events[(*Size)++] = {RefOrbitStorageTrace::Kind::Jump, Current, length, stage, Pending};
         Current += length;
     }
 
@@ -540,7 +539,7 @@ template <class I, class T, class M> struct TraceJumps {
     __device__ void
     LaJump(I stage, I slot, I begin, I length, const Complex &) const
     {
-        Events[(*Size)++] = {OrbitStorageTrace::Kind::Jump, begin, length, stage, slot};
+        Events[(*Size)++] = {RefOrbitStorageTrace::Kind::Jump, begin, length, stage, slot};
     }
 };
 
@@ -571,9 +570,9 @@ TraceAccess(Orbit orbit,
             T centerX,
             T centerY,
             I limit,
-            OrbitStorageTrace::Point *samples,
-            OrbitStorageTrace::Point *sequential,
-            OrbitStorageTrace::Event *events,
+            RefOrbitStorageTrace::Point *samples,
+            RefOrbitStorageTrace::Point *sequential,
+            RefOrbitStorageTrace::Event *events,
             I *size)
 {
     const auto index = static_cast<I>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -610,7 +609,7 @@ TraceAccess(Orbit orbit,
     table->InitializePixel(limit, dc, n, delta);
     *size = 0;
     if (n)
-        events[(*size)++] = {OrbitStorageTrace::Kind::Transform, 0, n, 0, 0};
+        events[(*size)++] = {RefOrbitStorageTrace::Kind::Transform, 0, n, 0, 0};
     TraceJumps<I, T, M> probe{*table, events, size, n};
     if (third) {
         FractalShark::LAv3::Traverse<FractalShark::LAv3::ClassicPolicy>(
@@ -644,19 +643,19 @@ TraceAccess(Orbit orbit,
     // including those an optimized LA v3 kernel can prove unnecessary.
     FractalShark::LAv3::ScalarTail<FractalShark::LAv3::UnscreenedTailPolicy>(
         orbit, limit, ox, oy, n, cursor, dx, dy);
-    events[(*size)++] = {OrbitStorageTrace::Kind::Tail, begin, n - begin, 0, start};
+    events[(*size)++] = {RefOrbitStorageTrace::Kind::Tail, begin, n - begin, 0, start};
 }
 
 } // namespace
 
 template <class I, class Source, class Target, class Mantissa, PerturbExtras Extras>
 void
-OrbitStorageTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
-                              bool third,
-                              Target centerX,
-                              Target centerY,
-                              I limit,
-                              Readback &output)
+RefOrbitStorageTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
+                                 bool third,
+                                 Target centerX,
+                                 Target centerY,
+                                 I limit,
+                                 Readback &output)
 {
     using Table = GPU_LAReference<I, Target, Mantissa>;
     using Row = GPU_LAInfoDeep<I, Target, Mantissa>;
@@ -748,7 +747,7 @@ OrbitStorageTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
         }
     }
     if (const auto *encoded = result.Encoded) {
-        OrbitStorage::Blocks::Upload upload{stream.m_Stream};
+        RefOrbitGpuBlockUpload upload{stream.m_Stream};
         ASSERT_EQ(upload.Initialize<Target>(*encoded, result.Period, SIZE_MAX), cudaSuccess);
         upload.Dispatch<I, Target>(launch);
     }
@@ -762,138 +761,136 @@ OrbitStorageTrace::ReadDevice(const DeviceInput<I, Source, Extras> &result,
         output.Rows.push_back({LA::PayloadKey::Read(row), row.LAi.NextStageLAIndex});
 }
 
-template void OrbitStorageTrace::ReadDevice<uint32_t, float, float, float, PerturbExtras::Disable>(
-    const OrbitStorageTrace::DeviceInput<uint32_t, float, PerturbExtras::Disable> &,
+template void RefOrbitStorageTrace::ReadDevice<uint32_t, float, float, float, PerturbExtras::Disable>(
+    const RefOrbitStorageTrace::DeviceInput<uint32_t, float, PerturbExtras::Disable> &,
     bool,
     float,
     float,
     uint32_t,
-    OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::
+    RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::
     ReadDevice<uint32_t, float, float, float, PerturbExtras::SimpleCompression>(
-        const OrbitStorageTrace::DeviceInput<uint32_t, float, PerturbExtras::SimpleCompression> &,
+        const RefOrbitStorageTrace::DeviceInput<uint32_t, float, PerturbExtras::SimpleCompression> &,
         bool,
         float,
         float,
         uint32_t,
-        OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::ReadDevice<uint64_t, double, double, double, PerturbExtras::Disable>(
-    const OrbitStorageTrace::DeviceInput<uint64_t, double, PerturbExtras::Disable> &,
+        RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::ReadDevice<uint64_t, double, double, double, PerturbExtras::Disable>(
+    const RefOrbitStorageTrace::DeviceInput<uint64_t, double, PerturbExtras::Disable> &,
     bool,
     double,
     double,
     uint64_t,
-    OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::
+    RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::
     ReadDevice<uint64_t, double, double, double, PerturbExtras::SimpleCompression>(
-        const OrbitStorageTrace::DeviceInput<uint64_t, double, PerturbExtras::SimpleCompression> &,
+        const RefOrbitStorageTrace::DeviceInput<uint64_t, double, PerturbExtras::SimpleCompression> &,
         bool,
         double,
         double,
         uint64_t,
-        OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::
+        RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::
     ReadDevice<uint32_t, double, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, PerturbExtras::Disable>(
-        const OrbitStorageTrace::DeviceInput<uint32_t, double, PerturbExtras::Disable> &,
+        const RefOrbitStorageTrace::DeviceInput<uint32_t, double, PerturbExtras::Disable> &,
         bool,
         CudaDblflt<MattDblflt>,
         CudaDblflt<MattDblflt>,
         uint32_t,
-        OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::ReadDevice<uint32_t,
-                                            CudaDblflt<MattDblflt>,
-                                            CudaDblflt<MattDblflt>,
-                                            CudaDblflt<MattDblflt>,
-                                            PerturbExtras::Disable>(
-    const OrbitStorageTrace::DeviceInput<uint32_t, CudaDblflt<MattDblflt>, PerturbExtras::Disable> &,
+        RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::ReadDevice<uint32_t,
+                                               CudaDblflt<MattDblflt>,
+                                               CudaDblflt<MattDblflt>,
+                                               CudaDblflt<MattDblflt>,
+                                               PerturbExtras::Disable>(
+    const RefOrbitStorageTrace::DeviceInput<uint32_t, CudaDblflt<MattDblflt>, PerturbExtras::Disable> &,
     bool,
     CudaDblflt<MattDblflt>,
     CudaDblflt<MattDblflt>,
     uint32_t,
-    OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::ReadDevice<uint32_t,
-                                            CudaDblflt<MattDblflt>,
-                                            CudaDblflt<MattDblflt>,
-                                            CudaDblflt<MattDblflt>,
-                                            PerturbExtras::SimpleCompression>(
-    const OrbitStorageTrace::
+    RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::ReadDevice<uint32_t,
+                                               CudaDblflt<MattDblflt>,
+                                               CudaDblflt<MattDblflt>,
+                                               CudaDblflt<MattDblflt>,
+                                               PerturbExtras::SimpleCompression>(
+    const RefOrbitStorageTrace::
         DeviceInput<uint32_t, CudaDblflt<MattDblflt>, PerturbExtras::SimpleCompression> &,
     bool,
     CudaDblflt<MattDblflt>,
     CudaDblflt<MattDblflt>,
     uint32_t,
-    OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::
+    RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::
     ReadDevice<uint32_t, HDRFloat<float>, HDRFloat<float>, float, PerturbExtras::Disable>(
-        const OrbitStorageTrace::DeviceInput<uint32_t, HDRFloat<float>, PerturbExtras::Disable> &,
+        const RefOrbitStorageTrace::DeviceInput<uint32_t, HDRFloat<float>, PerturbExtras::Disable> &,
         bool,
         HDRFloat<float>,
         HDRFloat<float>,
         uint32_t,
-        OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::
+        RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::
     ReadDevice<uint32_t, HDRFloat<float>, HDRFloat<float>, float, PerturbExtras::SimpleCompression>(
-        const OrbitStorageTrace::DeviceInput<uint32_t, HDRFloat<float>, PerturbExtras::SimpleCompression>
-            &,
+        const RefOrbitStorageTrace::
+            DeviceInput<uint32_t, HDRFloat<float>, PerturbExtras::SimpleCompression> &,
         bool,
         HDRFloat<float>,
         HDRFloat<float>,
         uint32_t,
-        OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::
+        RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::
     ReadDevice<uint64_t, HDRFloat<double>, HDRFloat<double>, double, PerturbExtras::Disable>(
-        const OrbitStorageTrace::DeviceInput<uint64_t, HDRFloat<double>, PerturbExtras::Disable> &,
+        const RefOrbitStorageTrace::DeviceInput<uint64_t, HDRFloat<double>, PerturbExtras::Disable> &,
         bool,
         HDRFloat<double>,
         HDRFloat<double>,
         uint64_t,
-        OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::ReadDevice<uint64_t,
-                                            HDRFloat<double>,
-                                            HDRFloat<double>,
-                                            double,
-                                            PerturbExtras::SimpleCompression>(
-    const OrbitStorageTrace::DeviceInput<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression> &,
-    bool,
-    HDRFloat<double>,
-    HDRFloat<double>,
-    uint64_t,
-    OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::ReadDevice<uint32_t,
-                                            HDRFloat<double>,
-                                            HDRFloat<CudaDblflt<MattDblflt>>,
-                                            CudaDblflt<MattDblflt>,
-                                            PerturbExtras::Disable>(
-    const OrbitStorageTrace::DeviceInput<uint32_t, HDRFloat<double>, PerturbExtras::Disable> &,
+        RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::
+    ReadDevice<uint64_t, HDRFloat<double>, HDRFloat<double>, double, PerturbExtras::SimpleCompression>(
+        const RefOrbitStorageTrace::
+            DeviceInput<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression> &,
+        bool,
+        HDRFloat<double>,
+        HDRFloat<double>,
+        uint64_t,
+        RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::ReadDevice<uint32_t,
+                                               HDRFloat<double>,
+                                               HDRFloat<CudaDblflt<MattDblflt>>,
+                                               CudaDblflt<MattDblflt>,
+                                               PerturbExtras::Disable>(
+    const RefOrbitStorageTrace::DeviceInput<uint32_t, HDRFloat<double>, PerturbExtras::Disable> &,
     bool,
     HDRFloat<CudaDblflt<MattDblflt>>,
     HDRFloat<CudaDblflt<MattDblflt>>,
     uint32_t,
-    OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::ReadDevice<uint32_t,
-                                            HDRFloat<CudaDblflt<MattDblflt>>,
-                                            HDRFloat<CudaDblflt<MattDblflt>>,
-                                            CudaDblflt<MattDblflt>,
-                                            PerturbExtras::Disable>(
-    const OrbitStorageTrace::
+    RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::ReadDevice<uint32_t,
+                                               HDRFloat<CudaDblflt<MattDblflt>>,
+                                               HDRFloat<CudaDblflt<MattDblflt>>,
+                                               CudaDblflt<MattDblflt>,
+                                               PerturbExtras::Disable>(
+    const RefOrbitStorageTrace::
         DeviceInput<uint32_t, HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::Disable> &,
     bool,
     HDRFloat<CudaDblflt<MattDblflt>>,
     HDRFloat<CudaDblflt<MattDblflt>>,
     uint32_t,
-    OrbitStorageTrace::Readback &);
-template void OrbitStorageTrace::ReadDevice<uint32_t,
-                                            HDRFloat<CudaDblflt<MattDblflt>>,
-                                            HDRFloat<CudaDblflt<MattDblflt>>,
-                                            CudaDblflt<MattDblflt>,
-                                            PerturbExtras::SimpleCompression>(
-    const OrbitStorageTrace::
+    RefOrbitStorageTrace::Readback &);
+template void RefOrbitStorageTrace::ReadDevice<uint32_t,
+                                               HDRFloat<CudaDblflt<MattDblflt>>,
+                                               HDRFloat<CudaDblflt<MattDblflt>>,
+                                               CudaDblflt<MattDblflt>,
+                                               PerturbExtras::SimpleCompression>(
+    const RefOrbitStorageTrace::
         DeviceInput<uint32_t, HDRFloat<CudaDblflt<MattDblflt>>, PerturbExtras::SimpleCompression> &,
     bool,
     HDRFloat<CudaDblflt<MattDblflt>>,
     HDRFloat<CudaDblflt<MattDblflt>>,
     uint32_t,
-    OrbitStorageTrace::Readback &);
+    RefOrbitStorageTrace::Readback &);
 
 TEST(CudaLA_ScalarScreen)
 {
@@ -1065,7 +1062,7 @@ void
 CompareOrbit(uint32_t active, uint64_t limit)
 {
     using Workspace = HpShark::NTT::NttWorkspace<P>;
-    OrbitOracle oracle(std::string(P::EnableNewtonRaphson ? "nr-" : "render-") + std::to_string(active) +
+    OrbitOracle oracle(std::string(P::EnableFeatureFinder ? "nr-" : "render-") + std::to_string(active) +
                        "-" + std::to_string(limit) + ".bin");
     oracle.Field(P::GlobalNumUint32);
     oracle.Field(active);
@@ -1106,11 +1103,11 @@ CompareOrbit(uint32_t active, uint64_t limit)
         *real,
         *imag,
         active,
-        Workspace::MinFusedStages + (P::EnableNewtonRaphson ? 0u : 1u),
+        Workspace::MinFusedStages + (P::EnableFeatureFinder ? 0u : 1u),
         Workspace::MinFusedStages + 3u);
     const auto open = [&](auto &prepared) {
-        if constexpr (P::EnableNewtonRaphson)
-            return HpShark::NTT::GpuNewtonSession<P>{launch, *real, *imag, prepared};
+        if constexpr (P::EnableFeatureFinder)
+            return HpShark::NTT::GpuFeatureFinderSession<P>{launch, *real, *imag, prepared};
         else
             return HpShark::NTT::GpuOrbitSession<P>{launch, radius, *real, *imag, prepared, nullptr};
     };
@@ -1118,7 +1115,7 @@ CompareOrbit(uint32_t active, uint64_t limit)
     auto fast = open(*tables);
     auto &a = base.GetResults();
     auto &b = fast.GetResults();
-    if constexpr (P::EnableNewtonRaphson) {
+    if constexpr (P::EnableFeatureFinder) {
         // A fresh NR solve starts at zero, not the first rendered sample.
         for (auto *state : {&a, &b}) {
             state->ZReal = HpShark::HpSharkFloat<P>{};
@@ -1140,13 +1137,13 @@ CompareOrbit(uint32_t active, uint64_t limit)
         // Include single-step and odd-length boundaries before full chunks.
         const uint64_t n = std::min<uint64_t>(limit - done, done == 0 ? 1 : (done == 1 ? 7 : 1024));
         base.InvokeChunk(n);
-        if constexpr (P::EnableNewtonRaphson)
+        if constexpr (P::EnableFeatureFinder)
             fast.InvokeChunk(n);
         else
             fast.InvokeRenderChunk(n);
-        if constexpr (P::EnableNewtonRaphson) {
-            ASSERT_TRUE(a.Status == HpShark::NewtonPlanStatus::Ready &&
-                        b.Status == HpShark::NewtonPlanStatus::Ready);
+        if constexpr (P::EnableFeatureFinder) {
+            ASSERT_TRUE(a.Status == HpShark::FeatureFinderPlanStatus::Ready &&
+                        b.Status == HpShark::FeatureFinderPlanStatus::Ready);
             // The archived trace used the renderer's status encoding.
             oracle.Field(HpShark::PeriodicityResult::Continue);
         } else {
@@ -1157,7 +1154,7 @@ CompareOrbit(uint32_t active, uint64_t limit)
         oracle.Field(a.OutputIterCount);
         ASSERT_EQ(a.OutputIterCount, b.OutputIterCount);
         ASSERT_TRUE(a.OutputIterCount > 0 && a.OutputIterCount <= n);
-        if constexpr (!P::EnableNewtonRaphson) {
+        if constexpr (!P::EnableFeatureFinder) {
             // The renderer does not request operands. Inspect them separately
             // here so the selective transfer is exercised on every boundary.
             ASSERT_EQ(
@@ -1169,7 +1166,7 @@ CompareOrbit(uint32_t active, uint64_t limit)
         }
         same(a.ZReal, b.ZReal);
         same(a.ZImag, b.ZImag);
-        if constexpr (P::EnableNewtonRaphson) {
+        if constexpr (P::EnableFeatureFinder) {
             oracle.Hdr(a.D2Real);
             oracle.Hdr(a.D2Imag);
             same(a.DzdcReal, b.DzdcReal);
@@ -1189,7 +1186,7 @@ CompareOrbit(uint32_t active, uint64_t limit)
             }
         }
         done += a.OutputIterCount;
-        if constexpr (!P::EnableNewtonRaphson) {
+        if constexpr (!P::EnableFeatureFinder) {
             if (a.PeriodicityStatus != HpShark::PeriodicityResult::Continue)
                 break;
         }
@@ -1202,13 +1199,13 @@ CompareOrbit(uint32_t active, uint64_t limit)
 TEST(CudaReference_ExactSchedules)
 {
     CompareOrbit<HpShark::SharkParams1>(129, 16045);
-    CompareOrbit<HpShark::SharkParamsNR1>(129, 16045);
+    CompareOrbit<HpShark::SharkParamsFeatureFinder1>(129, 16045);
     CompareOrbit<HpShark::SharkParams2>(512, 1061);
-    CompareOrbit<HpShark::SharkParamsNR2>(512, 1061);
+    CompareOrbit<HpShark::SharkParamsFeatureFinder2>(512, 1061);
     CompareOrbit<HpShark::SharkParams7>(10000, 1000);
-    CompareOrbit<HpShark::SharkParamsNR7>(10000, 1000);
+    CompareOrbit<HpShark::SharkParamsFeatureFinder7>(10000, 1000);
     CompareOrbit<HpShark::SharkParams7>(10000, 16045);
-    CompareOrbit<HpShark::SharkParamsNR7>(10000, 16045);
+    CompareOrbit<HpShark::SharkParamsFeatureFinder7>(10000, 16045);
 }
 
 TEST(CudaReference_PackingEdges)
@@ -1227,15 +1224,17 @@ TEST(CudaReference_NewtonIncompleteChunk)
     // z0=0 needs only a linear update. z1 squared needs a larger
     // transform than this deliberately underprepared workspace provides.
     const HpShark::LaunchParams launch{65, 256};
-    auto value = std::make_unique<HpShark::HpSharkFloat<HpShark::SharkParamsNR1>>();
+    auto value = std::make_unique<HpShark::HpSharkFloat<HpShark::SharkParamsFeatureFinder1>>();
     value->FromHDRFloat(HDRFloat<float>{-0.75f});
-    constexpr auto stages = HpShark::NTT::NttWorkspace<HpShark::SharkParamsNR1>::MinFusedStages;
-    auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<HpShark::SharkParamsNR1>(
-        launch, *value, *value, HpShark::SharkParamsNR1::GlobalNumUint32, stages, stages);
-    HpShark::NTT::GpuNewtonSession<HpShark::SharkParamsNR1> session{launch, *value, *value, *tables};
+    constexpr auto stages =
+        HpShark::NTT::NttWorkspace<HpShark::SharkParamsFeatureFinder1>::MinFusedStages;
+    auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<HpShark::SharkParamsFeatureFinder1>(
+        launch, *value, *value, HpShark::SharkParamsFeatureFinder1::GlobalNumUint32, stages, stages);
+    HpShark::NTT::GpuFeatureFinderSession<HpShark::SharkParamsFeatureFinder1> session{
+        launch, *value, *value, *tables};
     ASSERT_FALSE(session.Advance(2));
     ASSERT_EQ(session.GetResults().OutputIterCount, 1ull);
-    ASSERT_TRUE(session.GetResults().Status == HpShark::NewtonPlanStatus::Coefficients);
+    ASSERT_TRUE(session.GetResults().Status == HpShark::FeatureFinderPlanStatus::Coefficients);
 }
 
 namespace LAStudy {

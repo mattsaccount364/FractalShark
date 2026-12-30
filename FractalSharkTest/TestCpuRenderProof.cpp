@@ -2,7 +2,7 @@
 
 #include "CpuRenderTrace.h"
 #include "Fractal.h"
-#include "RefOrbitDetails.h"
+#include "RefOrbit/RefOrbitDetails.h"
 #include "RenderTestSupport.h"
 #include "ScopedMpir.h"
 #include "TestFramework.h"

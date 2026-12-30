@@ -50,10 +50,10 @@
     <ClInclude Include="HpSharkTestConfig.h" />
     <ClInclude Include="ReferenceOrbitResult.h" />
     <ClInclude Include="ReferenceReferenceOrbit2.h" />
-    <ClInclude Include="TestNewtonRaphson.h" />
+    <ClInclude Include="TestFeatureFinder.h" />
     <ClInclude Include="TestParams.h" />
     <ClInclude Include="Tests.h" />
-    <ClInclude Include="OrbitAudit.h" />
+    <ClInclude Include="RefOrbitAudit.h" />
     <ClInclude Include="TestTracker.h" />
   </ItemGroup>
   <ItemGroup>
@@ -61,7 +61,7 @@
     <ClCompile Include="HpSharkFloatTestLib.cpp" />
     <ClCompile Include="KernelInvokeReferenceCorrectness.cpp" />
     <ClCompile Include="ReferenceReferenceOrbit2.cpp" />
-    <ClCompile Include="TestNewtonRaphson.cpp" />
+    <ClCompile Include="TestFeatureFinder.cpp" />
     <ClCompile Include="Tests.cpp" />
     <ClCompile Include="TestTracker.cpp" />
   </ItemGroup>

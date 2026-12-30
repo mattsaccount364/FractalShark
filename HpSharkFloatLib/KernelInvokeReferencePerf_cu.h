@@ -92,12 +92,12 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
 
     // Allocate the globally shared debug/checksum scratch used by the reference kernel.
     constexpr size_t BytesToAllocate = HpShark::AdditionalUInt64Global * sizeof(uint64_t);
-    auto debugStorage = HpShark::OrbitArithmetic::AllocateDevice<uint64_t>(
+    auto debugStorage = HpShark::RefOrbitArithmetic::AllocateDevice<uint64_t>(
         BytesToAllocate, "cudaMalloc(reference debug storage)");
     combo->DeviceDebugStorage = debugStorage.get();
     constexpr int InitialByte = HpShark::TestInitCudaMemory ? 0xCD : 0;
-    HpShark::OrbitArithmetic::CheckCuda(cudaMemset(debugStorage.get(), InitialByte, BytesToAllocate),
-                                        "cudaMemset(reference debug storage)");
+    HpShark::RefOrbitArithmetic::CheckCuda(cudaMemset(debugStorage.get(), InitialByte, BytesToAllocate),
+                                           "cudaMemset(reference debug storage)");
 
     // Host only
     combo->KernelArgs[0] = (void *)&combo->DeviceResults;
@@ -109,25 +109,25 @@ InitHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
         nullptr, &DestroyReferenceStream);
     if constexpr (HpShark::CustomStream) {
         cudaStream_t stream = nullptr;
-        HpShark::OrbitArithmetic::CheckCuda(cudaStreamCreate(&stream), "cudaStreamCreate(reference)");
+        HpShark::RefOrbitArithmetic::CheckCuda(cudaStreamCreate(&stream), "cudaStreamCreate(reference)");
         ownedStream.reset(stream);
     }
     combo->Stream = reinterpret_cast<uintptr_t>(ownedStream.get());
 
     auto deviceResults =
-        HpShark::OrbitArithmetic::AllocateDevice<HpSharkReferenceResults<SharkFloatParams>>(
+        HpShark::RefOrbitArithmetic::AllocateDevice<HpSharkReferenceResults<SharkFloatParams>>(
             sizeof(*combo), "cudaMalloc(reference results)");
     combo->DeviceResults = deviceResults.get();
-    HpShark::OrbitArithmetic::CheckCuda(
+    HpShark::RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(deviceResults.get(), combo.get(), sizeof(*combo), cudaMemcpyHostToDevice),
         "cudaMemcpy(initial reference results H2D)");
 
     if constexpr (HpShark::CustomStream) {
         cudaDeviceProp prop{};
         int deviceId = 0;
-        HpShark::OrbitArithmetic::CheckCuda(cudaGetDevice(&deviceId), "cudaGetDevice(reference)");
-        HpShark::OrbitArithmetic::CheckCuda(cudaGetDeviceProperties(&prop, deviceId),
-                                            "cudaGetDeviceProperties(reference)");
+        HpShark::RefOrbitArithmetic::CheckCuda(cudaGetDevice(&deviceId), "cudaGetDevice(reference)");
+        HpShark::RefOrbitArithmetic::CheckCuda(cudaGetDeviceProperties(&prop, deviceId),
+                                               "cudaGetDeviceProperties(reference)");
         // Set L2 persisting cache to cover our actual working set, not the full L2.
         const size_t workingSetBytes =
             sizeof(HpSharkReferenceResults<SharkFloatParams>) + BytesToAllocate;
@@ -198,10 +198,10 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
             capture->AnchorWords > SharkFloatParams::GlobalNumUint32)
             throw FractalShark::FractalSharkSeriousException("Invalid transform capture width");
         if (!combo.DeviceCapture.Data) {
-            auto allocation = HpShark::OrbitArithmetic::AllocateDevice<uint32_t>(
+            auto allocation = HpShark::RefOrbitArithmetic::AllocateDevice<uint32_t>(
                 capture->Bytes(capacity), "cudaMalloc(transform capture)");
             const CaptureWindow window{allocation.get(), capture->Words, capture->AnchorWords};
-            HpShark::OrbitArithmetic::CheckCuda(
+            HpShark::RefOrbitArithmetic::CheckCuda(
                 cudaMemcpy(
                     &deviceResults->DeviceCapture, &window, sizeof(window), cudaMemcpyHostToDevice),
                 "cudaMemcpy(transform capture address)");
@@ -234,28 +234,28 @@ InvokeHpSharkReferenceKernel(const HpShark::LaunchParams &launchParams,
         // Neither the full-width checkpoint nor the ordinary sample
         // array is a CPU input. At the largest bucket the four coordinates
         // alone would cost 8 MiB per batch. Keep the session device-resident.
-        HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(&combo.OutputIterCount,
-                                                       &deviceResults->OutputIterCount,
-                                                       sizeof(combo.OutputIterCount),
-                                                       cudaMemcpyDeviceToHost),
-                                            "cudaMemcpy(transform capture length)");
+        HpShark::RefOrbitArithmetic::CheckCuda(cudaMemcpy(&combo.OutputIterCount,
+                                                          &deviceResults->OutputIterCount,
+                                                          sizeof(combo.OutputIterCount),
+                                                          cudaMemcpyDeviceToHost),
+                                               "cudaMemcpy(transform capture length)");
         const auto written = combo.OutputIterCount;
         if (written > numIters)
             throw FractalShark::FractalSharkSeriousException("Invalid transform capture count");
         if (written)
-            HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(capture->Data,
-                                                           combo.DeviceCapture.Data,
-                                                           capture->Bytes(written),
-                                                           cudaMemcpyDeviceToHost),
-                                                "cudaMemcpy(transform capture)");
+            HpShark::RefOrbitArithmetic::CheckCuda(cudaMemcpy(capture->Data,
+                                                              combo.DeviceCapture.Data,
+                                                              capture->Bytes(written),
+                                                              cudaMemcpyDeviceToHost),
+                                                   "cudaMemcpy(transform capture)");
         if (written < numIters) {
             // A range stop already includes the failed probe. Only an
             // unsupported alignment needs an extra marker for ST replay.
-            HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(&combo.PeriodicityStatus,
-                                                           &deviceResults->PeriodicityStatus,
-                                                           sizeof(combo.PeriodicityStatus),
-                                                           cudaMemcpyDeviceToHost),
-                                                "cudaMemcpy(transform capture stop)");
+            HpShark::RefOrbitArithmetic::CheckCuda(cudaMemcpy(&combo.PeriodicityStatus,
+                                                              &deviceResults->PeriodicityStatus,
+                                                              sizeof(combo.PeriodicityStatus),
+                                                              cudaMemcpyDeviceToHost),
+                                                   "cudaMemcpy(transform capture stop)");
             if (combo.PeriodicityStatus == PeriodicityResult::Unknown) {
                 std::fill_n(capture->Row(written), 2 * (capture->Words + 1), 0u);
                 ++combo.OutputIterCount;

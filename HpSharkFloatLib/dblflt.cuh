@@ -32,7 +32,7 @@
  * Release 1.2
  *
  * (1) Deployed new implementation of div_dblflt() and sqrt_dblflt() based on
- *     Newton-Raphson iteration, providing significant speedup.
+ *     FeatureFinder-Raphson iteration, providing significant speedup.
  * (2) Added new function rsqrt_dblflt() which provides reciprocal square root.
  *
  * Release 1.1
@@ -249,7 +249,7 @@ shiftleft_dblflt(dblflt a)
     return z;
 }
 
-/* Compute high-accuracy quotient of two double-float operands, using Newton-
+/* Compute high-accuracy quotient of two double-float operands, using FeatureFinder-
    Raphson iteration. Based on: T. Nagai, H. Yoshida, H. Kuroda, Y. Kanada.
    Fast Quadruple Precision Arithmetic Library on Parallel Computer SR11000/J2.
    In Proceedings of the 8th International Conference on Computational Science,
@@ -277,7 +277,7 @@ div_dblflt(dblflt a, dblflt b)
     return z;
 }
 
-/* Compute high-accuracy square root of a double-float number. Newton-Raphson
+/* Compute high-accuracy square root of a double-float number. FeatureFinder-Raphson
    iteration based on equation 4 from a paper by Alan Karp and Peter Markstein,
    High Precision Division and Square Root, ACM TOMS, vol. 23, no. 4, December
    1997, pp. 561-589. In the absence of underflow and overflow, the maximum
@@ -309,7 +309,7 @@ sqrt_dblflt(dblflt a)
 }
 
 /* Compute high-accuracy reciprocal square root of a double-double number.
-   Based on Newton-Raphson iteration. In the absence of underflow and overflow,
+   Based on FeatureFinder-Raphson iteration. In the absence of underflow and overflow,
    the maximum relative error observed with 10 billion test cases was
    6.4937771666026349e-32 (~= 2**-103.6026)
 */

@@ -209,13 +209,13 @@ TEST(OrbitStorage_MovieAndBatchSettings)
                             "render-algorithm=Cpu64PerturbedBLAV2HDR\n"
                             "la-storage=deduplicated\nla-grouping=medium\n"
                             "la-acceptance=relaxed\norbit-storage=lossy-rc\n";
-    const auto check = [](const RenderRequest &request, OrbitStorage::Mode method) {
+    const auto check = [](const RenderRequest &request, RefOrbitStorageMode method) {
         ASSERT_TRUE(request.Storage == method);
         ASSERT_TRUE(request.LAGrouping == LAParameters::Grouping::Medium);
         ASSERT_TRUE(request.LAStorage == LAParameters::Storage::Deduplicated);
         ASSERT_TRUE(request.LAAcceptance == LAParameters::Acceptance::Relaxed);
     };
-    for (const auto &entry : OrbitStorage::Methods) {
+    for (const auto &entry : RefOrbitStorageMethods) {
         fractal
             .EnqueueMutation(
                 "switch storage",
@@ -232,7 +232,7 @@ TEST(OrbitStorage_MovieAndBatchSettings)
         ASSERT_THROWS(Cli::BuildMovieSettings(config, UINT64_MAX), FractalSharkSeriousException);
 
         batchText += std::string("[image ") + entry.Key + "]\n";
-        if (entry.Method != OrbitStorage::Mode::LossyRC)
+        if (entry.Method != RefOrbitStorageMode::LossyRC)
             batchText += std::string("orbit-storage=") + entry.Key + "\n";
     }
     const auto file = directory.Path / "batch.ini";
@@ -240,7 +240,7 @@ TEST(OrbitStorage_MovieAndBatchSettings)
     Cli::BatchFile batch;
     std::string error;
     ASSERT_TRUE(Cli::LoadBatchFile(file, batch, error));
-    ASSERT_EQ(batch.Images.size(), OrbitStorage::Methods.size());
+    ASSERT_EQ(batch.Images.size(), RefOrbitStorageMethods.size());
     for (size_t i = 0; i < batch.Images.size(); ++i) {
         const auto &image = batch.Images[i];
         ASSERT_TRUE(image.Error.empty());
@@ -250,7 +250,7 @@ TEST(OrbitStorage_MovieAndBatchSettings)
         ASSERT_TRUE(Cli::ValidateRenderArgs(args, error, false));
         RenderRequest request;
         ASSERT_EQ(Cli::BuildRenderRequest(args, request, error, 16, 16, UINT64_MAX), 0);
-        check(request, OrbitStorage::Methods[i].Method);
+        check(request, RefOrbitStorageMethods[i].Method);
     }
 }
 
@@ -271,7 +271,7 @@ TEST(OrbitStorage_MovieAutoTransitionsAndResume)
         const auto request = [](const Cli::MovieConfig &config) {
             const auto settings = Cli::BuildMovieSettings(config, UINT64_MAX);
             ASSERT_TRUE(settings.Request.Algorithm.Algorithm == RenderAlgorithmEnum::AUTO);
-            ASSERT_TRUE(settings.Request.Storage == OrbitStorage::Mode::LosslessFmaBitmap);
+            ASSERT_TRUE(settings.Request.Storage == RefOrbitStorageMode::LosslessFmaBitmap);
             return settings;
         };
         ASSERT_EQ(Cli::RunMovie(job, file, GpuMode::Disabled, UINT64_MAX, request), 0);

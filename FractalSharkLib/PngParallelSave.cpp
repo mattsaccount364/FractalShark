@@ -6,7 +6,7 @@
 #include "FractalSharkGpuLib/GpuSaveEncoder.h"
 #include "PngParallelSave.h"
 #include "PngSaveLayout.h"
-#include "SaveFileTransaction.h"
+#include "TransactionalFileSave.h"
 #include "Utilities.h"
 #include "WPngImage/lodepng.h"
 #include <algorithm>
@@ -325,7 +325,7 @@ PngParallelSave::Run()
             filename = ResolveFilename(++index);
             continue;
         }
-        auto result = SaveFileTransaction::Write(filename, overwrite, [&](std::ostream &out) {
+        auto result = WriteFileTransactionally(filename, overwrite, [&](std::ostream &out) {
             if (m_Type == Type::ItersText) {
                 WriteIterations(out);
             } else {

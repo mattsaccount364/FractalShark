@@ -11,12 +11,12 @@
 #include "Environment.h"
 #include "Fractal.h"
 #include "PixelEscape.h"
-#include "RefOrbitBackendPolicy.h"
-#include "RefOrbitPublication.h"
+#include "RefOrbit/RefOrbitBackendPolicy.h"
+#include "RefOrbit/RefOrbitPublication.h"
 
 #include "BLAS.h"
 #include "CpuRenderTrace.h"
-#include "FeatureFinderOrchestrator.h"
+#include "FeatureFinder/FeatureFinderOrchestrator.h"
 #include "FractalSaveThreadPool.h"
 
 #include <algorithm>
@@ -26,14 +26,14 @@
 #include <utility>
 
 #include "AutoZoomer.h"
-#include "FeatureFinder.h"
-#include "FeatureSummary.h"
+#include "FeatureFinder/FeatureFinder.h"
+#include "FeatureFinder/FeatureSummary.h"
 #include "HDRFloatComplex.h"
 #include "LAInfoDeep.h"
 #include "LAReference.h"
 #include "LAv3Construction.h"
-#include "SaveFileTransaction.h"
 #include "ScopedMpir.h"
+#include "TransactionalFileSave.h"
 #include "WPngImage/lodepng.h"
 
 #include "BenchmarkData.h"
@@ -115,7 +115,7 @@ CaptureCpuReference(FractalShark::CpuRenderTrace &trace,
     trace.m_Max = {CaptureMpirForTrace(view.GetMaxX()), CaptureMpirForTrace(view.GetMaxY())};
     trace.m_Anchor = {CaptureMpirForTrace(results.GetHiX()), CaptureMpirForTrace(results.GetHiY())};
     trace.m_Pixels.resize(columns * rows);
-    OrbitStorage::Reader<IterType, T, PExtras> reader{results};
+    RefOrbitStorageReader<IterType, T, PExtras> reader{results};
     const auto count = results.GetCountOrbitEntries();
     trace.m_Reference.reserve(count);
     for (size_t index = 0; index < count; ++index) {
@@ -731,9 +731,10 @@ void
 Fractal::AutoZoom(int clientX, int clientY)
 {
     if constexpr (h == AutoZoomHeuristic::Feature) {
-        AutoZoomer(*this).RunFeatureAtPoint(clientX, clientY, NRCheckpointSavePolicy::Save);
+        AutoZoomer(*this).RunFeatureAtPoint(clientX, clientY, FeatureFinderCheckpointSavePolicy::Save);
     } else if constexpr (h == AutoZoomHeuristic::FeatureNoSave) {
-        AutoZoomer(*this).RunFeatureAtPoint(clientX, clientY, NRCheckpointSavePolicy::PreserveExisting);
+        AutoZoomer(*this).RunFeatureAtPoint(
+            clientX, clientY, FeatureFinderCheckpointSavePolicy::PreserveExisting);
     } else {
         AutoZoom<h>();
     }
@@ -1004,11 +1005,11 @@ Fractal::ResolveAutoRenderAlgorithm(const HighPrecision &zoomFactor, bool gpuAva
 }
 
 void
-Fractal::SetOrbitStorage(OrbitStorage::Options options)
+Fractal::SetOrbitStorage(RefOrbitStorageOptions options)
 {
     const auto selected = SupportsOrbitStorage(GetRenderAlgorithm().Algorithm)
-                              ? OrbitStorage::Normalize(options)
-                              : OrbitStorage::Options{};
+                              ? NormalizeRefOrbitStorage(options)
+                              : RefOrbitStorageOptions{};
     if (m_OrbitStorage == selected)
         return;
     m_OrbitStorage = selected;
@@ -1021,7 +1022,7 @@ Fractal::NormalizeOrbitStorage()
 {
     // Apply this at the mutation boundary. A getter must never mutate the
     // selection, and zooming back in cannot restore a hidden old preference.
-    if (m_OrbitStorage.Method != OrbitStorage::Mode::Uncompressed &&
+    if (m_OrbitStorage.Method != RefOrbitStorageMode::Uncompressed &&
         !SupportsOrbitStorage(GetRenderAlgorithm().Algorithm))
         SetOrbitStorage({});
 }
@@ -1287,20 +1288,20 @@ Fractal::PrepareReferenceForCurrentView()
                     // Keep the method through dispatch. Raw and packed inputs
                     // share a plain entry type but have different host types
                     // for 2x32. Only vector inputs own a converted host array.
-                    const auto build = [&]<OrbitStorage::Mode Method>() {
+                    const auto build = [&]<RefOrbitStorageMode Method>() {
                         using HostType =
-                            std::conditional_t<OrbitStorage::IsPacked(Method), PreparedType, OrbitType>;
+                            std::conditional_t<IsPackedRefOrbit(Method), PreparedType, OrbitType>;
                         m_RefOrbit.GetAndCreateUsefulPerturbationResults<IterType,
                                                                          PreparedType,
                                                                          PreparedSubtype,
-                                                                         OrbitStorage::Layout<Method>,
+                                                                         RefOrbitStorageLayout<Method>,
                                                                          la,
                                                                          HostType>(m_Ptz);
                     };
                     if constexpr (SupportsOrbitStorage(candidate.Algorithm))
-                        OrbitStorage::Visit(m_OrbitStorage.Method, build);
+                        VisitRefOrbitStorage(m_OrbitStorage.Method, build);
                     else
-                        build.template operator()<OrbitStorage::Mode::Uncompressed>();
+                        build.template operator()<RefOrbitStorageMode::Uncompressed>();
                 }
             }
         });
@@ -1556,7 +1557,7 @@ Fractal::CalcFractalTypedIter(RendererIndex idx, bool drawFractal, CalcContext &
                 if constexpr (SupportsOrbitStorage(candidate.Algorithm)) {
                     if (candidate.Algorithm != algorithm.Algorithm)
                         return;
-                    OrbitStorage::VisitLayout(m_OrbitStorage.Method, [&]<PerturbExtras Layout>() {
+                    VisitRefOrbitLayout(m_OrbitStorage.Method, [&]<PerturbExtras Layout>() {
                         if constexpr (candidate.Gpu == RequiresGpu::Yes)
                             CalcGpuPerturbationFractalLAv2<IterType, Algorithm, Layout>(
                                 idx, drawFractal, ctx);
@@ -1929,7 +1930,7 @@ Fractal::ClearAllFoundFeatures()
 bool
 Fractal::ZoomToFoundFeature(FeatureSummary &feature,
                             const HighPrecision *zoomFactor,
-                            NRCheckpointSavePolicy checkpointSavePolicy)
+                            FeatureFinderCheckpointSavePolicy checkpointSavePolicy)
 {
     return m_FeatureOrchestrator->ZoomToFoundFeature(feature, zoomFactor, checkpointSavePolicy);
 }
@@ -1941,27 +1942,29 @@ Fractal::ChooseClosestFeatureToScreenPoint(int clientX, int clientY) const
 }
 
 bool
-Fractal::ZoomToFoundFeature(int clientX, int clientY, NRCheckpointSavePolicy checkpointSavePolicy)
+Fractal::ZoomToFoundFeature(int clientX,
+                            int clientY,
+                            FeatureFinderCheckpointSavePolicy checkpointSavePolicy)
 {
     return m_FeatureOrchestrator->ZoomToFoundFeature(clientX, clientY, checkpointSavePolicy);
 }
 
 bool
-Fractal::ResumeNRFromCheckpoint()
+Fractal::ResumeFeatureFinderFromCheckpoint()
 {
     return m_FeatureOrchestrator->ResumeFromCheckpoint();
 }
 
-NRInnerLoopBackend
-Fractal::GetNRInnerLoopBackend() const
+FeatureFinderBackend
+Fractal::GetFeatureFinderBackend() const
 {
-    return m_FeatureOrchestrator->GetNRInnerLoopBackend();
+    return m_FeatureOrchestrator->GetFeatureFinderBackend();
 }
 
 void
-Fractal::SetNRInnerLoopBackend(NRInnerLoopBackend v)
+Fractal::SetFeatureFinderBackend(FeatureFinderBackend v)
 {
-    m_FeatureOrchestrator->SetNRInnerLoopBackend(v);
+    m_FeatureOrchestrator->SetFeatureFinderBackend(v);
 }
 
 template <typename IterType, class T>
@@ -1996,7 +1999,7 @@ Fractal::CalcGpuFractal(RendererIndex idx, [[maybe_unused]] bool drawFractal, Ca
                 HighPrecision scratch{HighPrecision::SetPrecision::True, value.precisionInBits()};
                 return Formula::ProjectPair(value, scratch);
             } else
-                return ProjectOrbitSample<T>(value.backend()).Published;
+                return ProjectRefOrbitSample<T>(value.backend()).Published;
         };
         if (perturb || pair) {
             dx2 = project(view.GetDeltaX(target.m_OutputWidth, target.m_Antialiasing));
@@ -2111,7 +2114,7 @@ Fractal::CalcCpuPerturbationFractal(CalcContext &ctx)
     auto oneThread = [&]() {
         FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractal thread");
         auto compressionHelper{
-            std::make_unique<OrbitStorage::Reader<IterType, double, PerturbExtras::Disable>>(*results)};
+            std::make_unique<RefOrbitStorageReader<IterType, double, PerturbExtras::Disable>>(*results)};
 
         for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
             if (atomics[y] != 0) {
@@ -2384,7 +2387,7 @@ Fractal::CalcCpuPerturbationFractalBLA(CalcContext &ctx)
         // bool periodicity_should_break = false;
 
         auto compressionHelper{
-            std::make_unique<OrbitStorage::Reader<IterType, T, PerturbExtras::Disable>>(*results)};
+            std::make_unique<RefOrbitStorageReader<IterType, T, PerturbExtras::Disable>>(*results)};
 
         for (size_t y = 0; y < ctx.ItersMemory.m_Height; y++) {
             if (atomics[y] != 0) {
@@ -2613,10 +2616,10 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     const IterType maxRefIteration = results->GetCountOrbitEntries() - 1;
     const IterType period = results->GetPeriodMaybeZero();
     const IterType limit = GetNumIterations<IterType>();
-    auto oneThread = [&]<OrbitStorage::Mode Method, bool Capture>() {
+    auto oneThread = [&]<RefOrbitStorageMode Method, bool Capture>() {
         FractalShark::Platform::SetCurrentThreadName(L"CalcCpuPerturbationFractalLAV2 thread");
 
-        OrbitStorage::View<Method, IterType, T> orbit{*results};
+        RefOrbitPixelReader<Method, IterType, T> orbit{*results};
         const auto readOrbit = [&](IterType index) {
             T x, y;
             orbit.Read(index, x, y);
@@ -2737,8 +2740,8 @@ Fractal::CalcCpuPerturbationFractalLAV2(CalcContext &ctx)
     if (!ctx.Export)
         m_BenchmarkData.m_PerPixel.StartTimer();
 
-    OrbitStorage::Visit(results->GetOrbitStorage().Method, [&]<OrbitStorage::Mode Method>() {
-        if constexpr (OrbitStorage::Layout<Method> == PExtras) {
+    VisitRefOrbitStorage(results->GetOrbitStorage().Method, [&]<RefOrbitStorageMode Method>() {
+        if constexpr (RefOrbitStorageLayout<Method> == PExtras) {
             m_CpuPixelWorkers.Run(numThreads, [&](size_t) {
                 if (proofTrace)
                     oneThread.template operator()<Method, true>();
@@ -2912,8 +2915,8 @@ Fractal::CalcGpuPerturbationFractalLAv2(RendererIndex idx,
         return true;
     };
     if constexpr (PExtras == PerturbExtras::Disable) {
-        if (!(OrbitStorage::IsPacked(m_OrbitStorage.Method) ? prepare.template operator()<true>()
-                                                            : prepare.template operator()<false>()))
+        if (!(IsPackedRefOrbit(m_OrbitStorage.Method) ? prepare.template operator()<true>()
+                                                      : prepare.template operator()<false>()))
             return;
     } else if (!prepare.template operator()<false>()) {
         return;
@@ -3066,8 +3069,8 @@ Fractal::SaveReferenceOrbitImage(const std::wstring &filename) const
                         LCT_RGB,
                         16))
         throw FractalSharkSeriousException("Cannot encode reference orbit image");
-    const auto result = SaveFileTransaction::Write(
-        filename, SaveOverwritePolicy::ReplaceExisting, [&](std::ostream &out) {
+    const auto result =
+        WriteFileTransactionally(filename, SaveOverwritePolicy::ReplaceExisting, [&](std::ostream &out) {
             out.write(reinterpret_cast<const char *>(png.data()),
                       static_cast<std::streamsize>(png.size()));
         });
@@ -3483,7 +3486,7 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
     facts.PaletteRotation = m_Palette.GetPaletteRotation();
     facts.Algorithm = algorithm;
     facts.Storage = SupportsOrbitStorage(algorithm.Algorithm) ? m_OrbitStorage.Method
-                                                              : OrbitStorage::Mode::Uncompressed;
+                                                              : RefOrbitStorageMode::Uncompressed;
     facts.IterType = GetIterType();
     facts.AutoPixels = m_RenderAlgorithm.Algorithm == RenderAlgorithmEnum::AUTO;
     facts.Width = GetRenderWidth();
@@ -3517,7 +3520,7 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
     // The first snapshot is taken during pool construction, before
     // construction of the feature finder. Later frames own a value copy.
     if (m_FeatureOrchestrator)
-        facts.LastAdaptiveNewton = m_FeatureOrchestrator->GetLastAdaptiveNewton();
+        facts.LastAdaptiveFeatureFinder = m_FeatureOrchestrator->GetLastFeatureFinderAdaptiveStats();
     return facts;
 }
 
@@ -3706,7 +3709,7 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
     }
 
     if (!view.OrbitView && SupportsOrbitStorage(facts.Algorithm.Algorithm))
-        shortStr += std::format("Orbit storage = {}\r\n", OrbitStorage::Describe(facts.Storage).Name);
+        shortStr += std::format("Orbit storage = {}\r\n", DescribeRefOrbitStorage(facts.Storage).Name);
     if (!view.OrbitView)
         shortStr += "\r\nLA parameters:\r\n" + laParametersStr;
     if (!settingsOnly && !view.OrbitView && !facts.Progressive) {
@@ -3720,7 +3723,7 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                 facts.LoadMs,
                                 facts.FeatureMs,
                                 facts.RefinementMs);
-        if (const auto &nr = facts.LastAdaptiveNewton) {
+        if (const auto &nr = facts.LastAdaptiveFeatureFinder) {
             shortStr += std::format(
                 "Last Newton result = Adaptive, period {}, "
                 "guarded numerical check, {}-bit target\r\n"
@@ -3740,7 +3743,7 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                 nr->HalleySteps,
                 nr->MainPasses,
                 nr->ValidationPasses,
-                Newton::BackendName(nr->Choice),
+                FeatureFinderBackendName(nr->Choice),
                 nr->Resumed ? "resumed" : "fresh",
                 nr->CpuSteps - nr->MtSteps,
                 nr->MtSteps,
@@ -3800,7 +3803,7 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                     upload.MappedOrbitBytes,
                                     upload.DeviceLABytes,
                                     upload.MappedLABytes);
-            if (OrbitStorage::IsPacked(orbit.Storage))
+            if (IsPackedRefOrbit(orbit.Storage))
                 shortStr += std::format("CUDA orbit lookup = {}\r\n",
                                         upload.Direct ? "Direct dictionary" : "Packed blocks");
         }
@@ -3813,13 +3816,13 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
             shortStr += std::format("Bits per sample = {:.3f}\r\nCompression ratio (bytes) = {:.3f}\r\n",
                                     8.0 * orbit.OrbitBytes / orbit.UncompressedIters,
                                     static_cast<double>(orbit.RawOrbitBytes) / orbit.OrbitBytes);
-        if (OrbitStorage::IsPacked(orbit.Storage)) {
+        if (IsPackedRefOrbit(orbit.Storage)) {
             shortStr += std::format("Shared spans = {}\r\n", orbit.SharedSpans);
             if (orbit.PreferredUploadBytes)
                 shortStr += std::format("Preferred GPU orbit bytes = {} ({})\r\n",
                                         orbit.PreferredUploadBytes,
                                         orbit.DirectDictionary ? "direct dictionary" : "packed blocks");
-        } else if (orbit.Storage == OrbitStorage::Mode::LossyRC) {
+        } else if (orbit.Storage == RefOrbitStorageMode::LossyRC) {
             shortStr += std::format("Waypoints = {}\r\nCompression error exp = {}\r\n",
                                     orbit.CompressedIters,
                                     orbit.CompressionErrorExp);

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "OrbitArithmetic_cu.h"
+#include "RefOrbitArithmetic_cu.h"
 
 // Carry publication, prefix resolution and signed normalization for the two orbit components.
 namespace HpShark::NTT::ReferenceDetail {
@@ -50,7 +50,7 @@ ComputeAlignedB16SignedLimb(cooperative_groups::grid_group &grid,
             return sum;
         }
     }
-    HpShark::OrbitArithmetic::MattsCudaAssert(plan.b == 16);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(plan.b == 16);
     const uint32_t limbIndex = limbBegin + laneIndex;
     const bool limbIsValid = laneIndex < tileLimbCount;
     const uint32_t limbEnd = limbBegin + tileLimbCount - 1u;
@@ -347,15 +347,15 @@ FindLowestNonZero(cooperative_groups::grid_group &grid,
             const uint32_t imagLowest = imagControl[FinalizationNonZeroReductionControl];
             if (realEnabled && index < realCount) {
                 if (index < realLowest)
-                    HpShark::OrbitArithmetic::MattsCudaAssert(realDigits[index] == 0u);
+                    HpShark::RefOrbitArithmetic::MattsCudaAssert(realDigits[index] == 0u);
                 if (index == realLowest)
-                    HpShark::OrbitArithmetic::MattsCudaAssert(realDigits[index] != 0u);
+                    HpShark::RefOrbitArithmetic::MattsCudaAssert(realDigits[index] != 0u);
             }
             if (imagEnabled && index < imagCount) {
                 if (index < imagLowest)
-                    HpShark::OrbitArithmetic::MattsCudaAssert(imagDigits[index] == 0u);
+                    HpShark::RefOrbitArithmetic::MattsCudaAssert(imagDigits[index] == 0u);
                 if (index == imagLowest)
-                    HpShark::OrbitArithmetic::MattsCudaAssert(imagDigits[index] != 0u);
+                    HpShark::RefOrbitArithmetic::MattsCudaAssert(imagDigits[index] != 0u);
             }
         }
         grid.sync();
@@ -485,10 +485,10 @@ ResolveCarryPrefixHistory(HpSharkReferencePackedCarryPrefixDescriptor *SharkRest
             }
         } while (descriptorCount == 0u);
 
-        HpShark::OrbitArithmetic::MattsCudaAssert(descriptorCount <= validDescriptorCount);
-        HpShark::OrbitArithmetic::MattsCudaAssert(lane >= descriptorCount ||
-                                                  state == CarryPrefixDescriptorState::Aggregate ||
-                                                  state == CarryPrefixDescriptorState::Prefix);
+        HpShark::RefOrbitArithmetic::MattsCudaAssert(descriptorCount <= validDescriptorCount);
+        HpShark::RefOrbitArithmetic::MattsCudaAssert(lane >= descriptorCount ||
+                                                     state == CarryPrefixDescriptorState::Aggregate ||
+                                                     state == CarryPrefixDescriptorState::Prefix);
         uint32_t transform = Identity;
         if (lane < descriptorCount) {
             transform = state == CarryPrefixDescriptorState::Prefix
@@ -509,7 +509,7 @@ ResolveCarryPrefixHistory(HpSharkReferencePackedCarryPrefixDescriptor *SharkRest
         if (foundPrefix)
             break;
         const int32_t nextPreviousPart = previousPart - static_cast<int32_t>(descriptorCount);
-        HpShark::OrbitArithmetic::MattsCudaAssert(nextPreviousPart < previousPart);
+        HpShark::RefOrbitArithmetic::MattsCudaAssert(nextPreviousPart < previousPart);
         previousPart = nextPreviousPart;
     }
 
@@ -588,10 +588,10 @@ ResolveCarryPrefixWindow(HpSharkReferencePackedCarryPrefixDescriptor *SharkRestr
         }
     } while (descriptorCount == 0u);
 
-    HpShark::OrbitArithmetic::MattsCudaAssert(descriptorCount <= validDescriptorCount);
-    HpShark::OrbitArithmetic::MattsCudaAssert(lane >= descriptorCount ||
-                                              state == CarryPrefixDescriptorState::Aggregate ||
-                                              state == CarryPrefixDescriptorState::Prefix);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(descriptorCount <= validDescriptorCount);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(lane >= descriptorCount ||
+                                                 state == CarryPrefixDescriptorState::Aggregate ||
+                                                 state == CarryPrefixDescriptorState::Prefix);
     uint32_t transform = Identity;
     if (lane < descriptorCount) {
         transform = state == CarryPrefixDescriptorState::Prefix
@@ -657,7 +657,7 @@ ResolveCarryPrefixBlockExclusive(HpSharkReferencePackedCarryPrefixDescriptor *Sh
             bool cancelled = false;
             const uint32_t windowTransform = ResolveCarryPrefixWindow(
                 descriptors, part, batch * numWarps, lane, token, nullptr, &windowStatus, &cancelled);
-            HpShark::OrbitArithmetic::MattsCudaAssert(!cancelled);
+            HpShark::RefOrbitArithmetic::MattsCudaAssert(!cancelled);
 
             uint32_t lane0Done = 0u;
             uint32_t nextBatch = batch;
@@ -887,15 +887,15 @@ InitializeCarryPrefixTransformsDLB(cooperative_groups::grid_group &grid,
     uint32_t *SharkRestrict packedLookbackStates =
         packedCarryPrefixShared + CarryPrefixLookbackStatesOffset;
 
-    HpShark::OrbitArithmetic::MattsCudaAssert(blockSize >= 32u && (blockSize & 31u) == 0u);
-    HpShark::OrbitArithmetic::MattsCudaAssert(numWarps <= CarryPrefixMaxWarps);
-    HpShark::OrbitArithmetic::MattsCudaAssert(capacity >= count);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(blockSize >= 32u && (blockSize & 31u) == 0u);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(numWarps <= CarryPrefixMaxWarps);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(capacity >= count);
 
     const uint32_t lookbackWindowsPerBatch = numWarps * 32u;
     const uint32_t lookbackBatchCount =
         numWarps == 1u ? 1u : (numParts + lookbackWindowsPerBatch - 1u) / lookbackWindowsPerBatch;
-    HpShark::OrbitArithmetic::MattsCudaAssert(lookbackBatchCount != 0u);
-    HpShark::OrbitArithmetic::MattsCudaAssert(numParts <= (1u << 30u) / lookbackBatchCount);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(lookbackBatchCount != 0u);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(numParts <= (1u << 30u) / lookbackBatchCount);
 
     const uint32_t gridSize = static_cast<uint32_t>(grid.size());
     const uint32_t processorId = block.group_index().x;
@@ -949,17 +949,17 @@ PrefixCarryTransformsDLB(cooperative_groups::grid_group &grid,
     uint32_t *SharkRestrict packedLookbackStates =
         packedCarryPrefixShared + CarryPrefixLookbackStatesOffset;
 
-    HpShark::OrbitArithmetic::MattsCudaAssert(blockSize >= 32u && (blockSize & 31u) == 0u);
-    HpShark::OrbitArithmetic::MattsCudaAssert(numWarps <= CarryPrefixMaxWarps);
-    HpShark::OrbitArithmetic::MattsCudaAssert(capacity >= count);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(blockSize >= 32u && (blockSize & 31u) == 0u);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(numWarps <= CarryPrefixMaxWarps);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(capacity >= count);
     // Descriptors and lookback states were initialized before the preceding publication barrier,
     // which publishes them before this DLB pass begins.
 
     const uint32_t lookbackWindowsPerBatch = numWarps * 32u;
     const uint32_t lookbackBatchCount =
         numWarps == 1u ? 1u : (numParts + lookbackWindowsPerBatch - 1u) / lookbackWindowsPerBatch;
-    HpShark::OrbitArithmetic::MattsCudaAssert(lookbackBatchCount != 0u);
-    HpShark::OrbitArithmetic::MattsCudaAssert(numParts <= (1u << 30u) / lookbackBatchCount);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(lookbackBatchCount != 0u);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(numParts <= (1u << 30u) / lookbackBatchCount);
 
     const uint32_t processorId = block.group_index().x;
     const uint32_t activeProcessors = gridDim.x;
@@ -1137,13 +1137,13 @@ PrefixAlignedB16CarryTransformsDLB(HpSharkCarrySummaries *summaries,
     uint32_t *SharkRestrict packedLookbackStates =
         packedCarryPrefixShared + CarryPrefixLookbackStatesOffset;
 
-    HpShark::OrbitArithmetic::MattsCudaAssert(
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(
         plan.b == 16 || (plan.b == HpShark::NTT::ReferencePacking<SharkFloatParams>::DigitBits &&
                          Mode == AlignedUnpackMode::StandardResidue));
-    HpShark::OrbitArithmetic::MattsCudaAssert(blockSize >= WarpSize &&
-                                              (blockSize & (WarpSize - 1u)) == 0u);
-    HpShark::OrbitArithmetic::MattsCudaAssert(numWarps <= CarryPrefixMaxWarps);
-    HpShark::OrbitArithmetic::MattsCudaAssert(capacity >= count);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(blockSize >= WarpSize &&
+                                                 (blockSize & (WarpSize - 1u)) == 0u);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(numWarps <= CarryPrefixMaxWarps);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(capacity >= count);
 
     // Finalization consumes this control after the carry pass.  Initialize it before
     // the pass so the carry pass's completion barrier publishes both the digits and
@@ -1156,8 +1156,8 @@ PrefixAlignedB16CarryTransformsDLB(HpSharkCarrySummaries *summaries,
     const uint32_t lookbackWindowsPerBatch = numWarps * WarpSize;
     const uint32_t lookbackBatchCount =
         numWarps == 1u ? 1u : (numParts + lookbackWindowsPerBatch - 1u) / lookbackWindowsPerBatch;
-    HpShark::OrbitArithmetic::MattsCudaAssert(lookbackBatchCount != 0u);
-    HpShark::OrbitArithmetic::MattsCudaAssert(numParts <= (1u << 30u) / lookbackBatchCount);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(lookbackBatchCount != 0u);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(numParts <= (1u << 30u) / lookbackBatchCount);
 
     const uint32_t processorId = block.group_index().x;
     const uint32_t activeProcessors = gridDim.x;
@@ -1412,9 +1412,9 @@ FinalizeSignedStream(cooperative_groups::grid_group &grid,
     const uint32_t controlWords =
         (Workspace::CarryPrefixControlCount * sizeof(uint32_t) + sizeof(uint64_t) - 1u) /
         sizeof(uint64_t);
-    HpShark::OrbitArithmetic::MattsCudaAssert(capacity <= MaxCapacity);
-    HpShark::OrbitArithmetic::MattsCudaAssert(capacity + descriptorWords + controlWords <=
-                                              workspace.ActiveMaxFusedN);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(capacity <= MaxCapacity);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(capacity + descriptorWords + controlWords <=
+                                                 workspace.ActiveMaxFusedN);
 
     // Fused B16 carries remain in the dead Z arenas; avoid copying the full workspace capacity.
     uint64_t *SharkRestrict realOutputArena =
@@ -1433,7 +1433,7 @@ FinalizeSignedStream(cooperative_groups::grid_group &grid,
         imagOutputArena + capacity + (carryPrefixReady ? 0u : descriptorWords));
     HpSharkFloat<SharkFloatParams> *SharkRestrict imagOutput = &combo->ZImag;
 
-    HpShark::OrbitArithmetic::MattsCudaAssert(limbCount > 0u && limbCount <= capacity);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(limbCount > 0u && limbCount <= capacity);
     const uint32_t gridSize = static_cast<uint32_t>(grid.size());
     const uint32_t threadIndex = block.thread_index().x;
 
@@ -1512,7 +1512,7 @@ FinalizeSignedStream(cooperative_groups::grid_group &grid,
         uint32_t currentRealDigitLength = realControl[FinalizationDigitLengthControl];
         if (realControl[FinalizationNegativeControl] != 0u &&
             realControl[FinalizationLowestNonZeroControl] == currentRealDigitLength) {
-            HpShark::OrbitArithmetic::MattsCudaAssert(currentRealDigitLength < capacity);
+            HpShark::RefOrbitArithmetic::MattsCudaAssert(currentRealDigitLength < capacity);
             if (currentRealDigitLength < capacity) {
                 realDigits[currentRealDigitLength++] = 1u;
                 realLocalHighest = currentRealDigitLength;
@@ -1523,7 +1523,7 @@ FinalizeSignedStream(cooperative_groups::grid_group &grid,
         uint32_t currentImagDigitLength = imagControl[FinalizationDigitLengthControl];
         if (imagControl[FinalizationNegativeControl] != 0u &&
             imagControl[FinalizationLowestNonZeroControl] == currentImagDigitLength) {
-            HpShark::OrbitArithmetic::MattsCudaAssert(currentImagDigitLength < capacity);
+            HpShark::RefOrbitArithmetic::MattsCudaAssert(currentImagDigitLength < capacity);
             if (currentImagDigitLength < capacity) {
                 imagDigits[currentImagDigitLength++] = 1u;
                 imagLocalHighest = currentImagDigitLength;
@@ -1632,11 +1632,11 @@ FinalizeSignedStream(cooperative_groups::grid_group &grid,
         grid.sync();
         if (IsLeader(block)) {
             if (realControl[FinalizationHighestNonZeroControl] != 0u) {
-                HpShark::OrbitArithmetic::MattsCudaAssert(
+                HpShark::RefOrbitArithmetic::MattsCudaAssert(
                     (realOutput->Digits[ActualDigits - 1u] & 0x8000'0000u) != 0u);
             }
             if (imagControl[FinalizationHighestNonZeroControl] != 0u) {
-                HpShark::OrbitArithmetic::MattsCudaAssert(
+                HpShark::RefOrbitArithmetic::MattsCudaAssert(
                     (imagOutput->Digits[ActualDigits - 1u] & 0x8000'0000u) != 0u);
             }
         }

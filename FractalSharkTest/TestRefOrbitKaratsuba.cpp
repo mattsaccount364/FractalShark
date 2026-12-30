@@ -11,13 +11,13 @@
 #include "LAReference.h"
 #include "MenuState.h"
 #include "MenuTree.h"
-#include "OrbitProgress.h"
 #include "PerturbationResults.h"
 #include "PortableCommandHandlers.h"
 #include "RecommendedSettings.h"
-#include "RefOrbitKaratsuba.h"
-#include "RefOrbitPrecision.h"
-#include "RefOrbitPublication.h"
+#include "RefOrbit/RefOrbitKaratsuba.h"
+#include "RefOrbit/RefOrbitPrecision.h"
+#include "RefOrbit/RefOrbitProgress.h"
+#include "RefOrbit/RefOrbitPublication.h"
 #include "RenderTestCatalog.h"
 #include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
@@ -907,7 +907,7 @@ TEST(ReferenceOrbitView_CpuProducersPublishBeforeCancellation)
     fractal.SetNumIterations<uint64_t>(limit);
     AbortMonitor abort{false};
     const auto observe = [&](RefOrbitCalc::PerturbationAlg algorithm,
-                             FractalShark::OrbitProgressBackend expected) {
+                             FractalShark::RefOrbitProgressBackend expected) {
         RefOrbitCalc calculator(fractal, UINT64_MAX);
         calculator.SetPerturbationAlg(algorithm);
         calculator.ResetGuess(x, y);
@@ -918,17 +918,18 @@ TEST(ReferenceOrbitView_CpuProducersPublishBeforeCancellation)
         constexpr uint64_t sequence = 0;
         // Stop at publication, without assuming how many updates fit in
         // the initial half second. There is no second reference calculation.
-        const FractalShark::OrbitProgressSink sink{
+        const FractalShark::RefOrbitProgressSink sink{
             64,
             64,
             [&] { return !abort.GetStopCalculating(); },
-            [&](const FractalShark::OrbitProgressInfo &info, const FractalShark::OrbitDensity &density) {
+            [&](const FractalShark::RefOrbitProgressInfo &info,
+                const FractalShark::RefOrbitDensity &density) {
                 RenderFrame frame{};
                 frame.SequenceNumber = sequence;
                 frame.OutputWidth = info.Width;
                 frame.OutputHeight = info.Height;
                 frame.IsProgressive = true;
-                frame.Progress = std::make_unique<FractalShark::OrbitProgressFrame>(
+                frame.Progress = std::make_unique<FractalShark::RefOrbitProgressFrame>(
                     info, uint64_t{0}, uint64_t{0}, density);
                 frames.Push(std::move(frame));
                 abort.SetStopCalculating(true);
@@ -966,10 +967,10 @@ TEST(ReferenceOrbitView_CpuProducersPublishBeforeCancellation)
         ASSERT_TRUE(results->GetCountOrbitEntries() > first.Completed);
         ASSERT_TRUE(results->GetCountOrbitEntries() < limit);
     };
-    observe(RefOrbitCalc::PerturbationAlg::ST, FractalShark::OrbitProgressBackend::CpuST);
-    observe(RefOrbitCalc::PerturbationAlg::MT, FractalShark::OrbitProgressBackend::CpuMT3);
+    observe(RefOrbitCalc::PerturbationAlg::ST, FractalShark::RefOrbitProgressBackend::CpuST);
+    observe(RefOrbitCalc::PerturbationAlg::MT, FractalShark::RefOrbitProgressBackend::CpuMT3);
     observe(RefOrbitCalc::PerturbationAlg::MTPeriodicity9Karatsuba,
-            FractalShark::OrbitProgressBackend::CpuMT9);
+            FractalShark::RefOrbitProgressBackend::CpuMT9);
 }
 
 TEST(RefOrbitKaratsuba_StartupStorageModes)
@@ -1009,7 +1010,7 @@ TEST(RefOrbitKaratsuba_StartupStorageModes)
                   extras == PerturbExtras::SimpleCompression
                       ? fractal.GetCompressionErrorExp(Fractal::CompressionError::Low)
                       : 0);
-        OrbitStorage::Reader<uint64_t, HDRFloat<double>, extras> decompressor{*results};
+        RefOrbitStorageReader<uint64_t, HDRFloat<double>, extras> decompressor{*results};
         for (size_t index = 0; index < expectedCount; ++index) {
             HDRFloat<double> x, y;
             results->GetComplex(decompressor, index, x, y);
@@ -1057,7 +1058,7 @@ TEST(RefOrbitKaratsuba_StartupStorageModes)
     const auto *compressed = generateWaypoints.template operator()<PerturbExtras::SimpleCompression>();
     ASSERT_EQ(compressed->GetCountOrbitEntries(), waypointIterations);
     ASSERT_TRUE(compressed->GetCompressedOrbitSize() > 1);
-    OrbitStorage::Reader<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression> decompressor{
+    RefOrbitStorageReader<uint64_t, HDRFloat<double>, PerturbExtras::SimpleCompression> decompressor{
         *compressed};
     for (size_t index = 0; index < waypointIterations; ++index) {
         HDRFloat<double> x, y;
@@ -1077,16 +1078,16 @@ TEST(RefOrbitKaratsuba_StartupStorageModes)
 
     // The diagnostic view uses just the stored absolute waypoints. Replaying
     // implicit entries would change both the counts and the magnified trail.
-    FractalShark::ReferenceOrbitView image{compressed->GetGenerationNumber(), 1280, 720};
+    FractalShark::RefOrbitDisplay image{compressed->GetGenerationNumber(), 1280, 720};
     image.Resize(image.Width, image.Height);
     ASSERT_TRUE(calculator.ProjectOrbit(image));
     const auto &view = image.View;
-    FractalShark::OrbitDensity expected(image.Width,
-                                        image.Height,
-                                        double(view.GetMinX()),
-                                        double(view.GetMaxY()),
-                                        double(view.GetMaxX() - view.GetMinX()),
-                                        double(view.GetMaxY() - view.GetMinY()));
+    FractalShark::RefOrbitDensity expected(image.Width,
+                                           image.Height,
+                                           double(view.GetMinX()),
+                                           double(view.GetMaxY()),
+                                           double(view.GetMaxX() - view.GetMinX()),
+                                           double(view.GetMaxY() - view.GetMinY()));
     for (size_t i = 0; i < compressed->GetCompressedOrbitSize(); ++i)
         expected.AddSample(compressed->GetOrbitData()[i]);
     std::vector<Color16> colors;
@@ -1102,23 +1103,23 @@ TEST(RefOrbitCpuRoundToNearest)
     MpfValue x(bits), offset(bits), source(bits);
     const auto check = [](mpf_srcptr input) {
         const auto expected = RoundOrbitInteger(input);
-        const auto native = FractalShark::ProjectOrbitSample<double>(input);
+        const auto native = FractalShark::ProjectRefOrbitSample<double>(input);
         ASSERT_EQ(std::bit_cast<uint64_t>(native.Control), std::bit_cast<uint64_t>(mpf_get_d(input)));
         ASSERT_EQ(std::bit_cast<uint64_t>(native.Published), expected.NativeBits);
-        const auto hdr = FractalShark::ProjectOrbitSample<HDRFloat<double>>(input);
+        const auto hdr = FractalShark::ProjectRefOrbitSample<HDRFloat<double>>(input);
         const HDRFloat<double> control{input};
         ASSERT_EQ(hdr.Control.getExp(), control.getExp());
         ASSERT_EQ(hdr.Control.getMantissa(), control.getMantissa());
         // Compare the stored representation before any consumer can
         // normalize it and mask a producer-dependent alignment exponent.
-        const auto pipelined = FractalShark::ProjectPipelinedOrbitSample<HDRFloat<double>>(input);
+        const auto pipelined = FractalShark::ProjectPipelinedRefOrbitSample<HDRFloat<double>>(input);
         ASSERT_EQ(pipelined.Control.getExp(), input->_mp_size == 0 ? 0 : hdr.Control.getExp());
         ASSERT_EQ(pipelined.Control.getMantissa(), hdr.Control.getMantissa());
         for (const auto &rounded : {hdr.Published, pipelined.Published}) {
             ASSERT_EQ(rounded.getExp(), expected.Extended.getExp());
             ASSERT_EQ(rounded.getMantissa(), expected.Extended.getMantissa());
         }
-        const auto narrow = FractalShark::ProjectOrbitSample<float>(input);
+        const auto narrow = FractalShark::ProjectRefOrbitSample<float>(input);
         ASSERT_EQ(std::bit_cast<uint32_t>(narrow.Published), std::bit_cast<uint32_t>(narrow.Control));
     };
     check(x.Get());
@@ -1201,7 +1202,7 @@ TEST(RefOrbitDynamicPrecision_MidpointCertificate)
                     for (const int relative : {-1, 0, 1}) {
                         FractalShark::RefOrbitPrecisionSchedule schedule(bits, x.Get(), zero.Get());
                         schedule.AddStateTruncation(
-                            FractalShark::RefOrbitErrorBound::PowerOfTwo(relative - distance), {});
+                            FractalShark::ReturnMapErrorBound::PowerOfTwo(relative - distance), {});
                         const bool expected = !nearest || (side != 0 && relative < 0);
                         const auto replay = schedule.DescribeCertification(x.Get(), zero.Get(), format);
                         ASSERT_EQ(replay.Failure == FractalShark::RefOrbitPrecisionFailure::None,
@@ -1342,7 +1343,7 @@ TEST(RefOrbitSimpleReplayLookupOrder)
         for (uint64_t j = 0; j < limit / 2; ++j) {
             ASSERT_EQ(result->GetOrbitData()[j].u.f.CompressionIndex, 2 * j);
         }
-        OrbitStorage::Reader<uint64_t, Sample, storage> cached{*result};
+        RefOrbitStorageReader<uint64_t, Sample, storage> cached{*result};
         const auto asDouble = [](const Sample &value) {
             if constexpr (std::is_floating_point_v<Sample>) {
                 return static_cast<double>(value);
@@ -1352,7 +1353,7 @@ TEST(RefOrbitSimpleReplayLookupOrder)
         };
         const std::array<uint64_t, 12> reads{0, 1, 2, 2, 7, 8, 7, 3, 4, 10, 11, 0};
         for (const auto n : reads) {
-            OrbitStorage::Reader<uint64_t, Sample, storage> fresh{*result};
+            RefOrbitStorageReader<uint64_t, Sample, storage> fresh{*result};
             Sample cachedX, cachedY, freshX, freshY;
             result->GetComplex(cached, n, cachedX, cachedY);
             result->GetComplex(fresh, n, freshX, freshY);
@@ -2591,23 +2592,23 @@ TEST(RefOrbitDynamicPrecision_LocalRoundingBounds)
     FractalShark::RefOrbitKaratsubaProductsT<true> products(512);
     MpfValue xSquared(128), ySquared(128), cross(128);
     std::mt19937_64 random{0xB0A6D5};
-    const auto checkError = [&](FractalShark::RefOrbitErrorBound bound, mpf_srcptr value) {
+    const auto checkError = [&](FractalShark::ReturnMapErrorBound bound, mpf_srcptr value) {
         mpf_sub(difference.Get(), exact.Get(), value);
         if (mpf_sgn(difference.Get()) != 0) {
-            ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Less(
-                FractalShark::RefOrbitErrorBound::FromMpfUpper(difference.Get()), bound));
+            ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Less(
+                FractalShark::ReturnMapErrorBound::FromMpfUpper(difference.Get()), bound));
         }
     };
     for (size_t trial = 0; trial < 128; ++trial) {
         Randomize(x.Get(), x.Get()->_mp_prec + 1, trial % 2 != 0, random);
         Randomize(y.Get(), y.Get()->_mp_prec + 1, trial % 3 != 0, random);
         const auto sumBound =
-            FractalShark::RefOrbitPrecisionSchedule::AddError(x.Get(), y.Get(), actual.Get());
+            FractalShark::ReturnMapErrorBound::AddError(x.Get(), y.Get(), actual.Get());
         mpf_add(exact.Get(), x.Get(), y.Get());
         mpf_add(actual.Get(), x.Get(), y.Get());
         checkError(sumBound, actual.Get());
         const auto subtractBound =
-            FractalShark::RefOrbitPrecisionSchedule::SubtractError(x.Get(), y.Get(), actual.Get());
+            FractalShark::ReturnMapErrorBound::SubtractError(x.Get(), y.Get(), actual.Get());
         mpf_sub(exact.Get(), x.Get(), y.Get());
         mpf_sub(actual.Get(), x.Get(), y.Get());
         checkError(subtractBound, actual.Get());
@@ -2618,7 +2619,7 @@ TEST(RefOrbitDynamicPrecision_LocalRoundingBounds)
         Randomize(y.Get(), retained, trial % 3 != 0, random);
         products.Compute(xSquared.Get(), ySquared.Get(), cross.Get(), x.Get(), y.Get());
         mpf_mul(exact.Get(), x.Get(), y.Get());
-        checkError(FractalShark::RefOrbitPrecisionSchedule::ProductError(cross.Get()), cross.Get());
+        checkError(FractalShark::ReturnMapErrorBound::ProductError(cross.Get()), cross.Get());
     }
     // A borrowed descriptor exercises extreme exponents without asking MPIR to
     // perform arithmetic there or changing the owner. Windows MPIR uses a 32-bit
@@ -2627,28 +2628,26 @@ TEST(RefOrbitDynamicPrecision_LocalRoundingBounds)
     extreme._mp_exp = std::numeric_limits<decltype(extreme._mp_exp)>::min();
     extreme._mp_prec = 2;
     if constexpr (sizeof(extreme._mp_exp) < sizeof(int64_t)) {
-        ASSERT_TRUE(
-            FractalShark::RefOrbitPrecisionSchedule::CopyError(&extreme, actual.Get()).IsFinite());
-        ASSERT_TRUE(FractalShark::RefOrbitPrecisionSchedule::ProductError(&extreme).IsFinite());
-        const auto doubled = FractalShark::RefOrbitPrecisionSchedule::DoublingError(&extreme);
+        ASSERT_TRUE(FractalShark::ReturnMapErrorBound::CopyError(&extreme, actual.Get()).IsFinite());
+        ASSERT_TRUE(FractalShark::ReturnMapErrorBound::ProductError(&extreme).IsFinite());
+        const auto doubled = FractalShark::ReturnMapErrorBound::DoublingError(&extreme);
         ASSERT_TRUE(doubled.IsFinite());
         const double expectedLog = static_cast<double>(
             (static_cast<int64_t>(extreme._mp_exp) - extreme._mp_prec) * GMP_NUMB_BITS + 2);
         ASSERT_NEAR(doubled.Log2(), expectedLog, 0.001);
     } else {
-        ASSERT_FALSE(
-            FractalShark::RefOrbitPrecisionSchedule::CopyError(&extreme, actual.Get()).IsFinite());
-        ASSERT_FALSE(FractalShark::RefOrbitPrecisionSchedule::ProductError(&extreme).IsFinite());
-        ASSERT_FALSE(FractalShark::RefOrbitPrecisionSchedule::DoublingError(&extreme).IsFinite());
+        ASSERT_FALSE(FractalShark::ReturnMapErrorBound::CopyError(&extreme, actual.Get()).IsFinite());
+        ASSERT_FALSE(FractalShark::ReturnMapErrorBound::ProductError(&extreme).IsFinite());
+        ASSERT_FALSE(FractalShark::ReturnMapErrorBound::DoublingError(&extreme).IsFinite());
     }
-    const auto tiny = FractalShark::RefOrbitErrorBound::PowerOfTwo(-100'000);
-    ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Less(
+    const auto tiny = FractalShark::ReturnMapErrorBound::PowerOfTwo(-100'000);
+    ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Less(
         tiny,
-        FractalShark::RefOrbitErrorBound::Add(tiny,
-                                              FractalShark::RefOrbitErrorBound::PowerOfTwo(-102'000))));
-    ASSERT_TRUE(
-        FractalShark::RefOrbitErrorBound::Less(FractalShark::RefOrbitErrorBound::PowerOfTwo(-200'000),
-                                               FractalShark::RefOrbitErrorBound::Multiply(tiny, tiny)));
+        FractalShark::ReturnMapErrorBound::Add(
+            tiny, FractalShark::ReturnMapErrorBound::PowerOfTwo(-102'000))));
+    ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Less(
+        FractalShark::ReturnMapErrorBound::PowerOfTwo(-200'000),
+        FractalShark::ReturnMapErrorBound::Multiply(tiny, tiny)));
 }
 
 TEST(RefOrbitDynamicPrecision_AddSubtractBounds)
@@ -2741,11 +2740,10 @@ TEST(RefOrbitDynamicPrecision_AddSubtractBounds)
                             mpf_set(actual.Get(), rightInput);
                             rightInput = actual.Get();
                         }
-                        const auto bound = subtract
-                                               ? FractalShark::RefOrbitPrecisionSchedule::SubtractError(
-                                                     leftInput, rightInput, actual.Get())
-                                               : FractalShark::RefOrbitPrecisionSchedule::AddError(
-                                                     leftInput, rightInput, actual.Get());
+                        const auto bound = subtract ? FractalShark::ReturnMapErrorBound::SubtractError(
+                                                          leftInput, rightInput, actual.Get())
+                                                    : FractalShark::ReturnMapErrorBound::AddError(
+                                                          leftInput, rightInput, actual.Get());
                         if (subtract) {
                             mpf_sub(exact.Get(), leftInput, rightInput);
                             mpf_sub(actual.Get(), leftInput, rightInput);
@@ -2758,9 +2756,9 @@ TEST(RefOrbitDynamicPrecision_AddSubtractBounds)
                         if (bound.IsZero()) {
                             ASSERT_EQ(mpf_sgn(difference.Get()), 0);
                         } else if (mpf_sgn(difference.Get()) != 0) {
-                            ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(
+                            ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(
                                 bound,
-                                FractalShark::RefOrbitErrorBound::FromMpfUpper(difference.Get())));
+                                FractalShark::ReturnMapErrorBound::FromMpfUpper(difference.Get())));
                         }
                         if (shape == 4) {
                             const bool subtractMagnitudes = subtract == (negativeLeft == negativeRight);
@@ -2793,23 +2791,23 @@ TEST(RefOrbitDynamicPrecision_BoundArithmetic)
             mpf_div_2exp(x.Get(), x.Get(), 301);
             mpf_div_2exp(y.Get(), y.Get(), 301);
         }
-        const auto xBound = FractalShark::RefOrbitErrorBound::FromMpfLower(x.Get());
-        const auto yBound = FractalShark::RefOrbitErrorBound::FromMpfLower(y.Get());
-        const auto checkUpper = [&](FractalShark::RefOrbitErrorBound bound) {
+        const auto xBound = FractalShark::ReturnMapErrorBound::FromMpfLower(x.Get());
+        const auto yBound = FractalShark::ReturnMapErrorBound::FromMpfLower(y.Get());
+        const auto checkUpper = [&](FractalShark::ReturnMapErrorBound bound) {
             ASSERT_TRUE(bound.IsFinite());
-            ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(
-                bound, FractalShark::RefOrbitErrorBound::FromMpfUpper(exact.Get())));
+            ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(
+                bound, FractalShark::ReturnMapErrorBound::FromMpfUpper(exact.Get())));
         };
         mpf_add(exact.Get(), x.Get(), y.Get());
-        checkUpper(FractalShark::RefOrbitErrorBound::Add(xBound, yBound));
-        checkUpper(FractalShark::RefOrbitErrorBound::Add(yBound, xBound));
+        checkUpper(FractalShark::ReturnMapErrorBound::Add(xBound, yBound));
+        checkUpper(FractalShark::ReturnMapErrorBound::Add(yBound, xBound));
         mpf_mul(exact.Get(), x.Get(), y.Get());
-        checkUpper(FractalShark::RefOrbitErrorBound::Multiply(xBound, yBound));
+        checkUpper(FractalShark::ReturnMapErrorBound::Multiply(xBound, yBound));
         mpf_mul(exact.Get(), x.Get(), x.Get());
         mpf_mul(scratch.Get(), y.Get(), y.Get());
         mpf_add(exact.Get(), exact.Get(), scratch.Get());
         mpf_sqrt(exact.Get(), exact.Get());
-        checkUpper(FractalShark::RefOrbitErrorBound::Norm(xBound, yBound));
+        checkUpper(FractalShark::ReturnMapErrorBound::Norm(xBound, yBound));
         for (const int shift : {-10001, -1, 0, 1, 10001}) {
             mpf_set(exact.Get(), x.Get());
             if (shift < 0) {
@@ -2817,47 +2815,47 @@ TEST(RefOrbitDynamicPrecision_BoundArithmetic)
             } else {
                 mpf_mul_2exp(exact.Get(), exact.Get(), shift);
             }
-            const auto scaled = FractalShark::RefOrbitErrorBound::ScaleByPowerOfTwo(xBound, shift);
-            const auto expected = FractalShark::RefOrbitErrorBound::FromMpfLower(exact.Get());
-            ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(scaled, expected));
-            ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(expected, scaled));
+            const auto scaled = FractalShark::ReturnMapErrorBound::ScaleByPowerOfTwo(xBound, shift);
+            const auto expected = FractalShark::ReturnMapErrorBound::FromMpfLower(exact.Get());
+            ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(scaled, expected));
+            ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(expected, scaled));
         }
-        ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(
-            xBound, FractalShark::RefOrbitErrorBound::Add({}, xBound)));
-        ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(
-            xBound, FractalShark::RefOrbitErrorBound::Add(xBound, {})));
+        ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(
+            xBound, FractalShark::ReturnMapErrorBound::Add({}, xBound)));
+        ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(
+            xBound, FractalShark::ReturnMapErrorBound::Add(xBound, {})));
     }
     const auto invalid =
-        FractalShark::RefOrbitErrorBound::PowerOfTwo(std::numeric_limits<int64_t>::max());
-    ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Add({}, {}).IsZero());
-    ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Multiply({}, {}).IsZero());
-    ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Norm({}, {}).IsZero());
-    ASSERT_TRUE(FractalShark::RefOrbitErrorBound::ScaleByPowerOfTwo({}, 1).IsZero());
-    ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Add(invalid, {}).IsFinite());
-    ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Add({}, invalid).IsFinite());
-    ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Multiply({}, invalid).IsFinite());
-    ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Norm(invalid, {}).IsFinite());
-    ASSERT_FALSE(FractalShark::RefOrbitErrorBound::ScaleByPowerOfTwo(invalid, -1).IsFinite());
+        FractalShark::ReturnMapErrorBound::PowerOfTwo(std::numeric_limits<int64_t>::max());
+    ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Add({}, {}).IsZero());
+    ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Multiply({}, {}).IsZero());
+    ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Norm({}, {}).IsZero());
+    ASSERT_TRUE(FractalShark::ReturnMapErrorBound::ScaleByPowerOfTwo({}, 1).IsZero());
+    ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Add(invalid, {}).IsFinite());
+    ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Add({}, invalid).IsFinite());
+    ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Multiply({}, invalid).IsFinite());
+    ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Norm(invalid, {}).IsFinite());
+    ASSERT_FALSE(FractalShark::ReturnMapErrorBound::ScaleByPowerOfTwo(invalid, -1).IsFinite());
     constexpr int64_t ExponentLimit = std::numeric_limits<int64_t>::max() / 8;
     // Zero must sort below even the smallest supported positive bound. Exercise
     // both operand orders and the shared zero path without adding an outward ulp.
     for (const auto exponent : {-ExponentLimit, int64_t{-100000}, int64_t{0}, ExponentLimit - 1}) {
-        const auto value = FractalShark::RefOrbitErrorBound::PowerOfTwo(exponent);
-        for (const auto sum : {FractalShark::RefOrbitErrorBound::Add({}, value),
-                               FractalShark::RefOrbitErrorBound::Add(value, {})}) {
+        const auto value = FractalShark::ReturnMapErrorBound::PowerOfTwo(exponent);
+        for (const auto sum : {FractalShark::ReturnMapErrorBound::Add({}, value),
+                               FractalShark::ReturnMapErrorBound::Add(value, {})}) {
             ASSERT_TRUE(sum.IsFinite());
-            ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(sum, value));
-            ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(value, sum));
+            ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(sum, value));
+            ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(value, sum));
         }
-        ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Less({}, value));
-        ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(value, {}));
+        ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Less({}, value));
+        ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(value, {}));
     }
-    const auto largest = FractalShark::RefOrbitErrorBound::PowerOfTwo(ExponentLimit - 1);
+    const auto largest = FractalShark::ReturnMapErrorBound::PowerOfTwo(ExponentLimit - 1);
     ASSERT_TRUE(largest.IsFinite());
-    ASSERT_FALSE(FractalShark::RefOrbitErrorBound::ScaleByPowerOfTwo(largest, 1).IsFinite());
-    ASSERT_FALSE(
-        FractalShark::RefOrbitErrorBound::ScaleByPowerOfTwo(largest, std::numeric_limits<int64_t>::max())
-            .IsFinite());
+    ASSERT_FALSE(FractalShark::ReturnMapErrorBound::ScaleByPowerOfTwo(largest, 1).IsFinite());
+    ASSERT_FALSE(FractalShark::ReturnMapErrorBound::ScaleByPowerOfTwo(
+                     largest, std::numeric_limits<int64_t>::max())
+                     .IsFinite());
 }
 
 TEST(RefOrbitDynamicPrecision_CombinedStepBounds)
@@ -2912,10 +2910,10 @@ TEST(RefOrbitDynamicPrecision_CombinedStepBounds)
         mpf_add(scratch.Get(), differenceX.Get(), differenceY.Get());
         mpf_sqrt(scratch.Get(), scratch.Get());
         const auto &step = schedule.GetStepDiagnostics();
-        const auto localBound = FractalShark::RefOrbitErrorBound::Norm(step.LocalX, step.LocalY);
+        const auto localBound = FractalShark::ReturnMapErrorBound::Norm(step.LocalX, step.LocalY);
         if (mpf_sgn(scratch.Get()) != 0) {
-            ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(
-                localBound, FractalShark::RefOrbitErrorBound::FromMpfUpper(scratch.Get())));
+            ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(
+                localBound, FractalShark::ReturnMapErrorBound::FromMpfUpper(scratch.Get())));
         }
         // The first full-width step is shared with fixed MT9 even when its
         // mathematical local residual is nonzero.
@@ -2935,23 +2933,23 @@ TEST(RefOrbitDynamicPrecision_FiniteRecurrence)
         mpf_set_ui(one.Get(), 1);
         FractalShark::RefOrbitPrecisionSchedule schedule(FullBits, zero.Get(), zero.Get());
         schedule.BeginStep(one.Get(), zero.Get(), false);
-        schedule.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(DisplacementExponent),
+        schedule.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(DisplacementExponent),
                                     {});
         schedule.FinishStep({}, {});
         // Squaring 1 versus 1+d differs by 2*d+d^2, not just the clipped d.
         const auto linearDifference =
-            FractalShark::RefOrbitErrorBound::PowerOfTwo(DisplacementExponent + 1);
-        ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Less(linearDifference, schedule.GetError()));
+            FractalShark::ReturnMapErrorBound::PowerOfTwo(DisplacementExponent + 1);
+        ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Less(linearDifference, schedule.GetError()));
         const auto reducedBound = schedule.GetError();
         schedule.BeginStep(one.Get(), zero.Get(), false);
         schedule.FinishStep({}, {});
-        ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Less(reducedBound, schedule.GetError()));
+        ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Less(reducedBound, schedule.GetError()));
         // A zero dynamic input contracts a pre-existing difference quadratically.
         const auto beforeCancellation = schedule.GetError();
         schedule.BeginStep(zero.Get(), zero.Get(), false);
         schedule.FinishStep({}, {});
         ASSERT_FALSE(schedule.GetError().IsZero());
-        ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Less(schedule.GetError(), beforeCancellation));
+        ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Less(schedule.GetError(), beforeCancellation));
         ASSERT_FALSE(
             schedule.Certify(zero.Get(), zero.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
         // Independently tabulated K values straddle positive and negative limb
@@ -2964,7 +2962,7 @@ TEST(RefOrbitDynamicPrecision_FiniteRecurrence)
             FractalShark::RefOrbitPrecisionSchedule boundaryCase(FullBits, zero.Get(), zero.Get());
             boundaryCase.EnableDiagnosticCapture(true);
             boundaryCase.BeginStep(input.Get(), zero.Get(), false);
-            boundaryCase.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(
+            boundaryCase.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(
                                                 testCase[0] - static_cast<int64_t>(FullBits)),
                                             {});
             boundaryCase.FinishStep({}, {});
@@ -2978,7 +2976,7 @@ TEST(RefOrbitDynamicPrecision_FiniteRecurrence)
             FractalShark::RefOrbitPrecisionSchedule boundaryCase(FullBits, coordinate.Get(), zero.Get());
             boundaryCase.EnableDiagnosticCapture(true);
             boundaryCase.BeginStep(zero.Get(), zero.Get(), false);
-            boundaryCase.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(
+            boundaryCase.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(
                                                 boundaryBit - 2 * static_cast<int64_t>(FullBits)),
                                             {});
             boundaryCase.FinishStep({}, {});
@@ -3002,10 +3000,10 @@ TEST(RefOrbitDynamicPrecision_FiniteRecurrence)
         mpf_div_2exp(localY.Get(), localY.Get(), 300 + trial);
         FractalShark::RefOrbitPrecisionSchedule schedule(128, zero.Get(), zero.Get());
         schedule.EnableDiagnosticCapture(true);
-        schedule.AddStateTruncation(FractalShark::RefOrbitErrorBound::FromMpfLower(error.Get()), {});
+        schedule.AddStateTruncation(FractalShark::ReturnMapErrorBound::FromMpfLower(error.Get()), {});
         schedule.BeginStep(x.Get(), y.Get(), false);
-        schedule.FinishStep(FractalShark::RefOrbitErrorBound::FromMpfLower(localX.Get()),
-                            FractalShark::RefOrbitErrorBound::FromMpfLower(localY.Get()));
+        schedule.FinishStep(FractalShark::ReturnMapErrorBound::FromMpfLower(localX.Get()),
+                            FractalShark::ReturnMapErrorBound::FromMpfLower(localY.Get()));
         // A separate wide calculation evaluates 2*|z|*E + E^2 + |local|.
         mpf_mul(radius.Get(), x.Get(), x.Get());
         mpf_mul(scratch.Get(), y.Get(), y.Get());
@@ -3032,14 +3030,14 @@ TEST(RefOrbitDynamicPrecision_FiniteRecurrence)
             mpf_add(expected.Get(), expected.Get(), scratch.Get());
         }
         ASSERT_TRUE(schedule.GetError().IsFinite());
-        ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(
-            schedule.GetError(), FractalShark::RefOrbitErrorBound::FromMpfUpper(expected.Get())));
+        ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(
+            schedule.GetError(), FractalShark::ReturnMapErrorBound::FromMpfUpper(expected.Get())));
     }
     FractalShark::RefOrbitPrecisionSchedule invalid(128, zero.Get(), zero.Get());
-    invalid.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(-64), {});
+    invalid.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(-64), {});
     invalid.BeginStep(zero.Get(), zero.Get(), false);
     invalid.FinishStep(
-        {}, FractalShark::RefOrbitErrorBound::PowerOfTwo(std::numeric_limits<int64_t>::max()));
+        {}, FractalShark::ReturnMapErrorBound::PowerOfTwo(std::numeric_limits<int64_t>::max()));
     invalid.FinishStep({}, {});
     ASSERT_FALSE(invalid.GetError().IsFinite());
     ASSERT_FALSE(invalid.Certify(zero.Get(), zero.Get(), FractalShark::RefOrbitSampleFormat::Native64));
@@ -3051,7 +3049,7 @@ TEST(RefOrbitDynamicPrecision_FiniteRecurrence)
     ASSERT_EQ(invalidWorst.Imaginary.StateIteration, uint64_t{2});
     FractalShark::RefOrbitPrecisionSchedule overflow(128, zero.Get(), zero.Get());
     constexpr int64_t ExponentLimit = std::numeric_limits<int64_t>::max() / 8;
-    overflow.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(ExponentLimit - 1), {});
+    overflow.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(ExponentLimit - 1), {});
     ASSERT_TRUE(overflow.GetError().IsFinite());
     overflow.BeginStep(zero.Get(), zero.Get(), false);
     overflow.FinishStep({}, {});
@@ -3059,7 +3057,7 @@ TEST(RefOrbitDynamicPrecision_FiniteRecurrence)
     // A nonzero intermediate below the supported range must survive addition to
     // zero and reach the final range check, rather than being aligned out of sight.
     FractalShark::RefOrbitPrecisionSchedule underflow(128, zero.Get(), zero.Get());
-    underflow.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(-ExponentLimit), {});
+    underflow.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(-ExponentLimit), {});
     ASSERT_TRUE(underflow.GetError().IsFinite());
     underflow.BeginStep(zero.Get(), zero.Get(), false);
     underflow.FinishStep({}, {});
@@ -3078,10 +3076,10 @@ TEST(RefOrbitDynamicPrecision_ConversionCertificates)
             mpf_neg(x.Get(), x.Get());
         }
         FractalShark::RefOrbitPrecisionSchedule good(1024, x.Get(), y.Get());
-        good.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(-960), {});
+        good.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(-960), {});
         ASSERT_TRUE(good.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Native64));
         FractalShark::RefOrbitPrecisionSchedule ambiguous(1024, x.Get(), y.Get());
-        ambiguous.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(-899), {});
+        ambiguous.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(-899), {});
         ASSERT_FALSE(ambiguous.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Native64));
         ASSERT_TRUE(ambiguous.GetStats().Failure ==
                     FractalShark::RefOrbitPrecisionFailure::AmbiguousSample);
@@ -3121,7 +3119,7 @@ TEST(RefOrbitDynamicPrecision_FastCertificateMpirOracle)
                     FractalShark::Platform::MantissaExponent(&mantissa, value.Get());
                 FractalShark::RefOrbitPrecisionSchedule schedule(Bits, value.Get(), zero.Get());
                 schedule.AddStateTruncation(
-                    FractalShark::RefOrbitErrorBound::PowerOfTwo(exponent - ErrorOffsetBits), {});
+                    FractalShark::ReturnMapErrorBound::PowerOfTwo(exponent - ErrorOffsetBits), {});
                 mpf_abs(magnitude.Get(), value.Get());
                 const auto setBoundary = [&](double endpoint) {
                     mpf_set_d(boundary.Get(), endpoint);
@@ -3145,16 +3143,16 @@ TEST(RefOrbitDynamicPrecision_FastCertificateMpirOracle)
                 mpf_div_2exp(boundary.Get(), boundary.Get(), 1);
                 const bool expected =
                     mpf_sgn(boundary.Get()) > 0 &&
-                    FractalShark::RefOrbitErrorBound::Less(
+                    FractalShark::ReturnMapErrorBound::Less(
                         schedule.GetError(),
-                        FractalShark::RefOrbitErrorBound::FromMpfLower(boundary.Get())) &&
+                        FractalShark::ReturnMapErrorBound::FromMpfLower(boundary.Get())) &&
                     mpf_sgn(lowerGap.Get()) > 0 && mpf_sgn(upperGap.Get()) > 0 &&
-                    FractalShark::RefOrbitErrorBound::Less(
+                    FractalShark::ReturnMapErrorBound::Less(
                         schedule.GetError(),
-                        FractalShark::RefOrbitErrorBound::FromMpfLower(lowerGap.Get())) &&
-                    FractalShark::RefOrbitErrorBound::Less(
+                        FractalShark::ReturnMapErrorBound::FromMpfLower(lowerGap.Get())) &&
+                    FractalShark::ReturnMapErrorBound::Less(
                         schedule.GetError(),
-                        FractalShark::RefOrbitErrorBound::FromMpfLower(upperGap.Get()));
+                        FractalShark::ReturnMapErrorBound::FromMpfLower(upperGap.Get()));
                 const auto diagnostic = schedule.DescribeCertification(
                     value.Get(), zero.Get(), FractalShark::RefOrbitSampleFormat::Hdr64);
                 ASSERT_EQ(diagnostic.Failure == FractalShark::RefOrbitPrecisionFailure::None, expected);
@@ -3190,7 +3188,7 @@ TEST(RefOrbitDynamicPrecision_FastCertificateRoutesAndThresholds)
     mpf_div_2exp(offset.Get(), offset.Get(), 900);
     mpf_add_ui(y.Get(), offset.Get(), 1);
     FractalShark::RefOrbitPrecisionSchedule mixed(Bits, x.Get(), y.Get());
-    mixed.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(-960), {});
+    mixed.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(-960), {});
     ASSERT_TRUE(mixed.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
     const uint64_t expectedFast = GMP_NUMB_BITS == 64 && GMP_NAIL_BITS == 0 ? 1 : 0;
     ASSERT_EQ(mixed.GetStats().FastCertifiedComponents, expectedFast);
@@ -3232,8 +3230,8 @@ TEST(RefOrbitDynamicPrecision_FastCertificateRoutesAndThresholds)
             }
             for (const int64_t errorExponent : {-81, -80, -79}) {
                 FractalShark::RefOrbitPrecisionSchedule threshold(Bits, x.Get(), zero.Get());
-                threshold.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(errorExponent),
-                                             {});
+                threshold.AddStateTruncation(
+                    FractalShark::ReturnMapErrorBound::PowerOfTwo(errorExponent), {});
                 const bool expected = errorExponent < -80;
                 ASSERT_EQ(
                     threshold.Certify(x.Get(), zero.Get(), FractalShark::RefOrbitSampleFormat::Hdr64),
@@ -3251,7 +3249,7 @@ TEST(RefOrbitDynamicPrecision_FastCertificateRoutesAndThresholds)
     ASSERT_TRUE(exact.Certify(x.Get(), zero.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
     ASSERT_EQ(exact.GetStats().FastCertifiedComponents, expectedFast);
     FractalShark::RefOrbitPrecisionSchedule rejected(Bits, x.Get(), y.Get());
-    rejected.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(-960), {});
+    rejected.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(-960), {});
     ASSERT_FALSE(rejected.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
     ASSERT_EQ(rejected.GetStats().FastCertifiedComponents, uint64_t{0});
     ASSERT_EQ(rejected.GetStats().RegularCertificationComponents, uint64_t{1});
@@ -3285,7 +3283,7 @@ TEST(RefOrbitDynamicPrecision_FastCertificateExponentLimits)
             const auto format = nativeDouble ? FractalShark::RefOrbitSampleFormat::Native64
                                              : FractalShark::RefOrbitSampleFormat::Hdr64;
             FractalShark::RefOrbitPrecisionSchedule schedule(Bits, value.Get(), zero.Get());
-            schedule.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(exponent - 100),
+            schedule.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(exponent - 100),
                                         {});
             const bool supported =
                 exponent >= std::numeric_limits<int32_t>::min() &&
@@ -3326,7 +3324,7 @@ TEST(RefOrbitDynamicPrecision_CertificationHeadroom)
                 mpf_neg(x.Get(), x.Get());
             }
             FractalShark::RefOrbitPrecisionSchedule safe(bits, x.Get(), y.Get());
-            safe.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(-SafeErrorBits), {});
+            safe.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(-SafeErrorBits), {});
             const auto margin = safe.DescribeCertification(
                 x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Native64);
             ASSERT_TRUE(margin.Failure == FractalShark::RefOrbitPrecisionFailure::None);
@@ -3348,7 +3346,7 @@ TEST(RefOrbitDynamicPrecision_CertificationHeadroom)
             ASSERT_EQ(safe.GetStats().RegularCertificationComponents, uint64_t{1});
 
             FractalShark::RefOrbitPrecisionSchedule rejected(bits, x.Get(), y.Get());
-            rejected.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(
+            rejected.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(
                                             -static_cast<int64_t>(BoundaryOffsetBits) + 1),
                                         {});
             const auto failedMargin = rejected.DescribeCertification(
@@ -3380,7 +3378,7 @@ TEST(RefOrbitDynamicPrecision_CertificationHeadroom)
     ASSERT_EQ(exactMargin.HeadroomBits, std::numeric_limits<double>::infinity());
     ASSERT_TRUE(exactMargin.Real.Status == FractalShark::RefOrbitErrorBudgetStatus::Exact);
     ASSERT_TRUE(exactMargin.Imaginary.Status == FractalShark::RefOrbitErrorBudgetStatus::Exact);
-    exact.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(-SafeErrorBits), {});
+    exact.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(-SafeErrorBits), {});
     const auto boundaryMargin =
         exact.DescribeCertification(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Native64);
     ASSERT_TRUE(boundaryMargin.Failure == FractalShark::RefOrbitPrecisionFailure::AmbiguousSample);
@@ -3440,7 +3438,7 @@ TEST(RefOrbitDynamicPrecision_WorstCertificationMargins)
         ASSERT_TRUE(schedule.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
         ASSERT_TRUE(schedule.DescribeWorstCertification().Real.Status ==
                     FractalShark::RefOrbitErrorBudgetStatus::Exact);
-        schedule.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(scale - SafeErrorBits),
+        schedule.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(scale - SafeErrorBits),
                                     {});
         ASSERT_TRUE(schedule.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
         const auto worst = schedule.DescribeWorstCertification();
@@ -3459,10 +3457,10 @@ TEST(RefOrbitDynamicPrecision_WorstCertificationMargins)
     // Keep the synthetic coordinate scale below the prescribed residuals while
     // retaining a nonreal coordinate so both component budgets are checked.
     FractalShark::RefOrbitPrecisionSchedule schedule(bits, zero.Get(), y.Get());
-    schedule.AddStateTruncation(FractalShark::RefOrbitErrorBound::PowerOfTwo(-SafeErrorBits), {});
+    schedule.AddStateTruncation(FractalShark::ReturnMapErrorBound::PowerOfTwo(-SafeErrorBits), {});
     ASSERT_TRUE(schedule.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
     schedule.BeginStep(zero.Get(), zero.Get(), false);
-    schedule.FinishStep(FractalShark::RefOrbitErrorBound::PowerOfTwo(-ContractedErrorBits), {});
+    schedule.FinishStep(FractalShark::ReturnMapErrorBound::PowerOfTwo(-ContractedErrorBits), {});
     setNearBoundary(y.Get(), TightImaginaryGapBits, -static_cast<int64_t>(ImaginaryScaleBits));
     ASSERT_TRUE(schedule.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
     const auto tight = schedule.DescribeWorstCertification();
@@ -3473,7 +3471,7 @@ TEST(RefOrbitDynamicPrecision_WorstCertificationMargins)
     const double tightErrorLog2 = schedule.GetError().Log2();
 
     schedule.BeginStep(zero.Get(), zero.Get(), false);
-    schedule.FinishStep(FractalShark::RefOrbitErrorBound::PowerOfTwo(-SmallerErrorBits), {});
+    schedule.FinishStep(FractalShark::ReturnMapErrorBound::PowerOfTwo(-SmallerErrorBits), {});
     setNearBoundary(y.Get(), LooseImaginaryGapBits, -static_cast<int64_t>(ImaginaryScaleBits));
     ASSERT_TRUE(schedule.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
     ASSERT_EQ(schedule.DescribeWorstCertification().Real.StateIteration, uint64_t{1});
@@ -3485,7 +3483,7 @@ TEST(RefOrbitDynamicPrecision_WorstCertificationMargins)
 
     // Recreate the same outward-rounded pressure at Z4: equal records retain Z2.
     schedule.BeginStep(zero.Get(), zero.Get(), false);
-    schedule.FinishStep(FractalShark::RefOrbitErrorBound::PowerOfTwo(-ContractedErrorBits), {});
+    schedule.FinishStep(FractalShark::ReturnMapErrorBound::PowerOfTwo(-ContractedErrorBits), {});
     setNearBoundary(y.Get(), TightImaginaryGapBits, -static_cast<int64_t>(ImaginaryScaleBits));
     ASSERT_EQ(schedule.GetError().Log2(), tightErrorLog2);
     ASSERT_TRUE(schedule.Certify(x.Get(), y.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
@@ -3509,7 +3507,7 @@ TEST(RefOrbitDynamicPrecision_WorstCertificationMargins)
     mpf_set_d(error.Get(), 1.25);
     mpf_div_2exp(error.Get(), error.Get(), FastTailQuantumBits);
     FractalShark::RefOrbitPrecisionSchedule regular(bits, x.Get(), zero.Get());
-    regular.AddStateTruncation(FractalShark::RefOrbitErrorBound::FromMpfLower(error.Get()), {});
+    regular.AddStateTruncation(FractalShark::ReturnMapErrorBound::FromMpfLower(error.Get()), {});
     ASSERT_TRUE(regular.Certify(x.Get(), zero.Get(), FractalShark::RefOrbitSampleFormat::Hdr64));
     const auto regularWorst = regular.DescribeWorstCertification();
     ASSERT_EQ(regular.GetStats().FastCertifiedComponents, uint64_t{0});
@@ -3771,7 +3769,7 @@ TEST(RefOrbitDynamicPrecision_StartupStorageAndPeriodicity)
                       : 0);
         ASSERT_EQ(results->GetPeriodMaybeZero(), uint64_t{0});
         if (limit > 1 && !cancelled) {
-            OrbitStorage::Reader<uint64_t, HDRFloat<double>, extras> decompressor{*results};
+            RefOrbitStorageReader<uint64_t, HDRFloat<double>, extras> decompressor{*results};
             HDRFloat<double> x, y;
             results->GetComplex(decompressor, 1, x, y);
             ASSERT_NEAR(static_cast<double>(x), -0.1, 1e-15);
@@ -4019,7 +4017,7 @@ ProfileConversionCertificates(mp_bitcnt_t bits)
         }
         FractalShark::RefOrbitPrecisionSchedule schedule(bits, values[0]->Get(), values[1]->Get());
         schedule.AddStateTruncation(
-            FractalShark::RefOrbitErrorBound::PowerOfTwo(-static_cast<int64_t>(bits) + ErrorGuardBits),
+            FractalShark::ReturnMapErrorBound::PowerOfTwo(-static_cast<int64_t>(bits) + ErrorGuardBits),
             {});
         for (uint64_t iteration = 0; iteration < ProfileWarmupIterations; ++iteration) {
             const size_t sample = 2 * (iteration % SampleCount);
@@ -4154,7 +4152,7 @@ TEST(RefOrbitDynamicPrecision_PrecisionRestorationAndDerivativeReset)
     Randomize(y.Get(), y.Get()->_mp_prec + 1, true, random);
     {
         FractalShark::RefOrbitPrecisionSchedule schedule(fullBits, x.Get(), y.Get());
-        FractalShark::RefOrbitRawPrecisionGuard guard(
+        FractalShark::RefOrbitStatePrecision guard(
             x.Get(), y.Get(), xx.Get(), yy.Get(), xy.Get(), temporary.Get());
         guard.Set(64, schedule);
         ASSERT_EQ(mpf_get_prec(x.Get()), mp_bitcnt_t{64});
@@ -4172,7 +4170,7 @@ TEST(RefOrbitDynamicPrecision_PrecisionRestorationAndDerivativeReset)
     }
     const auto rejectAfterReduction = [&] {
         FractalShark::RefOrbitPrecisionSchedule schedule(fullBits, x.Get(), y.Get());
-        FractalShark::RefOrbitRawPrecisionGuard guard(
+        FractalShark::RefOrbitStatePrecision guard(
             x.Get(), y.Get(), xx.Get(), yy.Get(), xy.Get(), temporary.Get());
         guard.Set(64, schedule);
         ASSERT_EQ(mpf_get_prec(x.Get()), mp_bitcnt_t{64});
@@ -4192,7 +4190,7 @@ TEST(RefOrbitDynamicPrecision_PrecisionRestorationAndDerivativeReset)
     }
     ASSERT_TRUE(reset.GetStats().ReducedSteps > 0);
     ASSERT_FALSE(
-        FractalShark::RefOrbitErrorBound::LimbPower(std::numeric_limits<int64_t>::max()).IsFinite());
+        FractalShark::ReturnMapErrorBound::LimbPower(std::numeric_limits<int64_t>::max()).IsFinite());
 }
 
 TEST(RefOrbitDynamicPrecision_StructuredDeepFailure)
@@ -4369,12 +4367,12 @@ TEST(RefOrbitDynamicPrecision_HeuristicCounterexampleProbe)
             FractalShark::RefOrbitPrecisionSchedule schedule(
                 fullBits, dynamic.m_X.Get(), dynamic.m_Y.Get());
             ASSERT_TRUE(schedule.GetError().IsZero());
-            FractalShark::RefOrbitRawPrecisionGuard guard(dynamic.m_X.Get(),
-                                                          dynamic.m_Y.Get(),
-                                                          dynamic.m_XSquared.Get(),
-                                                          dynamic.m_YSquared.Get(),
-                                                          dynamic.m_Cross.Get(),
-                                                          dynamic.m_Temporary.Get());
+            FractalShark::RefOrbitStatePrecision guard(dynamic.m_X.Get(),
+                                                       dynamic.m_Y.Get(),
+                                                       dynamic.m_XSquared.Get(),
+                                                       dynamic.m_YSquared.Get(),
+                                                       dynamic.m_Cross.Get(),
+                                                       dynamic.m_Temporary.Get());
             uint64_t firstRejectedIteration = 0, reducedStepsBeforeRejection = 0,
                      firstWrongIteration = 0;
             bool fixedCorrect = true;
@@ -4541,7 +4539,7 @@ public:
     {
         return m_Y.Get();
     }
-    const FractalShark::RefOrbitErrorBound &
+    const FractalShark::ReturnMapErrorBound &
     GetLocalAllowance() const
     {
         return m_LocalAllowance;
@@ -4551,33 +4549,33 @@ public:
     Advance()
     {
         m_Products.Compute(m_XX.Get(), m_YY.Get(), m_XY.Get(), m_X.Get(), m_Y.Get());
-        const auto realProducts = FractalShark::RefOrbitErrorBound::Add(
-            FractalShark::RefOrbitPrecisionSchedule::ProductError(m_XX.Get()),
-            FractalShark::RefOrbitPrecisionSchedule::ProductError(m_YY.Get()));
-        const auto imaginaryProducts = FractalShark::RefOrbitErrorBound::Add(
-            FractalShark::RefOrbitErrorBound::ScaleByPowerOfTwo(
-                FractalShark::RefOrbitPrecisionSchedule::ProductError(m_XY.Get()), 1),
-            FractalShark::RefOrbitPrecisionSchedule::DoublingError(m_XY.Get()));
+        const auto realProducts = FractalShark::ReturnMapErrorBound::Add(
+            FractalShark::ReturnMapErrorBound::ProductError(m_XX.Get()),
+            FractalShark::ReturnMapErrorBound::ProductError(m_YY.Get()));
+        const auto imaginaryProducts = FractalShark::ReturnMapErrorBound::Add(
+            FractalShark::ReturnMapErrorBound::ScaleByPowerOfTwo(
+                FractalShark::ReturnMapErrorBound::ProductError(m_XY.Get()), 1),
+            FractalShark::ReturnMapErrorBound::DoublingError(m_XY.Get()));
         mpf_mul_ui(m_XY.Get(), m_XY.Get(), 2);
-        const auto imaginary = FractalShark::RefOrbitErrorBound::Add(
+        const auto imaginary = FractalShark::ReturnMapErrorBound::Add(
             imaginaryProducts,
-            FractalShark::RefOrbitPrecisionSchedule::AddError(m_XY.Get(), m_Cy.Get(), m_Y.Get()));
+            FractalShark::ReturnMapErrorBound::AddError(m_XY.Get(), m_Cy.Get(), m_Y.Get()));
         mpf_add(m_Y.Get(), m_XY.Get(), m_Cy.Get());
-        const auto realSubtract = FractalShark::RefOrbitPrecisionSchedule::SubtractError(
-            m_XX.Get(), m_YY.Get(), m_Temporary.Get());
+        const auto realSubtract =
+            FractalShark::ReturnMapErrorBound::SubtractError(m_XX.Get(), m_YY.Get(), m_Temporary.Get());
         mpf_sub(m_Temporary.Get(), m_XX.Get(), m_YY.Get());
-        const auto real = FractalShark::RefOrbitErrorBound::Add(
+        const auto real = FractalShark::ReturnMapErrorBound::Add(
             realProducts,
-            FractalShark::RefOrbitErrorBound::Add(realSubtract,
-                                                  FractalShark::RefOrbitPrecisionSchedule::AddError(
-                                                      m_Temporary.Get(), m_Cx.Get(), m_X.Get())));
+            FractalShark::ReturnMapErrorBound::Add(
+                realSubtract,
+                FractalShark::ReturnMapErrorBound::AddError(m_Temporary.Get(), m_Cx.Get(), m_X.Get())));
         mpf_add(m_X.Get(), m_Temporary.Get(), m_Cx.Get());
-        m_LocalAllowance = FractalShark::RefOrbitErrorBound::Norm(real, imaginary);
+        m_LocalAllowance = FractalShark::ReturnMapErrorBound::Norm(real, imaginary);
     }
 
 private:
     MpfValue m_Cx, m_Cy, m_X, m_Y, m_XX, m_YY, m_XY, m_Temporary;
-    FractalShark::RefOrbitErrorBound m_LocalAllowance;
+    FractalShark::ReturnMapErrorBound m_LocalAllowance;
     // Join the workers before destroying any arithmetic storage they borrow.
     FractalShark::RefOrbitKaratsubaProductsT<false> m_Products;
 };
@@ -4608,13 +4606,13 @@ public:
         m_Increases.reserve(RetainedIncreases);
     }
 
-    static FractalShark::RefOrbitErrorBound
+    static FractalShark::ReturnMapErrorBound
     Magnitude(mpf_srcptr value)
     {
         // FromMpfUpper takes an outward neighbour, including for zero. Measured
         // exact-zero residuals instead need the exact zero tag.
-        return value->_mp_size == 0 ? FractalShark::RefOrbitErrorBound{}
-                                    : FractalShark::RefOrbitErrorBound::FromMpfUpper(value);
+        return value->_mp_size == 0 ? FractalShark::ReturnMapErrorBound{}
+                                    : FractalShark::ReturnMapErrorBound::FromMpfUpper(value);
     }
 
     static std::array<HDRFloat<double>, 2>
@@ -4654,17 +4652,17 @@ public:
         // ground truth only. Neither value is an input to the production schedule.
         mpf_sub(m_DifferenceX.Get(), state.X, m_FixedOrbit.GetX());
         mpf_sub(m_DifferenceY.Get(), state.Y, m_FixedOrbit.GetY());
-        const auto measuredDifference = FractalShark::RefOrbitErrorBound::Norm(
+        const auto measuredDifference = FractalShark::ReturnMapErrorBound::Norm(
             Magnitude(m_DifferenceX.Get()), Magnitude(m_DifferenceY.Get()));
         const auto &equivalenceBound = state.Step->OutputError;
         const bool validBound = equivalenceBound.IsFinite();
         const bool active = m_FirstReduction != 0 && state.StateIteration > m_FirstReduction;
         m_EquivalenceBoundViolations +=
-            !validBound || FractalShark::RefOrbitErrorBound::Less(equivalenceBound, measuredDifference);
+            !validBound || FractalShark::ReturnMapErrorBound::Less(equivalenceBound, measuredDifference);
         if (!active) {
             m_PrefixDifferences += !measuredDifference.IsZero();
         } else {
-            m_FixedModelViolations += FractalShark::RefOrbitErrorBound::Less(
+            m_FixedModelViolations += FractalShark::ReturnMapErrorBound::Less(
                 state.Step->FixedRoundingAllowance, m_FixedOrbit.GetLocalAllowance());
         }
         const auto headroom = [](const FractalShark::RefOrbitComponentErrorBudget &budget) {
@@ -4698,8 +4696,8 @@ public:
         mpf_sub(m_DifferenceY.Get(), state.Y, m_Y.Get());
         const double realError = Magnitude(m_DifferenceX.Get()).Log2();
         const double imaginaryError = Magnitude(m_DifferenceY.Get()).Log2();
-        const double actualError = FractalShark::RefOrbitErrorBound::Norm(Magnitude(m_DifferenceX.Get()),
-                                                                          Magnitude(m_DifferenceY.Get()))
+        const double actualError = FractalShark::ReturnMapErrorBound::Norm(
+                                       Magnitude(m_DifferenceX.Get()), Magnitude(m_DifferenceY.Get()))
                                        .Log2();
         const double radius = state.Certification->AccumulatedErrorBoundLog2;
         // Mathematical-orbit error is contextual information, not the certificate's
@@ -4960,7 +4958,7 @@ private:
         mpf_set(cx.Get(), m_Cx.Get());
         mpf_set(cy.Get(), m_Cy.Get());
         const auto report = [&](const char *operation,
-                                FractalShark::RefOrbitErrorBound bound,
+                                FractalShark::ReturnMapErrorBound bound,
                                 mpf_srcptr actual) {
             mpf_sub(difference.Get(), exact.Get(), actual);
             const double residual = Magnitude(difference.Get()).Log2();
@@ -5064,8 +5062,8 @@ TEST(RefOrbitDynamicPrecision_FixedViewportBudget)
             ASSERT_EQ(mpf_sgn(state.Cy), 0);
             ASSERT_TRUE(state.Step != nullptr);
             const auto drift = state.Step->OutputError;
-            const auto cap = FractalShark::RefOrbitErrorBound::PowerOfTwo(driftCapExponent);
-            ASSERT_TRUE(FractalShark::RefOrbitErrorBound::Less(drift, cap));
+            const auto cap = FractalShark::ReturnMapErrorBound::PowerOfTwo(driftCapExponent);
+            ASSERT_TRUE(FractalShark::ReturnMapErrorBound::Less(drift, cap));
             m_SawReduced = m_SawReduced || state.WorkingBits < fullBits;
             m_SawNonzeroDrift = m_SawNonzeroDrift || !drift.IsZero();
         }
@@ -5173,8 +5171,8 @@ TEST(RefOrbitDynamicPrecision_RadiusCounterexample)
                 MpfValue baseline(witnessBits);
                 mpf_set_ui(baseline.Get(), baselineUnits);
                 mpf_div_2exp(baseline.Get(), baseline.Get(), witnessBits);
-                ASSERT_FALSE(FractalShark::RefOrbitErrorBound::Less(
-                    disk, FractalShark::RefOrbitErrorBound::FromMpfLower(baseline.Get())));
+                ASSERT_FALSE(FractalShark::ReturnMapErrorBound::Less(
+                    disk, FractalShark::ReturnMapErrorBound::FromMpfLower(baseline.Get())));
                 FractalShark::Log::LogLine(__FILE__, __LINE__)
                     << "MT9 radius witness at Z" << state.StateIteration
                     << ": runtime difference disk in units of 2^-448 = "

@@ -486,10 +486,26 @@ public:
         mpf_div_ui(m_Data, a.m_Data, b);
     }
 
+    // Copy into the destination's current grid. Unlike assignment this never
+    // reallocates or adopts the source precision, including during a retry.
+    void
+    SetFromMpf(mpf_srcptr source)
+    {
+        mpf_set(m_Data, source);
+    }
+
     void
     setFrom(const HighPrecisionT &a)
     {
-        mpf_set(m_Data, a.m_Data);
+        SetFromMpf(a.backend());
+    }
+
+    // The allocation and its precision move together. Keep ownership policies
+    // identical and restore any scoped raw precision before swapping owners.
+    void
+    Swap(HighPrecisionT &other) noexcept
+    {
+        mpf_swap(m_Data, other.m_Data);
     }
 
     void

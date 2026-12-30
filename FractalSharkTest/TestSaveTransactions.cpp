@@ -4,8 +4,8 @@
 #include "PngParallelSave.h"
 #include "PngSaveLayout.h"
 #include "RenderToPng.h"
-#include "SaveFileTransaction.h"
 #include "TestFramework.h"
+#include "TransactionalFileSave.h"
 #include "WPngImage/WPngImage.hh"
 #include "WPngImage/lodepng.h"
 
@@ -52,7 +52,7 @@ ReadBytes(const std::filesystem::path &path)
 SaveResult
 WriteText(const std::filesystem::path &path, SaveOverwritePolicy overwrite, const std::string &text)
 {
-    return SaveFileTransaction::Write(
+    return WriteFileTransactionally(
         FractalShark::Platform::FromFsPath(path), overwrite, [&](std::ostream &out) { out << text; });
 }
 } // namespace
@@ -201,12 +201,12 @@ TEST(PngSave_AtomicPublicationAcrossPools)
     const auto submit = [&](FractalSaveThreadPool &pool, std::string payload, SaveResult &result) {
         pool.Submit([&, payload = std::move(payload)] {
             return FractalSaveThreadPool::Task([&, payload] {
-                result = SaveFileTransaction::Write(FractalShark::Platform::FromFsPath(path),
-                                                    SaveOverwritePolicy::SkipExisting,
-                                                    [&](std::ostream &out) {
-                                                        out << payload;
-                                                        ready.arrive_and_wait();
-                                                    });
+                result = WriteFileTransactionally(FractalShark::Platform::FromFsPath(path),
+                                                  SaveOverwritePolicy::SkipExisting,
+                                                  [&](std::ostream &out) {
+                                                      out << payload;
+                                                      ready.arrive_and_wait();
+                                                  });
             });
         });
     };
@@ -233,7 +233,7 @@ TEST(PngSave_ReplacementVisibilityAndUnicode)
     ASSERT_TRUE(WriteText(path, SaveOverwritePolicy::SkipExisting, "old").Succeeded());
     ASSERT_TRUE(WriteText(path, SaveOverwritePolicy::SkipExisting, "skipped").Outcome ==
                 SaveOutcome::SkippedExisting);
-    const auto result = SaveFileTransaction::Write(
+    const auto result = WriteFileTransactionally(
         FractalShark::Platform::FromFsPath(path),
         SaveOverwritePolicy::ReplaceExisting,
         [&](std::ostream &out) {
@@ -251,19 +251,18 @@ TEST(PngSave_PartialWriteAndCloseFailuresPreserveDestination)
     const auto path = directory.Path / "retained.png";
     ASSERT_TRUE(WriteText(path, SaveOverwritePolicy::SkipExisting, "original").Succeeded());
     for (bool closeEarly : {false, true}) {
-        const auto result =
-            SaveFileTransaction::Write(FractalShark::Platform::FromFsPath(path),
-                                       SaveOverwritePolicy::ReplaceExisting,
-                                       [&](std::ostream &out) {
-                                           out << "partial";
-                                           if (closeEarly) {
-                                               // Force the transaction's close to fail with an
-                                               // already-closed filebuf.
-                                               dynamic_cast<std::ofstream &>(out).close();
-                                           } else {
-                                               out.setstate(std::ios::badbit);
-                                           }
-                                       });
+        const auto result = WriteFileTransactionally(FractalShark::Platform::FromFsPath(path),
+                                                     SaveOverwritePolicy::ReplaceExisting,
+                                                     [&](std::ostream &out) {
+                                                         out << "partial";
+                                                         if (closeEarly) {
+                                                             // Force the transaction's close to fail
+                                                             // with an already-closed filebuf.
+                                                             dynamic_cast<std::ofstream &>(out).close();
+                                                         } else {
+                                                             out.setstate(std::ios::badbit);
+                                                         }
+                                                     });
         ASSERT_TRUE(result.Outcome == SaveOutcome::Failed);
         ASSERT_TRUE(result.ErrorCode != 0);
         ASSERT_TRUE(result.Diagnostic.find(closeEarly ? "close" : "write") != std::string::npos);
@@ -282,12 +281,12 @@ TEST(PngSave_PublicationAndWriterFailuresCleanTemporaryFiles)
     const auto result = WriteText(path, SaveOverwritePolicy::ReplaceExisting, "new");
     ASSERT_TRUE(result.Outcome == SaveOutcome::Failed);
     ASSERT_TRUE(std::filesystem::is_directory(path));
-    ASSERT_THROWS(SaveFileTransaction::Write((directory.Path / "throw.png").wstring(),
-                                             SaveOverwritePolicy::ReplaceExisting,
-                                             [](std::ostream &out) {
-                                                 out << "partial";
-                                                 throw std::runtime_error("writer failed");
-                                             }),
+    ASSERT_THROWS(WriteFileTransactionally((directory.Path / "throw.png").wstring(),
+                                           SaveOverwritePolicy::ReplaceExisting,
+                                           [](std::ostream &out) {
+                                               out << "partial";
+                                               throw std::runtime_error("writer failed");
+                                           }),
                   std::runtime_error);
     ASSERT_TRUE(
         WriteText(directory.Path / "missing" / "image.png", SaveOverwritePolicy::SkipExisting, "new")

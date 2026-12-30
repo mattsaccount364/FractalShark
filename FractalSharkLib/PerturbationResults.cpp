@@ -622,7 +622,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
              << std::endl;
     metafile << "UncompressedIterationsInOrbit: " << GetCountOrbitEntries() << std::endl;
     metafile << "ExactSource: " << static_cast<int>(m_ExactSource) << std::endl;
-    metafile << "OrbitStorage: " << OrbitStorage::Describe(GetOrbitStorage().Method).Key << std::endl;
+    metafile << "OrbitStorage: " << DescribeRefOrbitStorage(GetOrbitStorage().Method).Key << std::endl;
     if (m_Blocks)
         m_Blocks->WriteMetadata(metafile);
 
@@ -868,25 +868,24 @@ requires Introspection::TestPExtras<PExtras>::value
     std::string storageKey;
     if (!(metafile >> descriptorJunk >> storageKey) || descriptorJunk != "OrbitStorage:")
         return false;
-    const auto method = OrbitStorage::Parse(storageKey);
+    const auto method = ParseRefOrbitStorage(storageKey);
     if (!method || sz > m_UncompressedItersInOrbit)
         return false;
-    if (OrbitStorage::IsPacked(*method)) {
+    if (IsPackedRefOrbit(*method)) {
         if constexpr (CanStoreBlocks) {
-            m_Blocks =
-                OrbitStorage::Blocks::Orbit::Open(metafile,
-                                                  TemplateHelpers::IsHDR,
-                                                  OrbitStorage::Blocks::SingleSource<T>,
-                                                  m_UncompressedItersInOrbit,
-                                                  GenFilename(GrowableVectorTypes::GPUReferenceIter));
+            m_Blocks = RefOrbitBlockStore::Open(metafile,
+                                                TemplateHelpers::IsHDR,
+                                                RefOrbitUsesFloat<T>,
+                                                m_UncompressedItersInOrbit,
+                                                GenFilename(GrowableVectorTypes::GPUReferenceIter));
             if (!m_Blocks || m_Blocks->PhysicalCount() != sz || m_Blocks->GetOptions().Method != *method)
                 return false;
         } else {
             return false;
         }
     } else if (*method != GetOrbitStorage().Method ||
-               (*method == OrbitStorage::Mode::Uncompressed && sz != m_UncompressedItersInOrbit) ||
-               (*method == OrbitStorage::Mode::LossyRC && !sz)) {
+               (*method == RefOrbitStorageMode::Uncompressed && sz != m_UncompressedItersInOrbit) ||
+               (*method == RefOrbitStorageMode::LossyRC && !sz)) {
         return false;
     }
     MapExistingFiles();
@@ -1001,7 +1000,7 @@ PerturbationResults<IterType, T, PExtras>::InitResults(RefOrbitCalc::ReuseMode R
         m_FullOrbit.MutableResize(ReserveSize, 0);
         m_FullOrbit.PushBack({});
     } else if constexpr (CanStoreBlocks) {
-        m_Blocks->Append(OrbitStorage::Blocks::Sample::Capture(T{}, T{}));
+        m_Blocks->Append(RefOrbitSampleWords::Capture(T{}, T{}));
     }
     m_UncompressedItersInOrbit = 1;
 
@@ -1155,7 +1154,7 @@ requires(PExtras == PerturbExtras::Disable || PExtras == PerturbExtras::Bad)
 
     if constexpr (CanStoreBlocks) {
         if (m_Blocks) {
-            m_Blocks->Append(OrbitStorage::Blocks::Sample::Capture(result.x, result.y));
+            m_Blocks->Append(RefOrbitSampleWords::Capture(result.x, result.y));
             ++m_UncompressedItersInOrbit;
             return;
         }
@@ -1385,8 +1384,8 @@ requires(PExtras == PerturbExtras::Disable && !Introspection::IsTDblFlt<T>())
     // origin as InitResults and share the live RC encoder for the tail.
     compressed->m_FullOrbit.PushBack({});
     compressed->m_UncompressedItersInOrbit = 1;
-    OrbitStorage::Builder builder{*compressed, compressionErrorExpParam};
-    OrbitStorage::Reader reader{*this};
+    RefOrbitStorageBuilder builder{*compressed, compressionErrorExpParam};
+    RefOrbitStorageReader reader{*this};
     const auto count = GetCountOrbitEntries();
     for (size_t i = 1; i < count; ++i) {
         T x, y;
@@ -1561,7 +1560,7 @@ PerturbationResults<IterType, Source, PExtras>::CompressMaxAs(int32_t compressio
     // Keep both cursors in the source representation. Only the two values
     // used by this predictor step are widened for Imagina's binary64 reader.
     const auto readSample =
-        [this](OrbitStorage::Reader<IterType, Source, PExtras> &reader, size_t index, T &x, T &y) {
+        [this](RefOrbitStorageReader<IterType, Source, PExtras> &reader, size_t index, T &x, T &y) {
             Source sourceX{}, sourceY{};
             this->GetComplex(reader, index, sourceX, sourceY);
             x = static_cast<T>(sourceX);
@@ -1592,8 +1591,8 @@ PerturbationResults<IterType, Source, PExtras>::CompressMaxAs(int32_t compressio
     T zy{compressed->m_OrbitYLow};
 
     // Having two of these is critical for perf unless we make the cache in each bigger.
-    OrbitStorage::Reader<IterType, Source, PExtras> PerThreadCompressionHelperI{*this};
-    OrbitStorage::Reader<IterType, Source, PExtras> PerThreadCompressionHelperJ{*this};
+    RefOrbitStorageReader<IterType, Source, PExtras> PerThreadCompressionHelperI{*this};
+    RefOrbitStorageReader<IterType, Source, PExtras> PerThreadCompressionHelperJ{*this};
 
     std::map<uint64_t, uint64_t> PathCounts;
 
@@ -2068,7 +2067,7 @@ requires(PExtras == PerturbExtras::MaxCompression && !Introspection::IsTDblFlt<T
     if (importTrace != nullptr) {
         const auto count = decompressed->GetCountOrbitEntries();
         importTrace->m_FinalSamples.reserve(count);
-        OrbitStorage::Reader<IterType, T, PerturbExtras::Disable> reader{*decompressed};
+        RefOrbitStorageReader<IterType, T, PerturbExtras::Disable> reader{*decompressed};
         for (size_t index = 0; index < count; ++index) {
             importTrace->m_FinalSamples.push_back(
                 FractalShark::CpuTraceComplex::Capture(decompressed->GetComplex(reader, index)));
@@ -2176,7 +2175,7 @@ InstantiateDecompressMax(float, PerturbExtras::MaxCompression, PerturbExtras::Di
     out << "m_UncompressedItersInOrbit: " << GetCountOrbitEntries() << std::endl;
     out << "m_AuthoritativePrecisionInBits: " << m_AuthoritativePrecisionInBits << std::endl;
 
-    OrbitStorage::Reader reader{*this};
+    RefOrbitStorageReader reader{*this};
     const auto size = m_Blocks ? GetCountOrbitEntries() : m_FullOrbit.GetSize();
     for (size_t i = 0; i < size; ++i) {
         T x{}, y{};
@@ -2455,7 +2454,7 @@ requires(!Introspection::IsTDblFlt<T>())
 
     out << "Bound: " << strBound << std::endl;
 
-    OrbitStorage::Reader left{*this}, right{other};
+    RefOrbitStorageReader left{*this}, right{other};
     for (size_t i = 0; i < count; ++i) {
         T lx, ly, rx, ry;
         if constexpr (CanStoreBlocks) {

@@ -14,7 +14,7 @@ enum class Scenario { Basic, ReferenceSave, Compression, Reuse, Imagina, Referen
 struct RenderCase {
     Scenario Kind = Scenario::Basic;
     RenderAlgorithm Algorithm;
-    OrbitStorage::Mode Orbit{OrbitStorage::Mode::Uncompressed};
+    RefOrbitStorageMode Orbit{RefOrbitStorageMode::Uncompressed};
     LAParameters::Grouping StepSize{LAParameters::Grouping::Fine};
     bool AutoGpu = false;
     size_t View = 0;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ImaginaOrbit.h"
-#include "OrbitStorageBlockBuilder.h"
+#include "RefOrbit/RefOrbitBlockStore.h"
 
 #include <functional>
 #include <iosfwd>
@@ -24,19 +24,19 @@ struct Metadata {
 
 struct Recovery {
     Metadata Info;
-    std::unique_ptr<OrbitStorage::Blocks::Orbit> Packed;
+    std::unique_ptr<RefOrbitBlockStore> Packed;
 };
 
 void Write(std::ostream &file,
            const Metadata &info,
-           const OrbitStorage::Blocks::View &view,
+           const RefOrbitBlockView &view,
            const std::function<void(std::ostream &)> &writePrefix);
 
 // Null means a conventional file. Either marker alone indicates damage.
 // The caller owns the temporary mapping after a successful recovery.
 std::unique_ptr<Recovery> TryRead(std::istream &file,
                                   const Imagina::IMFileHeader &header,
-                                  OrbitStorage::Dictionary upload,
+                                  RefOrbitDictionaryPolicy upload,
                                   const std::wstring &scratch);
 
 } // namespace FractalShark::ExactImagina

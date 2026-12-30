@@ -50,7 +50,7 @@ private:
     std::vector<size_t> m_ElementsPerLevel;
 
     PerturbationResults<IterType, T, PExtras> &m_PerturbationResults;
-    std::unique_ptr<OrbitStorage::Reader<IterType, T, PExtras>> m_CompressionHelper;
+    std::unique_ptr<RefOrbitStorageReader<IterType, T, PExtras>> m_CompressionHelper;
 };
 
 } // namespace FractalShark

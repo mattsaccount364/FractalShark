@@ -52,7 +52,7 @@ struct ReferenceCacheHeader {
     uint32_t HeaderBytes;
     uint32_t StoragePrecisionLimbs;
     uint32_t ActualPrecisionLimbs;
-    uint32_t EnableNewtonRaphson;
+    uint32_t EnableFeatureFinder;
     uint32_t MinFusedN;
     uint32_t MaxFusedN;
     uint32_t MinFusedStages;
@@ -159,7 +159,7 @@ CachePath(int64_t testNumber,
 {
     std::wostringstream name;
     name << L"ReferencePrepared-v" << ReferenceCacheVersion << L"-p" << SharkFloatParams::GlobalNumUint32
-         << L"-nr" << (SharkFloatParams::EnableNewtonRaphson ? 1 : 0) << L"-a" << actualPrecisionLimbs
+         << L"-nr" << (SharkFloatParams::EnableFeatureFinder ? 1 : 0) << L"-a" << actualPrecisionLimbs
          << L"-test" << testNumber << L"-iter" << sequence << L"-stage" << minFusedStages << L"-"
          << maxFusedStages << L".r2cache";
     return std::wstring{CacheDirectoryName} + L"/" + name.str();
@@ -178,7 +178,7 @@ MakeHeader(int64_t testNumber,
     header.HeaderBytes = static_cast<uint32_t>(layout.PayloadOffset);
     header.StoragePrecisionLimbs = SharkFloatParams::GlobalNumUint32;
     header.ActualPrecisionLimbs = actualPrecisionLimbs;
-    header.EnableNewtonRaphson = SharkFloatParams::EnableNewtonRaphson ? 1u : 0u;
+    header.EnableFeatureFinder = SharkFloatParams::EnableFeatureFinder ? 1u : 0u;
     header.MinFusedN = layout.MinFusedN;
     header.MaxFusedN = layout.MaxFusedN;
     header.MinFusedStages = layout.MinFusedStages;
@@ -211,7 +211,7 @@ ValidateHeader(const ReferenceCacheHeader &header,
         header.HeaderBytes != layout.PayloadOffset ||
         header.StoragePrecisionLimbs != SharkFloatParams::GlobalNumUint32 ||
         header.ActualPrecisionLimbs != actualPrecisionLimbs ||
-        header.EnableNewtonRaphson != (SharkFloatParams::EnableNewtonRaphson ? 1u : 0u) ||
+        header.EnableFeatureFinder != (SharkFloatParams::EnableFeatureFinder ? 1u : 0u) ||
         header.MinFusedN != layout.MinFusedN || header.MaxFusedN != layout.MaxFusedN ||
         header.MinFusedStages != layout.MinFusedStages ||
         header.MaxFusedStages != layout.MaxFusedStages ||
@@ -226,15 +226,15 @@ ValidateHeader(const ReferenceCacheHeader &header,
 inline void
 CopyDeviceToCache(uint8_t *destination, const void *source, size_t bytes, const char *operation)
 {
-    HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(destination, source, bytes, cudaMemcpyDeviceToHost),
-                                        operation);
+    HpShark::RefOrbitArithmetic::CheckCuda(
+        cudaMemcpy(destination, source, bytes, cudaMemcpyDeviceToHost), operation);
 }
 
 inline void
 CopyCacheToDevice(void *destination, const uint8_t *source, size_t bytes, const char *operation)
 {
-    HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(destination, source, bytes, cudaMemcpyHostToDevice),
-                                        operation);
+    HpShark::RefOrbitArithmetic::CheckCuda(
+        cudaMemcpy(destination, source, bytes, cudaMemcpyHostToDevice), operation);
 }
 
 template <class SharkFloatParams>
@@ -277,7 +277,7 @@ CopyCachePayloadToPrepared(const uint8_t *payload,
 {
     using Workspace = NttWorkspace<SharkFloatParams>;
     Workspace workspace{};
-    HpShark::OrbitArithmetic::CheckCuda(
+    HpShark::RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(
             &workspace, prepared.GetDeviceDescriptor(), sizeof(workspace), cudaMemcpyDeviceToHost),
         "cudaMemcpy(Reference cache descriptor D2H)");
@@ -306,7 +306,7 @@ CopyCachePayloadToPrepared(const uint8_t *payload,
     workspace.GeneratedStages = layout.MaxFusedStages;
     workspace.ActualPrecisionLimbs = actualPrecisionLimbs;
     workspace.IgnoredPrecisionBits = (SharkFloatParams::GlobalNumUint32 - actualPrecisionLimbs) * 32u;
-    HpShark::OrbitArithmetic::CheckCuda(
+    HpShark::RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(
             prepared.GetDeviceDescriptor(), &workspace, sizeof(workspace), cudaMemcpyHostToDevice),
         "cudaMemcpy(Reference cache descriptor H2D)");
@@ -343,7 +343,7 @@ SaveHpSharkReferenceTables(const ReferencePreparedTables<SharkFloatParams> &prep
             "Unable to create Reference prepared-table cache");
     uint8_t *payload = mapped->Data() + layout.PayloadOffset;
     Workspace workspace{};
-    HpShark::OrbitArithmetic::CheckCuda(
+    HpShark::RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(
             &workspace, prepared.GetDeviceDescriptor(), sizeof(workspace), cudaMemcpyDeviceToHost),
         "cudaMemcpy(Reference cache save descriptor D2H)");

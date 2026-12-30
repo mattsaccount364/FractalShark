@@ -15,7 +15,7 @@ enum class PeriodicityResult;
 
 namespace HpShark::Tests {
 
-template <class SharkFloatParams> struct NewtonRaphsonResult {
+template <class SharkFloatParams> struct FeatureFinderRefinementResult {
     HpSharkFloat<SharkFloatParams> RefinedCReal;
     HpSharkFloat<SharkFloatParams> RefinedCImag;
     uint32_t NewtonIterations;

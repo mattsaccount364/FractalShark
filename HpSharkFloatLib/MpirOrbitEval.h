@@ -1,10 +1,10 @@
 #pragma once
 
-#include "AdaptiveNewton.h"
+#include "FeatureFinderObservations.h"
 #include "TaskWorkers.h"
 
 // Shared multi-threaded MPIR orbit evaluation with derivatives.
-// Used by both FeatureFinder (production) and TestNewtonRaphson (test benchmark).
+// Used by both FeatureFinder (production) and TestFeatureFinder (test benchmark).
 
 #include "HDRFloat.h"
 #include "MpirComplex.h"
@@ -61,17 +61,17 @@ uint64_t EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
 
 // Adaptive consumes one leading-word record after each committed update.
 // The ordinary entry points instantiate the loops with observation removed.
-uint64_t EvaluateObservedNewton(Platform::TaskWorkers &team,
-                                bool parallel,
-                                const mpf_complex &c,
-                                uint64_t end,
-                                mpf_complex &z,
-                                mpf_complex &d,
-                                HDRFloat<double> &qx,
-                                HDRFloat<double> &qy,
-                                mp_bitcnt_t slopeBits,
-                                mp_bitcnt_t coordBits,
-                                uint64_t start,
-                                HpShark::NewtonWindow window);
+uint64_t EvaluateObservedFeatureFinderOrbit(Platform::TaskWorkers &team,
+                                            bool parallel,
+                                            const mpf_complex &c,
+                                            uint64_t end,
+                                            mpf_complex &z,
+                                            mpf_complex &d,
+                                            HDRFloat<double> &qx,
+                                            HDRFloat<double> &qy,
+                                            mp_bitcnt_t slopeBits,
+                                            mp_bitcnt_t coordBits,
+                                            uint64_t start,
+                                            HpShark::FeatureFinderWindow window);
 
 } // namespace FractalShark

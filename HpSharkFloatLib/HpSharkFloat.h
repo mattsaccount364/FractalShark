@@ -93,7 +93,7 @@ is_pow2_u32(uint32_t v)
     return v && ((v & (v - 1u)) == 0u);
 }
 
-template <int32_t pNumDigits, bool Periodicity, bool NewtonRaphson = false, typename SubTypeT = float>
+template <int32_t pNumDigits, bool Periodicity, bool ForFeatureFinder = false, typename SubTypeT = float>
 struct GenericSharkFloatParams {
     using Float = FractalShark::HDRFloat<SubTypeT>;
     using SubType = SubTypeT;
@@ -121,7 +121,7 @@ struct GenericSharkFloatParams {
     // If these are set to false they produce wrong answers but can be useful
     // to confirm source of performance issues.
     static constexpr auto EnablePeriodicity = Periodicity;
-    static constexpr auto EnableNewtonRaphson = NewtonRaphson;
+    static constexpr auto EnableFeatureFinder = ForFeatureFinder;
     static constexpr bool DisableAllAdditions = false;
     static constexpr bool DisableSubtraction = false;
     static constexpr bool DisableCarryPropagation = false;
@@ -191,18 +191,18 @@ using SharkParams12 = HpShark::GenericSharkFloatParams<524288, true>;
 // instead of ~53 — potentially costing one extra NR iteration. Adding SharkParamsNRDbl/NRDbf variants
 // would fix this at the cost of more template instantiations and compile time. Left as a pending open
 // question.
-using SharkParamsNR1 = HpShark::GenericSharkFloatParams<256, false, true>;
-using SharkParamsNR2 = HpShark::GenericSharkFloatParams<512, false, true>;
-using SharkParamsNR3 = HpShark::GenericSharkFloatParams<1024, false, true>;
-using SharkParamsNR4 = HpShark::GenericSharkFloatParams<2048, false, true>;
-using SharkParamsNR5 = HpShark::GenericSharkFloatParams<4096, false, true>;
-using SharkParamsNR6 = HpShark::GenericSharkFloatParams<8192, false, true>;
-using SharkParamsNR7 = HpShark::GenericSharkFloatParams<16384, false, true>;
-using SharkParamsNR8 = HpShark::GenericSharkFloatParams<32768, false, true>;
-using SharkParamsNR9 = HpShark::GenericSharkFloatParams<65536, false, true>;
-using SharkParamsNR10 = HpShark::GenericSharkFloatParams<131072, false, true>;
-using SharkParamsNR11 = HpShark::GenericSharkFloatParams<262144, false, true>;
-using SharkParamsNR12 = HpShark::GenericSharkFloatParams<524288, false, true>;
+using SharkParamsFeatureFinder1 = HpShark::GenericSharkFloatParams<256, false, true>;
+using SharkParamsFeatureFinder2 = HpShark::GenericSharkFloatParams<512, false, true>;
+using SharkParamsFeatureFinder3 = HpShark::GenericSharkFloatParams<1024, false, true>;
+using SharkParamsFeatureFinder4 = HpShark::GenericSharkFloatParams<2048, false, true>;
+using SharkParamsFeatureFinder5 = HpShark::GenericSharkFloatParams<4096, false, true>;
+using SharkParamsFeatureFinder6 = HpShark::GenericSharkFloatParams<8192, false, true>;
+using SharkParamsFeatureFinder7 = HpShark::GenericSharkFloatParams<16384, false, true>;
+using SharkParamsFeatureFinder8 = HpShark::GenericSharkFloatParams<32768, false, true>;
+using SharkParamsFeatureFinder9 = HpShark::GenericSharkFloatParams<65536, false, true>;
+using SharkParamsFeatureFinder10 = HpShark::GenericSharkFloatParams<131072, false, true>;
+using SharkParamsFeatureFinder11 = HpShark::GenericSharkFloatParams<262144, false, true>;
+using SharkParamsFeatureFinder12 = HpShark::GenericSharkFloatParams<524288, false, true>;
 
 // Production sizes with double SubType
 using SharkParamsDbl1 = HpShark::GenericSharkFloatParams<256, true, false, double>;

@@ -1347,6 +1347,406 @@ coherent delivery of CPU or GPU observations remain assumptions.
 The model does not verify machine instructions, file I/O or
 the event that the solver converges.
 
+\subsection{How accurate must a Newton step be?}
+\label{subsec:proof-variable-newton}
+
+A step can pass the displacement test in
+\cref{subsec:proof-newton-adaptive} and still gain only a fixed
+number of bits. A different question is which errors permit the
+number of accurate bits to double. The modules under
+\code{FractalSharkProofs.\allowbreak VariablePrecision} answer
+that question for real and complex scalar functions. The same
+calculation applies to the orbit polynomial, with the tail of
+\eqref{eq:newton-hybrid-tail} supplying its Taylor remainder.
+
+\paragraph{A single stored update.}
+Let \(f(\alpha)=0\), let \(x\) and \(y\) be the current and next
+stored coordinates, and put \(u=x-\alpha\), \(|u|\le R\).
+For the observed value \(z\), slope \(d\), and trial displacement
+\(v\), assume nonnegative absolute bounds
+\begin{equation}
+ \label{eq:vp-trial}
+ |z-f(x)|\le A,\quad |d-f'(x)|\le B,\quad
+ |z-dv|\le J,\quad |(x-y)-v|\le S .
+\end{equation}
+The solve residual \(J\) has the units of the numerator, here a
+function value. The storage error \(S\) has coordinate units and
+includes the final subtraction and copies. For a general quotient
+\(N/H\), \code{Trial.forward} uses \(|N-Hv|\le J\) and a lower
+bound \(0<h\le |H|\) to give
+\[
+ |y-\alpha| \le S+\frac{|Hu-N|+J}{h}.
+\]
+The proof adds and subtracts \(v\) in \(u-(x-y)\) and bounds
+\(H(u-v)\) before dividing. The arithmetic may change at every
+step.
+
+Suppose \(f\) has a derivative on a real-convex set containing
+\(x,\alpha\), and \(f'\) is Lipschitz there with constant \(L\).
+For complex inputs the derivative is the complex derivative.
+Along \(x-tu\) for \(0\le t\le1\), the derivative of the
+first-order remainder has norm at most \(Lt|u|^2\).
+Comparison with \(Lt^2|u|^2/2\) proves \code{linear\_error},
+in particular \(|f'(x)u-f(x)|\le L|u|^2/2\).
+With \(|f'(x)|\ge m>B\), the reverse triangle inequality gives
+\(|d|\ge m-B\). Applying \code{Newton.forward} yields
+\begin{equation}
+ \label{eq:vp-newton}
+ |y-\alpha|\le S+\frac{LR^2/2+BR+A+J}{m-B}.
+\end{equation}
+
+\paragraph{Why the bound is sharp.}
+The right side of \eqref{eq:vp-newton} is the maximum over all
+admissible problems with these constants. In
+\code{Newton.attained}, take \(\alpha=0,\ x=R\) and
+\[
+ f(t)=mt+\tfrac12Lt(2R-t),\qquad
+ z=f(R)+A,\quad d=m-B,\quad v=(z+J)/d,\quad y=R-v-S .
+\]
+The derivative at \(R\) is \(m\). Every error increases the
+overshoot, and all inequalities become equalities. The same real
+data work in the complex field. Consequently
+\code{Newton.target\_iff} certifies a radius \(T\) for every
+sample exactly when
+\[
+ LR^2/2+BR+A+J\le (T-S)(m-B).
+\]
+Over any family of positive radii with fixed \(L,m\) and a common
+margin \(m-B\ge g>0\), \code{Newton.uniform\_iff} gives the
+corresponding order criterion. A single constant \(K\) bounds
+every new distance by \(KR^2\) if and only if some common
+\(C\ge0\) satisfies
+\begin{equation}
+ \label{eq:vp-newton-orders}
+ A,\ J,\ S\le CR^2,\qquad B\le CR .
+\end{equation}
+The quantities are expressed in fixed units. Separate constants
+for the four bounds can be combined by taking their maximum.
+For sufficiency one may use \(K=C+(L/2+3C)/g\).
+For necessity each nonnegative contribution in
+\eqref{eq:vp-newton} must fit the target. The maximum ranges
+over independent errors and functions. It makes no claim that
+a particular rounding instruction realizes the extremal signs.
+
+\paragraph{An individual run.}
+Correlated errors can cancel. For the actual stored displacement
+let \(D=|(x-y)-f(x)/f'(x)|\). The distance between the exact
+Newton iterate and \(\alpha\) is at most \(L|u|^2/(2m)\) for
+\(m>0\). Hence \code{Newton.defect\_gap} gives
+\[
+ \bigl|\,|y-\alpha|-D\,\bigr|\le L|u|^2/(2m).
+\]
+Under common derivative bounds, \code{quadratic\_iff} equates a
+uniform quadratic bound on the actual new errors with one on
+\(D\), allowing the constant to increase by \(L/(2m)\).
+The criterion by itself does not place the iterates in a
+convergence neighborhood.
+
+For \(f(x)=x\) and \(x>0\), the fixed slope \(1+b\), \(b>0\),
+leaves the fraction \(b/(1+b)\) of the error even with exact
+division and storage (\code{Newton.fixed\_slope}).
+A separate example uses \(d=1\), \(y=2^{-20}x\) and \(v=x-y\).
+With lower divisor \(1/2\) and conservative step magnitude
+\(x/4\le |v|\), the test in \eqref{eq:newton-stored-step}
+allows the defect since
+\[
+ S+J/(1/2)=2^{-19}x<2^{-16}(x/4).
+\]
+For every \(K\ge0\) and every neighborhood of zero,
+\code{Newton.allowance\_not\_quadratic} supplies such an
+\(x\) with \(y>Kx^2\), even with zero absolute floor.
+For each dyadic \(x=2^{-n}\), \code{NewtonAdaptiveRatesChecks}
+also constructs a period-one path and a \code{Delivered}
+witness with the same error fraction. The example tests the
+allowance without predicting how the native division rounds.
+
+\paragraph{Relation to prior work.}
+Brent gives the value and slope orders in
+\eqref{eq:vp-newton-orders} for discrete Newton iteration
+\cite[Sec.~8, (8.4)--(8.6)]{Brent1976MultiplePrecision}.
+Dembo, Eisenstat and Steihaug characterize the order of a
+convergent inexact Newton sequence by its linear residual
+\cite[Thm.~3.3]{DemboEisenstatSteihaug1982}.
+Tisseur's perturbation analysis separates function, Jacobian
+and update errors \cite[Sec.~2.2]{Tisseur2001Newton}.
+Julien and Pa\c{s}ca give a formal Coq treatment of rounded
+Newton computations \cite[Thm.~5]{JulienPasca2009Newton}.
+The scalar formulation here keeps \(J\) and \(S\) separate,
+checks simultaneous attainment, and distinguishes a uniform
+guarantee from the defect measured on one run.
+
+\subsection{Allocating bits to Newton and Halley corrections}
+\label{subsec:proof-variable-budget}
+
+The independent disks of \cref{subsec:proof-newton-adaptive}
+allow a different error target for each derivative. To see how
+many bits each disk needs, the Halley estimate first has to
+preserve the cancellation in \cref{subsec:proof-newton-solve}.
+Inexact higher-order methods have also been studied through
+residuals of Taylor models \cite{SteihaugSuleiman2013Rate}.
+
+\paragraph{The cubic estimate.}
+Retain the notation of \cref{subsec:proof-variable-newton}.
+Assume \(f''\) exists and is Lipschitz with constant \(M\) on
+the same convex set. Let \(q\) be the observed second derivative,
+\(|q-f''(x)|\le C\). In \eqref{eq:vp-trial} replace the solve
+residual by \(|2zd-Hv|\le J\) with \(H=2d^2-zq\).
+Suppose \(0<h\le|H|\), \(|d|\le D\), and \(|q|\le Q\).
+Applying the first-order bound to \(f'\) on each initial
+subsegment bounds the derivative of the quadratic remainder by
+\(Mt^2|u|^3/2\). The theorem \code{quadratic\_error} compares it
+with the derivative of \(Mt^3|u|^3/6\). Consequently
+\code{Halley.perturb} gives
+\[
+ P(u)=z-du+qu^2/2,\qquad
+ |P(u)|\le E=A+BR+CR^2/2+MR^3/6.
+\]
+Expanding \code{Halley.cancellation} at the desired displacement
+gives \(Hu-2zd=q^2u^3/2-(2d+qu)P(u)\). Thus
+\code{Halley.forward} and \code{Halley.accuracy} give
+\begin{equation}
+ \label{eq:vp-halley}
+ |y-\alpha|\le S+\frac{Q^2R^3/2+(2D+QR)E+J}{h}.
+\end{equation}
+Equation~\eqref{eq:vp-halley} is a sufficient bound. Its divisor
+has the units of a squared slope. The solve residual includes
+errors in forming the numerator and divisor as well as in division.
+
+\paragraph{Precision relative to a fixed scale.}
+Let \(R=\rho\,2^{-n}\), with coordinate scale \(\rho>0\).
+A target \(t\) asks for \(|y-\alpha|\le\rho\,2^{-t}\).
+The predicate \code{AtBits} with amount \(X\), scale \(a\) and
+exponent \(j\) means \(0\le X\le a\,2^{-j}\) with \(a\ge0\).
+Each error has its own scale in its own units. The exponents
+below refer to absolute accuracy after that scaling. Cancellation
+and error propagation can require wider arithmetic to deliver it.
+
+\begin{center}
+\begin{tabular}{lcc}
+\hline
+Required exponent & Newton, \(t\le2n\) & Halley, \(t\le3n\)\\
+\hline
+Value \(A\), solve \(J\), storage \(S\) & \(t\) & \(t\)\\
+Slope \(B\) & \(\max(0,t-n)\) & \(\max(0,t-n)\)\\
+Curvature \(C\) & unused & \(\max(0,t-2n)\)\\
+\hline
+\end{tabular}
+\end{center}
+
+Let \(a,b,c,j,s\) be the respective scales for \(A,B,C,J,S\).
+The required inequalities for the constants in
+\code{newton\_budget} and \code{halley\_budget} are
+\begin{align}
+ \label{eq:vp-newton-scale}
+ s+\frac{L\rho^2/2+b\rho+a+j}{h_N}&\le\rho,\\
+ \label{eq:vp-halley-scale}
+ s+\frac{Q^2\rho^3/2+(2D+Q\rho)
+      (a+b\rho+c\rho^2/2+M\rho^3/6)+j}{h_H}&\le\rho .
+\end{align}
+Here \(h_N,h_H\) are positive lower bounds for the respective
+observed divisors. Products add exponents. For example, the
+\(CR^2\) term gains \(2n\) bits from the current radius, and
+the cubic remainder already has \(3n\) bits. Each exponent can
+then be weakened to \(t\) before adding the terms. Zero requested
+bits still require the stated scale bound.
+
+For a desired final exponent \(P\), Newton may use
+\(t=\min(P,2n)\). If the curvature error fits \(k\) bits,
+\code{curvature\_iff} combines the two restrictions on Halley
+into the single cap
+\begin{equation}
+ \label{eq:vp-curvature}
+ t\le 2n+\min(n,k).
+\end{equation}
+The final target may again reduce \(t\). From \(n=80\) to
+\(t=100\), Newton requires only 20 slope bits. From \(n=80\)
+to \(t=180\), Halley needs 100 slope bits and 20 curvature
+bits. With 80 curvature bits, its full target would be 240.
+The scale conditions still apply in all three cases.
+
+The theorems \code{Gain.newton} and \code{Gain.halley} express
+each result as an implication from one certified radius to the
+next. Theorem \code{chain} composes any finite schedule for the
+same root and scale, including a clipped last step. Theorem
+\code{converges} proves convergence if the certified exponents
+tend to infinity. Neither theorem identifies a certified radius
+with the actual current error. The criterion for the actual
+quadratic inequality is in \cref{subsec:proof-variable-newton}.
+
+\paragraph{Applying the tests to the adaptive solver.}
+The module \code{NewtonAdaptiveRates} uses \code{Path.sound}
+and the \code{Delivered} witness from
+\cref{subsec:proof-newton-adaptive}. For \(f(x)=z_p(x)\),
+the hypothesis \code{Tail} of \eqref{eq:newton-hybrid-tail}
+must cover the root displacement. Its recurrence gives
+\(|P_{\rm exact}(u)|\le B_p|u|^3\). Theorems
+\code{remainder} and \code{linear} therefore allow \(M/6=B_p\)
+and \(L/2=|f''(x)|/2+B_p R_{\rm tail}\) in the two tests, where
+\(R_{\rm tail}\) is the certified tail radius. The root may
+come from the isolation argument in
+\cref{subsec:proof-newton-solve}.
+
+There are two ways to use the same correction receipt.
+Theorem \code{stored} uses its full tolerance at the exact jet
+and adds the method's Taylor allowance divided by the certified
+lower bound. For the component tests, \code{center} instead
+specializes divisor separation to the observed jet. Theorems
+\code{newton} and \code{halley} charge only the central solve
+residual to \(J\), and charge the three radii individually to
+\(A,B,C\). Adding the full box cost again would count uncertainty
+twice.
+
+In \code{NewtonAdaptiveRatesChecks}, \(p=2\),
+\(x=-1025/1024\), \(\alpha=-1\), \(\rho=1/4\) and \(n=8\).
+Two direct steps give exact value and slope, and a conversion
+replaces the curvature \(2\) by \(511/256\) with radius \(1/256\).
+The observed slope has magnitude \(513/512\). With lower
+bound \(1/2\), the Halley screen passes since
+\((1025/1048576)\cdot2<(1/2)^2/64\).
+Both trial lengths exceed twice the lower power \(2^{-12}\).
+For each method \code{NewtonAdaptiveSolver.checked} uses a
+nonzero solve residual with total cost strictly below
+\(2^{-12}/2^{16}\). The Newton example stores \(-1-2^{-20}\) and
+certifies \(t=16\). The Halley example starts at the same
+\(x\), stores \(-1-2^{-30}\), and certifies \(t=24\).
+
+The native \code{FeatureFinderCorrector} uses local curvature
+to forecast a goal and tests the delivered displacement.
+The scale tests \eqref{eq:vp-newton-scale} and
+\eqref{eq:vp-halley-scale} are additional hypotheses.
+In \code{FeatureFinder\allowbreak Adaptive\allowbreak Trajectory.cpp},
+the CPU and device paths use different curvature formats.
+The accumulated radius determines the available \(k\) in
+\eqref{eq:vp-curvature}. Format width alone cannot supply it.
+The fallback and publication conditions remain those of
+\cref{subsec:proof-newton-adaptive}.
+
+\subsection{When curvature error limits Halley convergence}
+\label{subsec:proof-variable-curvature}
+
+The factor \(R^2\) multiplying curvature error in
+\eqref{eq:vp-halley} suggests a transition from cubic to
+quadratic convergence. Two examples separate the local order
+from the size of a guaranteed convergence region. Both perturb
+only the second derivative. Values, slopes, division and storage
+are exact throughout this subsection.
+
+\paragraph{A fixed error at a real root.}
+For \(f(x)=x(x+1)\), replace \(f''(x)=2\) by \(2(1-e)\)
+with constant \(0<e\le1\). The module \code{FixedCurvature}
+checks the derivatives and the Halley quotient. On \(0<x<1\),
+the next iterate satisfies
+\begin{equation}
+ \label{eq:vp-real-halley}
+ \frac e9 x^2\ \le\
+ x_+=\frac{x^2((1+e)x+e)}{1+(3+e)x+(3+e)x^2}
+ \ \le\ x^2 .
+\end{equation}
+The denominator lies between 1 and 9, and it dominates
+\((1+e)x+e\). Thus \(x_i>0\) and \(x_i\le x_0^{i+1}\).
+Theorem \code{FixedCurvature.rate} proves convergence to zero
+and, for every constant \(K\), the eventual strict inequality
+\(x_{i+1}>Kx_i^3\). Indeed \(Kx_i<e/9\) eventually. Even an
+arbitrarily small fixed positive relative deficit can therefore
+limit the order to two. Fixed hardware precision permits such
+errors but does not force them on every problem.
+
+\paragraph{Quadratics in root coordinates.}
+Take \(f(x)=c(x-\alpha)(x-\beta)\) over \(\mathbb C\) with
+\(c\ne0\), \(\alpha\ne\beta\). Use \(q=(1-\varepsilon)2c\)
+where the complex deficit \(\varepsilon\) may vary at each step.
+For \(x\ne\beta\) introduce the ratio
+\[
+ w=\frac{x-\alpha}{x-\beta},\qquad
+ x=\frac{\alpha-w\beta}{1-w}.
+\]
+With parameter \((1-\varepsilon)/2\), the fixed-parameter map
+of Cadenas~\cite[Thm.~3.2]{Cadenas2017Dynamics} gives
+\begin{equation}
+ \label{eq:vp-ratio}
+ w_+=\frac{w^2(w+\varepsilon)}{1+\varepsilon w}.
+\end{equation}
+In particular \(\varepsilon=0\) cubes the ratio and
+\(\varepsilon=1\) gives Newton's square wherever the original
+step is defined. In \code{QuadraticStep}, the proof factors the
+Halley divisor as \(2c^2(x-\beta)^2 P\), where
+\(P=1+(1+\varepsilon)w+w^2\). The identity
+\[
+ (1-w)P=(1+\varepsilon w)-w^2(w+\varepsilon)
+\]
+excludes a zero divisor when \(1+\varepsilon w\ne0\) and
+\(w_+\ne1\). Theorems \code{step} and \code{conjugacy}
+check both coordinate changes, including exclusion of their
+poles. A finite ratio equal to one has no finite inverse.
+
+For real \(w=2^{-n}\), \(n>0\), and
+\(\varepsilon=2^{-k}\), \(k\ge0\), the factor
+\((w+\varepsilon)/(1+\varepsilon w)\) lies between
+\(\max(w,\varepsilon)\) and twice that maximum. For instance,
+subtracting \(w\) from the factor gives
+\(\varepsilon(1-w^2)/(1+\varepsilon w)\ge0\).
+The theorem \code{Quadratic.within\_one\_bit} checks a
+nonsingular step satisfying
+\[
+ 2^{-t}\le |w_+|\le 2^{1-t},\qquad t=2n+\min(n,k).
+\]
+Thus the loss in \eqref{eq:vp-curvature} occurs to within one
+bit even for real, same-sign data. Here the measured error is
+the root ratio. Equation~\eqref{eq:vp-real-halley} separately
+establishes the loss of cubic order in the original coordinate.
+
+\paragraph{Independent complex perturbations.}
+For \(|w|\le r,\ |\varepsilon|\le\eta\), \(r,\eta\ge0\)
+and \(r\eta<1\), the triangle inequalities give
+\begin{equation}
+ \label{eq:vp-phi}
+ |w_+|\le\Phi(r,\eta)=\frac{r^2(r+\eta)}{1-r\eta}.
+\end{equation}
+Both inequalities are equalities at \(w=ir\),
+\(\varepsilon=i\eta\), which give \(w_+=-i\Phi(r,\eta)\).
+For \(r>0\), \(T\ge0\), \code{Quadratic.robust\_iff}
+therefore guarantees \(|w_+|\le T\) for the entire pair of
+disks exactly when
+\[
+ \eta\le \frac{T-r^3}{r^2+Tr}.
+\]
+The test concerns the rational map. A target \(T<1\) also
+excludes the inverse-coordinate pole. For example, \(r=1/4\)
+and \(T=1/32\) allow precisely \(\eta\le 2/9\).
+
+For a prescribed sequence \(0\le\eta_j\le E\), set
+\(r_0=r,\ r_{j+1}=\Phi(r_j,\eta_j)\). If
+\(r^2+2rE<1\), the common factor
+\(\lambda=r(r+E)/(1-rE)\) is less than one.
+The \code{Radii} module proves
+\[
+ |w_j|\le r_j\le\lambda^j r
+\]
+by induction, since the factor for every smaller pair of radii
+is at most \(\lambda\). Moreover, \code{Envelope.attained}
+uses the single sequence \(\varepsilon_j=(-1)^j i\eta_j\)
+starting at \(ir\) to attain every \(r_j\) simultaneously.
+The quantifier allows errors chosen in response to earlier steps.
+
+Finally, \code{Quadratic.guaranteed\_iff} in \code{Stability}
+proves that every finite starting point with defined
+\(|w_0|\le r\) and every error sequence bounded by \(E\)
+give valid Halley steps converging to \(\alpha\) exactly when
+\begin{equation}
+ \label{eq:vp-guaranteed}
+ r<\sqrt{1+E^2}-E.
+\end{equation}
+Below the threshold the ratios tend to zero and the inverse
+coordinate is continuous there. At equality \(\Phi(r,E)=r\).
+The alternating construction gives \(ir,-ir,ir,\ldots\),
+with neither point at a pole. The same counterexample lies in
+every larger disk. For \(x^2-1\) with \(\alpha=1\), \(r=1/2\)
+and \(E=3/4\), the actual iterates alternate between
+\((3+4i)/5\) and \((3-4i)/5\).
+The boundary is sharp for the specified complex error model.
+Other sources of error require \eqref{eq:vp-halley} or a
+separate analysis.
+
 \subsection{What changes when the Newton engine is fixed?}
 \label{subsec:proof-newton-engines}
 

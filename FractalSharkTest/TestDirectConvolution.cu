@@ -3,7 +3,7 @@
 #include "ConsoleLog.h"
 #include "DirectConvolutionSession.h"
 #include "KernelInvoke.h"
-#include "KernelInvokeNewton.h"
+#include "KernelInvokeFeatureFinder.h"
 #include "KernelInvokeReferenceSetup.h"
 #include "ReferencePackingStudy.h"
 #include "TestFramework.h"
@@ -50,8 +50,8 @@ struct Evidence {
         };
         operand(state.ZReal);
         operand(state.ZImag);
-        if constexpr (P::EnableNewtonRaphson) {
-            ASSERT_TRUE(state.Status == NewtonPlanStatus::Ready);
+        if constexpr (P::EnableFeatureFinder) {
+            ASSERT_TRUE(state.Status == FeatureFinderPlanStatus::Ready);
             operand(state.DzdcReal);
             operand(state.DzdcImag);
             hdr(state.D2Real);
@@ -76,7 +76,7 @@ struct Evidence {
     bool operator==(const Evidence &) const = default;
 };
 
-enum class Method { Ntt, Direct, StagedNewton };
+enum class Method { Ntt, Direct, StagedFeatureFinder };
 
 // Only the Newton comparison can request the staged kernel. The same
 // default session exercises the production path in both studies.
@@ -84,9 +84,9 @@ template <class P>
 typename Session<P>::Plan
 DirectPlan(uint32_t active, uint64_t limit, Method method)
 {
-    if constexpr (P::EnableNewtonRaphson) {
-        if (method == Method::StagedNewton)
-            return Session<P>::SelectStagedNewton(active);
+    if constexpr (P::EnableFeatureFinder) {
+        if (method == Method::StagedFeatureFinder)
+            return Session<P>::SelectStagedFeatureFinder(active);
     }
     ASSERT_TRUE(method == Method::Direct);
     return Session<P>::Select(active, limit, OrbitTables::Fresh, OrbitProduct::Complete);
@@ -119,8 +119,8 @@ Measure(const FractalShark::Tests::ReferencePackingStudy::Request &r,
         const HpShark::LaunchParams launch{0, 0};
         auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<P>(launch, x, y, r.Active);
         auto session = [&] {
-            if constexpr (P::EnableNewtonRaphson)
-                return HpShark::NTT::GpuNewtonSession<P>{launch, x, y, *tables};
+            if constexpr (P::EnableFeatureFinder)
+                return HpShark::NTT::GpuFeatureFinderSession<P>{launch, x, y, *tables};
             else
                 return HpShark::NTT::GpuOrbitSession<P>{launch, r.Radius, x, y, *tables, nullptr};
         }();
@@ -147,7 +147,7 @@ Measure(const FractalShark::Tests::ReferencePackingStudy::Request &r,
     const auto ns = [](auto dt) {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(dt).count();
     };
-    out << r.View << ' ' << P::EnableNewtonRaphson << ' ' << P::GlobalNumUint32 << ' ' << r.Active << ' '
+    out << r.View << ' ' << P::EnableFeatureFinder << ' ' << P::GlobalNumUint32 << ' ' << r.Active << ' '
         << limit << ' ' << trial << ' ' << int(method) << ' ' << ns(setup - begin) << ' '
         << ns(execution) << ' ' << evidence.Completed << ' ' << evidence.Stopped << '\n';
     out.flush();
@@ -177,7 +177,7 @@ Compare(const FractalShark::Tests::ReferencePackingStudy::Request &r,
             const auto method = useAlternative ? alternative : Method::Direct;
             auto result = Measure<P>(r, *x, *y, trial, out, limit, method);
             if (trial <= 1 && !rank) {
-                if (trial && r.ExpectedPeriod && !P::EnableNewtonRaphson) {
+                if (trial && r.ExpectedPeriod && !P::EnableFeatureFinder) {
                     ASSERT_TRUE(result.Stopped);
                     ASSERT_EQ(result.Completed, r.ExpectedPeriod);
                 } else {
@@ -213,25 +213,26 @@ void
 Run(const FractalShark::Tests::ReferencePackingStudy::Request &r, std::ofstream &out)
 {
     if (r.Active <= SharkParams1::GlobalNumUint32)
-        Pair<SharkParams1, SharkParamsNR1>(r, out);
+        Pair<SharkParams1, SharkParamsFeatureFinder1>(r, out);
     else if (r.Active <= SharkParams2::GlobalNumUint32)
-        Pair<SharkParams2, SharkParamsNR2>(r, out);
+        Pair<SharkParams2, SharkParamsFeatureFinder2>(r, out);
     else if (r.Active <= SharkParams3::GlobalNumUint32)
-        Pair<SharkParams3, SharkParamsNR3>(r, out);
+        Pair<SharkParams3, SharkParamsFeatureFinder3>(r, out);
     else if (r.Active <= SharkParams4::GlobalNumUint32)
-        Pair<SharkParams4, SharkParamsNR4>(r, out);
+        Pair<SharkParams4, SharkParamsFeatureFinder4>(r, out);
     else
-        Pair<SharkParams5, SharkParamsNR5>(r, out);
+        Pair<SharkParams5, SharkParamsFeatureFinder5>(r, out);
 }
 
 void
-RunNewtonComparison(const FractalShark::Tests::ReferencePackingStudy::Request &r, std::ofstream &out)
+RunFeatureFinderComparison(const FractalShark::Tests::ReferencePackingStudy::Request &r,
+                           std::ofstream &out)
 {
     const auto storage = HpShark::RoundToSupportedLimbCount(r.Active);
     ASSERT_TRUE(r.Active >= HpShark::MinimumEffectiveLimbs(storage) && r.Active <= MaxActive);
-    HpShark::DispatchByLimbCount<HpShark::SharkParamsNRFamily>(storage, [&]<class P>() {
+    HpShark::DispatchByLimbCount<HpShark::SharkParamsFeatureFinderFamily>(storage, [&]<class P>() {
         if constexpr (P::GlobalNumUint32 <= MaxActive)
-            Compare<P>(r, out, Method::StagedNewton);
+            Compare<P>(r, out, Method::StagedFeatureFinder);
     });
 }
 
@@ -348,8 +349,8 @@ CheckGap(int active, int gap)
     const FractalShark::HDRFloat<float> radius{-1000, 1.0f};
     auto tables = HpShark::NTT::PrepareHpSharkReferenceTables<P>(launch, x, y, active);
     const auto open = [&] {
-        if constexpr (P::EnableNewtonRaphson)
-            return HpShark::NTT::GpuNewtonSession<P>{launch, x, y, *tables};
+        if constexpr (P::EnableFeatureFinder)
+            return HpShark::NTT::GpuFeatureFinderSession<P>{launch, x, y, *tables};
         else
             return HpShark::NTT::GpuOrbitSession<P>{launch, radius, x, y, *tables, nullptr};
     };
@@ -373,8 +374,8 @@ CheckGap(int active, int gap)
     };
     check(
         Session<P>::Select(active, first + second + third, OrbitTables::Fresh, OrbitProduct::Complete));
-    if constexpr (P::EnableNewtonRaphson)
-        check(Session<P>::SelectStagedNewton(active));
+    if constexpr (P::EnableFeatureFinder)
+        check(Session<P>::SelectStagedFeatureFinder(active));
 }
 
 // Report the actual per-SM capacity before the launch caps it at useful
@@ -393,16 +394,16 @@ BlocksPerSm(const auto &plan)
 // the next chunk resumes both derivatives from the uploaded values.
 template <class P>
 void
-CheckNewtonResume(int active)
+CheckFeatureFinderResume(int active)
 {
     const HpShark::LaunchParams launch{0, 0};
     HpSharkFloat<P> x{}, y{};
     x.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{-2, -1.375f});
     y.template FromHDRFloat<float>(FractalShark::HDRFloat<float>{-4, 1.25f});
     const auto original = Session<P>::Select(active, 5, OrbitTables::Fresh, OrbitProduct::Complete);
-    const auto staged = Session<P>::SelectStagedNewton(active);
+    const auto staged = Session<P>::SelectStagedFeatureFinder(active);
     ASSERT_TRUE(staged.Kernel != original.Kernel);
-    ASSERT_TRUE(staged.Blocks >= NewtonRoles && staged.Shared == original.Shared);
+    ASSERT_TRUE(staged.Blocks >= FeatureFinderRoles && staged.Shared == original.Shared);
     FractalShark::Log::LogLine(__FILE__, __LINE__)
         << "Direct Newton active=" << active << " blocks per SM: Default=" << BlocksPerSm(original)
         << " Staged=" << BlocksPerSm(staged);
@@ -498,10 +499,10 @@ CheckRenderStop(uint32_t active, bool period, int gap)
 
 TEST(CudaReference_ColumnSeparateExponents)
 {
-    for (const auto method : {Method::Direct, Method::StagedNewton}) {
+    for (const auto method : {Method::Direct, Method::StagedFeatureFinder}) {
         for (int gap : {289, 1023, 4129, 8192, 12288, 16385, 32767})
             for (unsigned variant = 0; variant != 4; ++variant)
-                CheckWide<SharkParamsNR1>(129, gap, variant, method);
+                CheckWide<SharkParamsFeatureFinder1>(129, gap, variant, method);
     }
 }
 
@@ -509,13 +510,13 @@ TEST(CudaReference_ColumnCarryBoundaries)
 {
     // A common-origin tile holds 256 pairs, ten more than the active
     // width. Cross the exact boundary with random and maximal products.
-    for (const auto method : {Method::Direct, Method::StagedNewton}) {
+    for (const auto method : {Method::Direct, Method::StagedFeatureFinder}) {
         for (int active : {245, 246, 247, 256}) {
-            CheckWide<SharkParamsNR1>(active, 1, 4, method);
-            CheckWide<SharkParamsNR1>(active, 32, 3, method);
+            CheckWide<SharkParamsFeatureFinder1>(active, 1, 4, method);
+            CheckWide<SharkParamsFeatureFinder1>(active, 32, 3, method);
         }
-        CheckWide<SharkParamsNR5>(4096, 1, 4, method);
-        CheckWide<SharkParamsNR5>(4095, 1023, 2, method);
+        CheckWide<SharkParamsFeatureFinder5>(4096, 1, 4, method);
+        CheckWide<SharkParamsFeatureFinder5>(4095, 1023, 2, method);
     }
 }
 
@@ -523,21 +524,21 @@ TEST(CudaReference_ColumnAlignment)
 {
     for (int gap : {0, 1, 31, 32, 255, 256, 257}) {
         CheckGap<SharkParams1>(129, gap);
-        CheckGap<SharkParamsNR1>(129, gap);
+        CheckGap<SharkParamsFeatureFinder1>(129, gap);
     }
     CheckGap<SharkParams3>(1014, 31);
     CheckGap<SharkParams5>(4096, 257);
-    CheckGap<SharkParamsNR3>(1015, 256);
+    CheckGap<SharkParamsFeatureFinder3>(1015, 256);
 }
 
 TEST(CudaReference_ColumnNewtonResume)
 {
-    CheckNewtonResume<SharkParamsNR1>(129);
-    CheckNewtonResume<SharkParamsNR2>(512);
-    CheckNewtonResume<SharkParamsNR3>(513);
-    CheckNewtonResume<SharkParamsNR4>(2048);
-    CheckNewtonResume<SharkParamsNR5>(4096);
-    ASSERT_THROWS(Session<SharkParamsNR1>::SelectStagedNewton(257),
+    CheckFeatureFinderResume<SharkParamsFeatureFinder1>(129);
+    CheckFeatureFinderResume<SharkParamsFeatureFinder2>(512);
+    CheckFeatureFinderResume<SharkParamsFeatureFinder3>(513);
+    CheckFeatureFinderResume<SharkParamsFeatureFinder4>(2048);
+    CheckFeatureFinderResume<SharkParamsFeatureFinder5>(4096);
+    ASSERT_THROWS(Session<SharkParamsFeatureFinder1>::SelectStagedFeatureFinder(257),
                   FractalShark::FractalSharkSeriousException);
 }
 

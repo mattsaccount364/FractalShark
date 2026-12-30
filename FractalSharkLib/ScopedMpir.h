@@ -1,9 +1,15 @@
 #pragma once
 
 #include "Environment.h"
+#include "Exceptions.h"
+#include "MpirComplex.h"
+#include <array>
 #include <atomic>
+#include <cassert>
 #include <memory>
 #include <stdarg.h>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 // Forward declare GrowableVector
@@ -138,6 +144,160 @@ public:
 
 private:
     Mode m_Mode;
+};
+
+// Keep equally sized MPIR operands alive through their last worker and
+// checkpoint writer. Guard limbs on internal scratch operands are independent
+// of the maximum user coordinate precision. Declare after MpirTlsScope.
+template <class Value, size_t Count> class ScopedMpirTemporaries {
+    static_assert(Count > 0 && (std::is_same_v<Value, mpf_complex> || std::is_same_v<Value, mpf_t>));
+    std::array<Value, Count> m_Values;
+
+public:
+    explicit ScopedMpirTemporaries(mp_bitcnt_t bits)
+    {
+        // A zero request selects the existing default without changing it.
+        if (!bits)
+            bits = mpf_get_default_prec();
+        for (auto &value : m_Values) {
+            if constexpr (std::is_same_v<Value, mpf_complex>)
+                mpf_complex_init(value, bits);
+            else
+                mpf_init2(value, bits);
+        }
+    }
+
+    ~ScopedMpirTemporaries()
+    {
+        for (auto &value : m_Values) {
+            if constexpr (std::is_same_v<Value, mpf_complex>)
+                mpf_complex_clear(value);
+            else
+                mpf_clear(value);
+        }
+    }
+
+    // A structured binding names a batch without transferring any limb ownership.
+    std::array<Value, Count> &
+    Operands() noexcept
+    {
+        return m_Values;
+    }
+    Value &
+    Get() noexcept
+    requires(Count == 1)
+    {
+        return m_Values.front();
+    }
+    const Value &
+    Get() const noexcept
+    requires(Count == 1)
+    {
+        return m_Values.front();
+    }
+
+    ScopedMpirTemporaries(const ScopedMpirTemporaries &) = delete;
+    ScopedMpirTemporaries &operator=(const ScopedMpirTemporaries &) = delete;
+};
+
+// Borrow equal-capacity operands, changing their working widths without a
+// reallocation. Width changes do not truncate the stored limbs or recover
+// discarded bits. The caller either overwrites or explicitly rounds a value.
+template <size_t Count> class ScopedMpirPrecision {
+public:
+    explicit ScopedMpirPrecision(std::array<mpf_ptr, Count> values)
+        : m_Values(values), m_Capacity(mpf_get_prec(values.front()))
+    {
+        static_assert(Count != 0);
+        for (auto *value : m_Values) {
+            if (mpf_get_prec(value) != m_Capacity)
+                throw FractalSharkSeriousException("Inconsistent MPIR operand precision");
+        }
+    }
+    ~ScopedMpirPrecision()
+    {
+        for (auto *value : m_Values)
+            mpf_set_prec_raw(value, m_Capacity);
+    }
+    ScopedMpirPrecision(const ScopedMpirPrecision &) = delete;
+    ScopedMpirPrecision &operator=(const ScopedMpirPrecision &) = delete;
+
+    void
+    SetWorkingBits(mp_bitcnt_t bits)
+    {
+        if (!bits || bits > m_Capacity)
+            throw FractalSharkSeriousException("Invalid MPIR working precision");
+        for (auto *value : m_Values)
+            mpf_set_prec_raw(value, bits);
+    }
+
+    // The borrowed headers stay put when their backing allocations move.
+    void
+    SwapAllocations(ScopedMpirPrecision &other) noexcept
+    {
+        for (size_t i = 0; i < Count; ++i)
+            mpf_swap(m_Values[i], other.m_Values[i]);
+        std::swap(m_Capacity, other.m_Capacity);
+    }
+
+private:
+    std::array<mpf_ptr, Count> m_Values;
+    mp_bitcnt_t m_Capacity;
+};
+
+// Reuse the same complex operands as the recurrence backends. The guard is
+// destroyed first, so mpf_clear always sees the original allocation size.
+class ScopedMpirComplex {
+public:
+    explicit ScopedMpirComplex(mp_bitcnt_t bits) : m_Storage(bits), m_Precision({Real(), Imag()}) {}
+
+    // Preserve the MPIR array type when binding a borrowed CPU/GPU endpoint.
+    // Calls to the C API decay the reference to its native pointer as usual.
+    mpf_t &
+    Real()
+    {
+        return m_Storage.Get().re;
+    }
+    mpf_t &
+    Imag()
+    {
+        return m_Storage.Get().im;
+    }
+    const mpf_t &
+    Real() const
+    {
+        return m_Storage.Get().re;
+    }
+    const mpf_t &
+    Imag() const
+    {
+        return m_Storage.Get().im;
+    }
+    uint32_t
+    Bits() const
+    {
+        return static_cast<uint32_t>(mpf_get_prec(Real()));
+    }
+    void
+    SetWorkingBits(uint32_t bits)
+    {
+        m_Precision.SetWorkingBits(bits);
+    }
+    void
+    Set(const ScopedMpirComplex &source)
+    {
+        SetWorkingBits(source.Bits());
+        mpf_complex_set(m_Storage.Get(), source.m_Storage.Get());
+    }
+    void
+    Swap(ScopedMpirComplex &other) noexcept
+    {
+        m_Precision.SwapAllocations(other.m_Precision);
+    }
+
+private:
+    ScopedMpirTemporaries<mpf_complex, 1> m_Storage;
+    ScopedMpirPrecision<2> m_Precision;
 };
 
 class MPIRPrecision {

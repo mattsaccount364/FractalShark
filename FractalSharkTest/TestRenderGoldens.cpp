@@ -33,7 +33,7 @@ struct GoldenCase {
     size_t BuiltinView;
     const char *AlgorithmName;
     uint32_t Antialiasing;
-    OrbitStorage::Mode Orbit{OrbitStorage::Mode::Uncompressed};
+    RefOrbitStorageMode Orbit{RefOrbitStorageMode::Uncompressed};
     LAParameters::Grouping StepSize{LAParameters::Grouping::Fine};
 };
 const GoldenCase kCases[] = {
@@ -51,13 +51,13 @@ const GoldenCase kCases[] = {
      5,
      "Cpu32PerturbedBLAV2HDR",
      1,
-     OrbitStorage::Mode::LossyRC,
+     RefOrbitStorageMode::LossyRC,
      LAParameters::Grouping::Compact},
     {"view5-cpu64-rc-bla-v2",
      5,
      "Cpu64PerturbedBLAV2HDR",
      1,
-     OrbitStorage::Mode::LossyRC,
+     RefOrbitStorageMode::LossyRC,
      LAParameters::Grouping::Compact},
 };
 

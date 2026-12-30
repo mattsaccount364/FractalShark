@@ -6,10 +6,10 @@
 #include "GPU_Types.h"
 #include "HighPrecision.h"
 #include "Introspection.h"
-#include "OrbitStorageBlockBuilder.h"
-#include "OrbitStorageBuilder.h"
 #include "PerturbationResultsHelpers.h"
-#include "RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitBlockStore.h"
+#include "RefOrbit/RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitStorageBuilder.h"
 #include "ScopedMpir.h"
 #include "Vectors.h"
 
@@ -86,9 +86,9 @@ public:
 
     friend class IntermediateRuntimeDecompressor<IterType, T, PExtras>;
     friend class IntermediateMaxRuntimeDecompressor<IterType, T, PExtras>;
-    template <class Results> friend class OrbitStorage::Builder;
-    friend class OrbitStorage::Reader<IterType, T, PExtras>;
-    template <OrbitStorage::Mode Method, class I, class Sample> friend class OrbitStorage::View;
+    template <class Results> friend class RefOrbitStorageBuilder;
+    friend class RefOrbitStorageReader<IterType, T, PExtras>;
+    template <RefOrbitStorageMode Method, class I, class Sample> friend class RefOrbitPixelReader;
     friend class SimpleIntermediateOrbitCompressor<IterType, T, PExtras>;
     friend class MaxIntermediateOrbitCompressor<IterType, T, PExtras>;
 
@@ -181,42 +181,41 @@ public:
 
     static constexpr bool CanStoreBlocks =
         PExtras == PerturbExtras::Disable &&
-        (OrbitStorage::Blocks::SingleSource<T> || std::is_same_v<T, double> ||
-         std::is_same_v<T, HDRFloat<double>>);
+        (RefOrbitUsesFloat<T> || std::is_same_v<T, double> || std::is_same_v<T, HDRFloat<double>>);
 
     void
-    EnableBlocks(OrbitStorage::Options options, const HighPrecision &cx, const HighPrecision &cy)
+    EnableBlocks(RefOrbitStorageOptions options, const HighPrecision &cx, const HighPrecision &cy)
     requires(CanStoreBlocks)
     {
         if (m_UncompressedItersInOrbit || m_Blocks)
             throw FractalSharkSeriousException("Reference storage must be selected before construction");
-        m_Blocks = std::make_unique<OrbitStorage::Blocks::Orbit>(
-            options,
-            TemplateHelpers::IsHDR,
-            OrbitStorage::Blocks::SingleSource<T>,
-            cx,
-            cy,
-            GetRefOrbitOptions(),
-            GenFilename(GrowableVectorTypes::GPUReferenceIter));
+        m_Blocks =
+            std::make_unique<RefOrbitBlockStore>(options,
+                                                 TemplateHelpers::IsHDR,
+                                                 RefOrbitUsesFloat<T>,
+                                                 cx,
+                                                 cy,
+                                                 GetRefOrbitOptions(),
+                                                 GenFilename(GrowableVectorTypes::GPUReferenceIter));
     }
 
     // Imagina correction revisits prior samples. Finish that existing
     // operation on its temporary mapping, then release the mapping once
     // the corrected imported words have been encoded.
     void
-    PackImportedOrbit(OrbitStorage::Options options)
+    PackImportedOrbit(RefOrbitStorageOptions options)
     requires(CanStoreBlocks)
     {
-        auto orbit = std::make_unique<OrbitStorage::Blocks::Orbit>(
+        auto orbit = std::make_unique<RefOrbitBlockStore>(
             options,
             TemplateHelpers::IsHDR,
-            OrbitStorage::Blocks::SingleSource<T>,
+            RefOrbitUsesFloat<T>,
             GetHiX(),
             GetHiY(),
             AddPointOptions::EnableWithoutSave,
             GenFilename(GrowableVectorTypes::GPUReferenceIter) + L".import");
         for (size_t i = 0; i < m_FullOrbit.GetSize(); ++i)
-            orbit->Append(OrbitStorage::Blocks::Sample::Capture(m_FullOrbit[i].x, m_FullOrbit[i].y));
+            orbit->Append(RefOrbitSampleWords::Capture(m_FullOrbit[i].x, m_FullOrbit[i].y));
         orbit->Seal();
         m_Blocks = std::move(orbit);
         m_FullOrbit = {};
@@ -224,14 +223,14 @@ public:
 
     // This is the identity of the stored data, independent of the
     // current menu selection and of the accuracy of its source.
-    OrbitStorage::Options
+    RefOrbitStorageOptions
     GetOrbitStorage() const
     {
         if constexpr (CanStoreBlocks) {
             if (m_Blocks)
                 return m_Blocks->GetOptions();
         }
-        return {OrbitStorage::VectorMethod<PExtras>};
+        return {RefOrbitVectorMethod<PExtras>};
     }
 
     // Only physical vector entries can seed the next vector reservation.
@@ -242,7 +241,7 @@ public:
         return m_FullOrbit.GetSize();
     }
 
-    const OrbitStorage::Blocks::Orbit *
+    const RefOrbitBlockStore *
     GetBlocks() const
     {
         return m_Blocks.get();
@@ -265,11 +264,11 @@ public:
     // InitResults installed the metadata and initial zero. Replace that
     // placeholder with the entire validated, immutable stream including z0.
     void
-    AdoptImportedOrbit(std::unique_ptr<OrbitStorage::Blocks::Orbit> orbit)
+    AdoptImportedOrbit(std::unique_ptr<RefOrbitBlockStore> orbit)
     requires(CanStoreBlocks)
     {
         const auto &view = orbit->GetView();
-        if (m_UncompressedItersInOrbit != 1 || view.Single != OrbitStorage::Blocks::SingleSource<T> ||
+        if (m_UncompressedItersInOrbit != 1 || view.Single != RefOrbitUsesFloat<T> ||
             view.Extended != TemplateHelpers::IsHDR || view.Count > std::numeric_limits<IterType>::max())
             throw FractalSharkSeriousException("Mismatched exact reference representation");
         m_UncompressedItersInOrbit = static_cast<IterType>(view.Count);
@@ -283,7 +282,7 @@ public:
     }
 
     void
-    GetComplex(OrbitStorage::Reader<IterType, T, PExtras> &reader, size_t index, T &outX, T &outY) const
+    GetComplex(RefOrbitStorageReader<IterType, T, PExtras> &reader, size_t index, T &outX, T &outY) const
     requires(!Introspection::IsTDblFlt<T>())
     {
         reader.Read(index, outX, outY);
@@ -291,7 +290,7 @@ public:
 
     template <class U = SubType>
     HDRFloatComplex<U>
-    GetComplex(OrbitStorage::Reader<IterType, T, PExtras> &reader, size_t index) const
+    GetComplex(RefOrbitStorageReader<IterType, T, PExtras> &reader, size_t index) const
     {
         T x, y;
         reader.Read(index, x, y);
@@ -487,7 +486,7 @@ private:
     mutable void *m_MetaFileHandle;
 
     GrowableVector<GPUReferenceIter<T, PExtras>> m_FullOrbit;
-    std::unique_ptr<OrbitStorage::Blocks::Orbit> m_Blocks;
+    std::unique_ptr<RefOrbitBlockStore> m_Blocks;
     bool m_ExactSource{PExtras == PerturbExtras::Disable};
     std::vector<IterTypeFull> m_Rebases;
     IterType m_UncompressedItersInOrbit;

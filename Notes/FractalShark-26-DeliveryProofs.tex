@@ -25,7 +25,7 @@ For a nonzero real component $x$, define $e$ by
 $2^{e-1}\le |x|<2^e$. The HDR grids have spacings $h_{53}=2^{e-53}$
 and $h_{24}=2^{e-24}$ in sample units. The CPU reference producer
 retains the MPIR extraction toward zero for its control arithmetic.
-For binary64 storage, \code{ProjectOrbitSample} rounds the occupied
+For binary64 storage, \code{ProjectRefOrbitSample} rounds the occupied
 limbs directly to the nearest grid point, resolving ties in favor of
 the even integer. The 32-bit formats still narrow the control value
 to binary32 by nearest-even rounding. In the plain formats gradual

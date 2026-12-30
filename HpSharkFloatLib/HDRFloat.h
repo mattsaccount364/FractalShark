@@ -30,7 +30,7 @@
 
 namespace FractalShark {
 
-template <class T> class HDRFloatComplex;
+template <class T, class TExp = int32_t> class HDRFloatComplex;
 
 template <class T> class FloatComplex;
 
@@ -369,6 +369,17 @@ public:
     }
 
 #ifndef __CUDACC__
+    // Keep MPIR's frexp convention, including exponent zero for zero. Some
+    // publication paths require these exact words rather than a reduced HDR.
+    static HDRFloat
+    FromMpfComponents(mpf_srcptr number)
+    requires(std::is_same_v<T, double> || std::is_same_v<T, float>)
+    {
+        double mantissa;
+        const auto exponent = FractalShark::Platform::MantissaExponent(&mantissa, number);
+        return HDRFloat{static_cast<TExp>(exponent), static_cast<T>(mantissa)};
+    }
+
     explicit HDRFloat(const mpf_t number)
     {
         if (mpf_cmp_ui(number, 0) == 0) {
@@ -378,21 +389,16 @@ public:
         }
 
         if constexpr (std::is_same<T, CudaDblflt<dblflt>>::value) {
-            long temp_exp;
             double tempMantissa;
-
-            temp_exp =
-                static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&tempMantissa, number));
-            Base::mantissa.d.head = (float)tempMantissa;
-            Base::mantissa.d.tail = (float)((double)tempMantissa - (double)Base::mantissa.d.head);
-            Base::exp = (TExp)temp_exp;
+            const auto exponent = FractalShark::Platform::MantissaExponent(&tempMantissa, number);
+            Base::mantissa.d.head = static_cast<float>(tempMantissa);
+            Base::mantissa.d.tail = static_cast<float>(tempMantissa - Base::mantissa.d.head);
+            Base::exp = static_cast<TExp>(exponent);
         } else {
-            long temp_exp;
-            double tempMantissa;
-            temp_exp =
-                static_cast<int32_t>(FractalShark::Platform::MantissaExponent(&tempMantissa, number));
-            Base::mantissa = (T)tempMantissa;
-            Base::exp = (TExp)temp_exp;
+            double mantissa;
+            const auto exponent = FractalShark::Platform::MantissaExponent(&mantissa, number);
+            Base::mantissa = static_cast<T>(mantissa);
+            Base::exp = static_cast<TExp>(exponent);
         }
     }
 
@@ -400,22 +406,39 @@ public:
     {
     }
 
+    // Write the stored dyadic directly to an existing MPIR destination.
+    // The destination retains its precision. Zero has no meaningful scale.
+    void
+    StoreToMpf(mpf_ptr destination) const
+    {
+        const double mantissa = static_cast<double>(Base::mantissa);
+        if (!std::isfinite(mantissa))
+            throw FractalSharkSeriousException("Cannot convert a nonfinite HDR value to MPIR");
+        if (mantissa == 0.0) {
+            mpf_set_ui(destination, 0);
+            return;
+        }
+        const auto exponent = static_cast<int64_t>(Base::exp);
+        // Unsigned subtraction also handles the most negative signed exponent.
+        const auto shift = exponent < 0 ? uint64_t{0} - static_cast<uint64_t>(exponent)
+                                        : static_cast<uint64_t>(exponent);
+        if (shift > std::numeric_limits<mp_bitcnt_t>::max())
+            throw FractalSharkSeriousException("HDR scale exceeds the MPIR shift range");
+        mpf_set_d(destination, mantissa);
+        if (exponent < 0)
+            mpf_div_2exp(destination, destination, static_cast<mp_bitcnt_t>(shift));
+        else if (exponent)
+            mpf_mul_2exp(destination, destination, static_cast<mp_bitcnt_t>(shift));
+    }
+
     void
     GetHighPrecision(HighPrecisionT<HPDestructor::True> &number) const
     {
-        mpf_t temp;
-        mpf_init2(temp, 64);
-
-        mpf_set_d(temp, Base::mantissa);
-
-        if (Base::exp >= 0) {
-            mpf_mul_2exp(temp, temp, Base::exp);
-        } else {
-            mpf_div_2exp(temp, temp, -Base::exp);
-        }
-
-        number = HighPrecisionT<HPDestructor::True>(temp);
-        mpf_clear(temp);
+        // This existing conversion returns a 64-bit value regardless of the
+        // old destination. StoreToMpf is the allocation-free, in-place API.
+        HighPrecision converted{HighPrecision::SetPrecision::True, 64};
+        StoreToMpf(converted.backend());
+        number.Swap(converted);
     }
 #endif
 
@@ -1770,9 +1793,10 @@ public:
 // --------------------
 // HdrLdexp: HDRFloat
 // --------------------
-template <class MantT, HDROrder Order, class ExpT>
+template <class MantT, HDROrder Order, class ExpT, class Shift>
 CUDA_CRAP inline HDRFloat<MantT, Order, ExpT>
-HdrLdexp(const HDRFloat<MantT, Order, ExpT> &x, int e)
+HdrLdexp(const HDRFloat<MantT, Order, ExpT> &x, Shift e)
+requires std::is_integral_v<Shift>
 {
     // x * 2^e  => add to big exponent
     // Preserve "zero representation" (mantissa==0) as-is.

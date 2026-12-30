@@ -6,8 +6,8 @@
 #include "Exceptions.h"
 #include "Fractal.h"
 #include "LAParameters.h"
-#include "OrbitStorageCommands.h"
-#include "RefOrbitBackendPolicy.h"
+#include "RefOrbit/RefOrbitBackendPolicy.h"
+#include "RefOrbit/RefOrbitStorageCommands.h"
 
 #include <array>
 #include <cstddef>
@@ -45,8 +45,8 @@ bool
 MenuState::CommandEnabled(uint32_t command) const noexcept
 {
     const bool orbitView = m_Fractal.OrbitViewRequested();
-    if (const auto method = OrbitStorage::FromCommand(static_cast<FractalCommand>(command)))
-        return !orbitView && (*method == OrbitStorage::Mode::Uncompressed ||
+    if (const auto method = RefOrbitStorageFromCommand(static_cast<FractalCommand>(command)))
+        return !orbitView && (*method == RefOrbitStorageMode::Uncompressed ||
                               SupportsOrbitStorage(m_Fractal.GetRenderAlgorithm().Algorithm));
     switch (static_cast<FractalCommand>(command)) {
         // Periodic-point search is derived specifically for z^2+c. Movie
@@ -135,11 +135,12 @@ MenuState::IsEnabled(Rule rule) const noexcept
         case Rule::EnableIfPerturbationAvailable:
             return false;
 
-        case Rule::EnableIfNRCheckpointExists: {
+        case Rule::EnableIfFeatureFinderCheckpointExists: {
             std::error_code error;
-            const auto choice = m_Fractal.GetNRInnerLoopBackend();
-            const auto path =
-                Newton::IsAdaptive(choice) ? Newton::AdaptiveCheckpointFor(choice) : "nr_checkpoint.txt";
+            const auto choice = m_Fractal.GetFeatureFinderBackend();
+            const auto path = IsAdaptiveFeatureFinderBackend(choice)
+                                  ? FeatureFinderAdaptiveCheckpointFor(choice)
+                                  : "nr_checkpoint.txt";
             return std::filesystem::exists(path, error);
         }
 
@@ -233,7 +234,7 @@ MenuState::GetRadioSelection(RadioGroup group) const
                                       ? FractalCommand::LaDense
                                       : FractalCommand::LaDeduplicated);
         case RG::OrbitStorage:
-            for (const auto &entry : OrbitStorage::Commands)
+            for (const auto &entry : RefOrbitStorageCommands)
                 if (entry.Method == m_Fractal.GetOrbitStorage().Method)
                     return IdmFromCommand(entry.Id);
             return 0;
@@ -322,9 +323,9 @@ MenuState::GetRadioSelection(RadioGroup group) const
             return m_Fractal.GetIterType() == IterTypeEnum::Bits32 ? IDM_32BIT_ITERATIONS
                                                                    : IDM_64BIT_ITERATIONS;
 
-        case RG::NRInnerLoopBackend:
-            for (const auto &entry : NewtonChoices)
-                if (entry.Backend == m_Fractal.GetNRInnerLoopBackend())
+        case RG::FeatureFinderBackend:
+            for (const auto &entry : FeatureFinderChoices)
+                if (entry.Backend == m_Fractal.GetFeatureFinderBackend())
                     return IdmFromCommand(entry.Command);
             return 0;
 

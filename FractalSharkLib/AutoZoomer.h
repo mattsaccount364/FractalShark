@@ -13,7 +13,8 @@ public:
     template <Fractal::AutoZoomHeuristic h> void Run();
     void RunFeatureAtPoint(int clientX,
                            int clientY,
-                           NRCheckpointSavePolicy checkpointSavePolicy = NRCheckpointSavePolicy::Save);
+                           FeatureFinderCheckpointSavePolicy checkpointSavePolicy =
+                               FeatureFinderCheckpointSavePolicy::Save);
 
 private:
     struct FeatureZoomStep {
@@ -32,7 +33,7 @@ private:
                           FeatureZoomSetup &out,
                           int clientX,
                           int clientY,
-                          NRCheckpointSavePolicy checkpointSavePolicy);
+                          FeatureFinderCheckpointSavePolicy checkpointSavePolicy);
     bool RunFeatureZoomPipeline(const FeatureZoomSetup &setup);
     void RestoreLastPresentedView();
 

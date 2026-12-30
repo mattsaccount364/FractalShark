@@ -3,6 +3,7 @@ module
 import FractalSharkProofs
 import FractalSharkProofs.DirectPrecision.Checks
 import FractalSharkProofs.PerturbSweepChecks
+import FractalSharkProofs.VariablePrecision.Checks
 import FractalSharkProofs.ReferenceOrbit.Checks
 import FractalSharkProofs.ReferenceOrbit.CertifiedReturnMapChecks
 import FractalSharkProofs.ReferenceOrbit.HybridReturnMapChecks
@@ -45,6 +46,7 @@ import FractalSharkProofs.ReferenceOrbit.NewtonHybridJumpChecks
 import FractalSharkProofs.ReferenceOrbit.NewtonHybridCentersChecks
 import FractalSharkProofs.ReferenceOrbit.NewtonHybridStoredChecks
 import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveChecks
+import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveRatesChecks
 import FractalSharkProofs.ReferenceOrbit.AdaptiveEnginesChecks
 import FractalSharkProofs.ReferenceOrbit.ReturnMapWorkChecks
 import FractalSharkProofs.ReferenceOrbit.ResetChecks

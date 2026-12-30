@@ -8,7 +8,7 @@ enum class IterTypeEnum;
 } // namespace FractalShark
 
 #include "HighPrecision.h"
-#include "OrbitStorage.h"
+#include "RefOrbit/RefOrbitStorage.h"
 #include "RenderAlgorithm.h"
 
 namespace FractalShark {
@@ -60,7 +60,7 @@ struct RecommendedSettings {
 
     // A successful import reports its actual storage. This value is only
     // applied to the live view after validation and cache publication.
-    OrbitStorage::Options Storage{};
+    RefOrbitStorageOptions Storage{};
 
     // Use this to force the underlying iteration type to be
     // something other than the default.  The default is otherwise

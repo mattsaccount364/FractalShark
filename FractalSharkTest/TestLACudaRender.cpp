@@ -6,11 +6,11 @@
 #include "Fractal.h"
 #include "LAStudy.h"
 #include "LAv3Construction.h"
-#include "OrbitProgress.h"
-#include "OrbitStorageTraceRunner.h"
 #include "PerturbationResults.h"
 #include "PixelEscape.h"
 #include "PointZoomBBConverter.h"
+#include "RefOrbit/RefOrbitProgress.h"
+#include "RefOrbitStorageTraceRunner.h"
 #include "ReferencePackingStudy.h"
 #include "RenderThreadPool.h"
 #include "RenderToPng.h"
@@ -66,7 +66,7 @@ public:
 };
 
 void
-CheckRender(std::string_view algorithmName, OrbitStorage::Mode storage, const char *broadViewCrc)
+CheckRender(std::string_view algorithmName, RefOrbitStorageMode storage, const char *broadViewCrc)
 {
     // Fractal discovers native caches in the working directory during construction.
     RenderDirectory directory;
@@ -330,7 +330,7 @@ CheckCachedHierarchy(unsigned view,
         camera.GetRenderPool()->Drain();
         ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
         camera.SetOrbitStorage(
-            {compressed ? OrbitStorage::Mode::LossyRC : OrbitStorage::Mode::Uncompressed});
+            {compressed ? RefOrbitStorageMode::LossyRC : RefOrbitStorageMode::Uncompressed});
         camera.ForceRecalc();
         camera.CalcFractal(true);
         auto pixels = ReadNativePixels(camera);
@@ -583,27 +583,27 @@ ProfileAutoView(unsigned view, uint32_t expectedLimit)
 
 template <class F>
 void
-BuildOrbitBlockUpload(OrbitStorage::Options settings, bool extended, int repetitions)
+BuildOrbitBlockUpload(RefOrbitStorageOptions settings, bool extended, int repetitions)
 {
-    OrbitStorage::Blocks::Orbit orbit{settings,
-                                      extended,
-                                      std::is_same_v<F, float>,
-                                      HighPrecision{-0.125},
-                                      HighPrecision{0.25},
-                                      AddPointOptions::DontSave,
-                                      L""};
-    std::vector<OrbitStorage::Blocks::Sample> samples;
-    const auto append = [&](OrbitStorage::Blocks::Sample sample) {
+    RefOrbitBlockStore orbit{settings,
+                             extended,
+                             std::is_same_v<F, float>,
+                             HighPrecision{-0.125},
+                             HighPrecision{0.25},
+                             AddPointOptions::DontSave,
+                             L""};
+    std::vector<RefOrbitSampleWords> samples;
+    const auto append = [&](RefOrbitSampleWords sample) {
         orbit.Append(sample);
         samples.push_back(sample);
     };
     const auto point = [=](F x, F y) {
         int32_t ex{}, ey{};
         if (extended) {
-            x = OrbitStorage::Blocks::Unfold(x, ex, false);
-            y = OrbitStorage::Blocks::Unfold(y, ey, false);
+            x = UnfoldRefOrbitComponent(x, ex, false);
+            y = UnfoldRefOrbitComponent(y, ey, false);
         }
-        auto sample = OrbitStorage::Blocks::Sample::Capture(x, y);
+        auto sample = RefOrbitSampleWords::Capture(x, y);
         sample.Ex = ex;
         sample.Ey = ey;
         return sample;
@@ -617,8 +617,7 @@ BuildOrbitBlockUpload(OrbitStorage::Options settings, bool extended, int repetit
             append(i == 260 ? point(5.125, -0.375) : point(x, y));
             const auto next = std::fma(x, x, std::fma(-y, y, F{-0.125}));
             y = std::fma(x + x, y, F{0.25});
-            x = OrbitStorage::Blocks::Format<F>::Decode(OrbitStorage::Blocks::Bits(next) +
-                                                        (i % 17 == 2 ? 1 : 0));
+            x = RefOrbitWordFormat<F>::Decode(RefOrbitWordBits(next) + (i % 17 == 2 ? 1 : 0));
         }
         append(point(-0.0, static_cast<F>(0.125 + run * 0.03125)));
     }
@@ -637,15 +636,15 @@ void
 CheckOrbitBlockUploads()
 {
     for (const auto options :
-         {OrbitStorage::Options{OrbitStorage::Mode::LosslessFma, OrbitStorage::Dictionary::Packed, 64},
-          OrbitStorage::Options{
-              OrbitStorage::Mode::LosslessFmaBitmap, OrbitStorage::Dictionary::Packed, 128},
-          OrbitStorage::Options{
-              OrbitStorage::Mode::LosslessFmaBitmap, OrbitStorage::Dictionary::Packed, 32},
-          OrbitStorage::Options{
-              OrbitStorage::Mode::LosslessFixedBitmap, OrbitStorage::Dictionary::Packed, 128},
-          OrbitStorage::Options{OrbitStorage::Mode::LosslessFma, OrbitStorage::Dictionary::Direct, 64},
-          OrbitStorage::Options{OrbitStorage::Mode::LosslessFma}}) {
+         {RefOrbitStorageOptions{RefOrbitStorageMode::LosslessFma, RefOrbitDictionaryPolicy::Packed, 64},
+          RefOrbitStorageOptions{
+              RefOrbitStorageMode::LosslessFmaBitmap, RefOrbitDictionaryPolicy::Packed, 128},
+          RefOrbitStorageOptions{
+              RefOrbitStorageMode::LosslessFmaBitmap, RefOrbitDictionaryPolicy::Packed, 32},
+          RefOrbitStorageOptions{
+              RefOrbitStorageMode::LosslessFixedBitmap, RefOrbitDictionaryPolicy::Packed, 128},
+          RefOrbitStorageOptions{RefOrbitStorageMode::LosslessFma, RefOrbitDictionaryPolicy::Direct, 64},
+          RefOrbitStorageOptions{RefOrbitStorageMode::LosslessFma}}) {
         for (bool extended : {false, true}) {
             BuildOrbitBlockUpload<double>(options, extended, 10);
             BuildOrbitBlockUpload<float>(options, extended, 10);
@@ -679,7 +678,7 @@ CompareOrbitStorageFrames(Fractal &camera,
     const auto raw = CaptureNativeFrame(camera, nullptr);
     RefOrbitDetails original;
     camera.GetSomeDetails(original);
-    ASSERT_TRUE(original.Storage == OrbitStorage::Mode::Uncompressed);
+    ASSERT_TRUE(original.Storage == RefOrbitStorageMode::Uncompressed);
     ASSERT_TRUE(original.UncompressedIters > 256);
     // Changing storage at the same location must invalidate the LA
     // hierarchy without changing the source orbit or its generation.
@@ -712,8 +711,8 @@ CompareOrbitStorageFrames(Fractal &camera,
     // table must agree with its own dense baseline, while the packed methods
     // also reproduce every uncompressed pixel.
     auto priorGeneration = original.Generation;
-    for (const auto &entry : OrbitStorage::Methods) {
-        if (entry.Method == OrbitStorage::Mode::Uncompressed)
+    for (const auto &entry : RefOrbitStorageMethods) {
+        if (entry.Method == RefOrbitStorageMode::Uncompressed)
             continue;
         camera.SetOrbitStorage({entry.Method});
         const auto packed = CaptureNativeFrame(camera, nullptr);
@@ -725,7 +724,7 @@ CompareOrbitStorageFrames(Fractal &camera,
         ASSERT_TRUE(details.Generator == original.Generator);
         ASSERT_EQ(details.UncompressedIters, original.UncompressedIters);
         ASSERT_EQ(details.InternalPeriodMaybeZero, original.InternalPeriodMaybeZero);
-        if (!OrbitStorage::IsExact(entry.Method)) {
+        if (!IsExactRefOrbit(entry.Method)) {
             compareStorage(details, packed.Counts);
             continue;
         }
@@ -879,54 +878,58 @@ CheckOrbitStorageFrames()
 void
 CheckGpuOrbitStorageTraces()
 {
-    const auto output = OrbitStorageTrace::TraceDirectory();
+    const auto output = RefOrbitStorageTrace::TraceDirectory();
     RenderDirectory workingDirectory;
     MPIRPrecision precision{256};
     Fractal camera{12, 8, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
     camera.GetRenderPool()->Drain();
     ASSERT_FALSE(camera.GpuBypassed());
-    OrbitStorageTrace::Check<true, false, uint32_t, float, float, float, float>(
+    RefOrbitStorageTrace::Check<true, false, uint32_t, float, float, float, float>(
         camera, output, RenderAlgorithmEnum::Gpu1x32PerturbedLAv2, 25, 8192);
-    OrbitStorageTrace::Check<true, false, uint64_t, double, double, double, double>(
+    RefOrbitStorageTrace::Check<true, false, uint64_t, double, double, double, double>(
         camera, output, RenderAlgorithmEnum::Gpu1x64PerturbedLAv2, 5, 8192);
-    OrbitStorageTrace::
+    RefOrbitStorageTrace::
         Check<true, false, uint32_t, double, double, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>>(
             camera, output, RenderAlgorithmEnum::Gpu2x32PerturbedLAv2, 25, 8192);
-    OrbitStorageTrace::Check<true, false, uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(
+    RefOrbitStorageTrace::Check<true, false, uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(
         camera, output, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv2, 5, 8192);
-    OrbitStorageTrace::Check<true, false, uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
-        camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2, 5, 8192);
-    OrbitStorageTrace::Check<true,
-                             false,
-                             uint32_t,
-                             HDRFloat<double>,
-                             double,
-                             HDRFloat<CudaDblflt<MattDblflt>>,
-                             CudaDblflt<MattDblflt>>(
+    RefOrbitStorageTrace::
+        Check<true, false, uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
+            camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2, 5, 8192);
+    RefOrbitStorageTrace::Check<true,
+                                false,
+                                uint32_t,
+                                HDRFloat<double>,
+                                double,
+                                HDRFloat<CudaDblflt<MattDblflt>>,
+                                CudaDblflt<MattDblflt>>(
         camera, output, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2, 28, 40000);
-    OrbitStorageTrace::Check<true, false, uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
-        camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2, 28, 40000);
-    OrbitStorageTrace::Check<true, true, uint32_t, float, float, float, float>(
+    RefOrbitStorageTrace::
+        Check<true, false, uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
+            camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2, 28, 40000);
+    RefOrbitStorageTrace::Check<true, true, uint32_t, float, float, float, float>(
         camera, output, RenderAlgorithmEnum::Gpu1x32PerturbedLAv3, 25, 8192);
-    OrbitStorageTrace::Check<true, true, uint64_t, double, double, double, double>(
+    RefOrbitStorageTrace::Check<true, true, uint64_t, double, double, double, double>(
         camera, output, RenderAlgorithmEnum::Gpu1x64PerturbedLAv3, 5, 8192);
-    OrbitStorageTrace::
+    RefOrbitStorageTrace::
         Check<true, true, uint32_t, double, double, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>>(
             camera, output, RenderAlgorithmEnum::Gpu2x32PerturbedLAv3, 25, 8192);
-    OrbitStorageTrace::Check<true, true, uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(
+    RefOrbitStorageTrace::Check<true, true, uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(
         camera, output, RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3, 5, 8192);
-    OrbitStorageTrace::Check<true, true, uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
-        camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3, 5, 8192);
-    OrbitStorageTrace::Check<true,
-                             true,
-                             uint32_t,
-                             HDRFloat<double>,
-                             double,
-                             HDRFloat<CudaDblflt<MattDblflt>>,
-                             CudaDblflt<MattDblflt>>(
+    RefOrbitStorageTrace::
+        Check<true, true, uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
+            camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3, 5, 8192);
+    RefOrbitStorageTrace::Check<true,
+                                true,
+                                uint32_t,
+                                HDRFloat<double>,
+                                double,
+                                HDRFloat<CudaDblflt<MattDblflt>>,
+                                CudaDblflt<MattDblflt>>(
         camera, output, RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3, 28, 40000);
-    OrbitStorageTrace::Check<true, true, uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
-        camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3, 28, 40000);
+    RefOrbitStorageTrace::
+        Check<true, true, uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
+            camera, output, RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3, 28, 40000);
 }
 
 void
@@ -959,13 +962,13 @@ MeasureOrbitStorageFrames()
         camera.GetLAParameters().SetGrouping(grouping);
         std::vector<uint64_t> expected;
         ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
-        const auto measure = [&](OrbitStorage::Options options) {
+        const auto measure = [&](RefOrbitStorageOptions options) {
             camera.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);
             camera.SetOrbitStorage(options);
             const auto cold = CaptureNativeFrame(camera, nullptr);
             if (expected.empty())
                 expected = cold.Counts;
-            if (OrbitStorage::IsExact(options.Method))
+            if (IsExactRefOrbit(options.Method))
                 ASSERT_TRUE(expected == cold.Counts);
             RefOrbitDetails detail;
             camera.GetSomeDetails(detail);
@@ -977,10 +980,10 @@ MeasureOrbitStorageFrames()
                 durations.push_back(warm.RenderNs);
             }
             std::sort(durations.begin(), durations.end());
-            const auto hits = OrbitStorageTraceAccess::CountPredictions(camera);
+            const auto hits = RefOrbitStorageTraceAccess::CountPredictions(camera);
             FractalShark::Log::LogLine(__FILE__, __LINE__)
                 << "OrbitStorageBench view=" << view << " algorithm=" << camera.GetRenderAlgorithmName()
-                << " storage=" << OrbitStorage::Describe(options.Method).Key
+                << " storage=" << DescribeRefOrbitStorage(options.Method).Key
                 << " block=" << options.BlockSize << " cap=" << limit
                 << " samples=" << detail.UncompressedIters << " physical=" << detail.CompressedIters
                 << " bytes=" << detail.OrbitBytes << " predicted=" << hits.Predicted
@@ -998,20 +1001,20 @@ MeasureOrbitStorageFrames()
                 << " prepare_us=" << cold.PrepareNs / 1000 << " cold_us=" << cold.RenderNs / 1000
                 << " median_us=" << durations[durations.size() / 2] / 1000;
         };
-        for (const auto &entry : OrbitStorage::Methods)
+        for (const auto &entry : RefOrbitStorageMethods)
             measure({entry.Method});
         if (longRun && !BenchmarkRequested("FS_ORBIT_STORAGE_ALL"))
             return;
-        for (const auto &entry : OrbitStorage::Methods) {
-            if (!OrbitStorage::IsPacked(entry.Method))
+        for (const auto &entry : RefOrbitStorageMethods) {
+            if (!IsPackedRefOrbit(entry.Method))
                 continue;
             for (auto block : {32u, 64u, 128u})
-                measure({entry.Method, OrbitStorage::Dictionary::Packed, block});
+                measure({entry.Method, RefOrbitDictionaryPolicy::Packed, block});
             // With no shared spans the dictionary contains the full input.
             RefOrbitDetails last;
             camera.GetSomeDetails(last);
             if (last.SharedSpans)
-                measure({entry.Method, OrbitStorage::Dictionary::Direct, 64});
+                measure({entry.Method, RefOrbitDictionaryPolicy::Direct, 64});
         }
     };
     if (BenchmarkRequested("FS_ORBIT_STORAGE_ALL")) {
@@ -1086,21 +1089,21 @@ const bool registered = [] {
     TestFramework::RegisterCase(
         "CudaLARender_V3",
         [] {
-            CheckRender("GpuHDRx32PerturbedLAv3", OrbitStorage::Mode::Uncompressed, "fce327cad6f3d50d");
+            CheckRender("GpuHDRx32PerturbedLAv3", RefOrbitStorageMode::Uncompressed, "fce327cad6f3d50d");
         },
         true,
         "",
         true);
     TestFramework::RegisterCase(
         "CudaLARender_V3LossyRC",
-        [] { CheckRender("GpuHDRx32PerturbedLAv3", OrbitStorage::Mode::LossyRC, "fce327cad6f3d50d"); },
+        [] { CheckRender("GpuHDRx32PerturbedLAv3", RefOrbitStorageMode::LossyRC, "fce327cad6f3d50d"); },
         true,
         "",
         true);
     TestFramework::RegisterCase(
         "CudaLARender_Full",
         [] {
-            CheckRender("GpuHDRx32PerturbedLAv2", OrbitStorage::Mode::Uncompressed, "fce327cad6f3d50d");
+            CheckRender("GpuHDRx32PerturbedLAv2", RefOrbitStorageMode::Uncompressed, "fce327cad6f3d50d");
         },
         true,
         "",
@@ -1109,21 +1112,21 @@ const bool registered = [] {
         "CudaLARender_LAOnly",
         [] {
             CheckRender(
-                "GpuHDRx32PerturbedLAv2LAO", OrbitStorage::Mode::Uncompressed, "0000000000000000");
+                "GpuHDRx32PerturbedLAv2LAO", RefOrbitStorageMode::Uncompressed, "0000000000000000");
         },
         true,
         "",
         true);
     TestFramework::RegisterCase(
         "CudaLARender_LossyRCFull",
-        [] { CheckRender("GpuHDRx32PerturbedLAv2", OrbitStorage::Mode::LossyRC, "fce327cad6f3d50d"); },
+        [] { CheckRender("GpuHDRx32PerturbedLAv2", RefOrbitStorageMode::LossyRC, "fce327cad6f3d50d"); },
         true,
         "",
         true);
     TestFramework::RegisterCase(
         "CudaLARender_LossyRCLAOnly",
         [] {
-            CheckRender("GpuHDRx32PerturbedLAv2LAO", OrbitStorage::Mode::LossyRC, "0000000000000000");
+            CheckRender("GpuHDRx32PerturbedLAv2LAO", RefOrbitStorageMode::LossyRC, "0000000000000000");
         },
         true,
         "",
@@ -2767,21 +2770,21 @@ TEST(CudaReference_LiveProgress)
                 RefOrbitCalc calculator(fractal, UINT64_MAX);
                 ASSERT_TRUE(calculator.GetPerturbationAlg() == expected);
                 calculator.ResetGuess(x, y);
-                std::optional<FractalShark::OrbitDensity> latest;
+                std::optional<FractalShark::RefOrbitDensity> latest;
                 uint64_t completed = 0, updates = 0;
-                std::optional<FractalShark::OrbitProgressBackend> reported;
-                FractalShark::OrbitProgressSink sink{
+                std::optional<FractalShark::RefOrbitProgressBackend> reported;
+                FractalShark::RefOrbitProgressSink sink{
                     3840,
                     2160,
                     [] { return true; },
-                    [&](const FractalShark::OrbitProgressInfo &info,
-                        const FractalShark::OrbitDensity &density) {
+                    [&](const FractalShark::RefOrbitProgressInfo &info,
+                        const FractalShark::RefOrbitDensity &density) {
                         ASSERT_TRUE(info.Completed > completed && info.Completed <= steps);
                         ASSERT_EQ(info.Limit, uint64_t{steps});
                         ASSERT_EQ(info.ActiveLimbs, limbs);
                         ASSERT_EQ(info.Width, size_t{3840});
                         ASSERT_EQ(info.Height, size_t{2160});
-                        ASSERT_EQ(info.Activity.Latest, updates % FractalShark::OrbitActivity::Slots);
+                        ASSERT_EQ(info.Activity.Latest, updates % FractalShark::RefOrbitActivity::Slots);
                         ASSERT_TRUE(!reported || *reported == info.Backend);
                         reported = info.Backend;
                         completed = info.Completed;
@@ -2807,25 +2810,25 @@ TEST(CudaReference_LiveProgress)
                 // An orbit that finishes before the initial display delay
                 // legitimately produces no previews even with an observer.
                 ASSERT_TRUE(enabled || !latest);
-                if (enabled && elapsed >= FractalShark::OrbitProgress::Delay +
-                                              FractalShark::OrbitProgress::Interval)
+                if (enabled && elapsed >= FractalShark::RefOrbitProgress::Delay +
+                                              FractalShark::RefOrbitProgress::Interval)
                     ASSERT_TRUE(latest.has_value());
                 if (latest) {
                     // A fast run can end between its first and second update.
                     ASSERT_TRUE(updates > 0 &&
-                                elapsed >= FractalShark::OrbitProgress::Delay +
-                                               FractalShark::OrbitProgress::Interval * (updates - 1));
+                                elapsed >= FractalShark::RefOrbitProgress::Delay +
+                                               FractalShark::RefOrbitProgress::Interval * (updates - 1));
                     // Reproject the published prefix independently using
                     // the manual reference orbit viewport, including the initial z0.
-                    FractalShark::ReferenceOrbitView image{1, sink.Width, sink.Height};
+                    FractalShark::RefOrbitDisplay image{1, sink.Width, sink.Height};
                     image.Resize(sink.Width, sink.Height);
                     const auto &view = image.View;
-                    FractalShark::OrbitDensity full(sink.Width,
-                                                    sink.Height,
-                                                    double(view.GetMinX()),
-                                                    double(view.GetMaxY()),
-                                                    double(view.GetMaxX() - view.GetMinX()),
-                                                    double(view.GetMaxY() - view.GetMinY()));
+                    FractalShark::RefOrbitDensity full(sink.Width,
+                                                       sink.Height,
+                                                       double(view.GetMinX()),
+                                                       double(view.GetMaxY()),
+                                                       double(view.GetMaxX() - view.GetMinX()),
+                                                       double(view.GetMaxY() - view.GetMinY()));
                     for (uint64_t i = 0; i <= completed; ++i)
                         full.AddSample(orbit->GetOrbitData()[i]);
                     ASSERT_TRUE(latest->SameCounts(full));
@@ -3022,7 +3025,8 @@ TEST(CudaReference_ColumnNewtonComparison)
     // Trial zero checks short checkpoints.
     constexpr unsigned repeats = 6;
     for (unsigned view : {14u, 21u, 12u, 13u})
-        OrbitStudyCase<HpShark::DirectConvolution::RunNewtonComparison>(out, view, 0, 1024, repeats, 0);
+        OrbitStudyCase<HpShark::DirectConvolution::RunFeatureFinderComparison>(
+            out, view, 0, 1024, repeats, 0);
     // Keep the trajectory fixed across the five storage buckets. Two
     // full chunks exercise state reuse without changing the stopping rule.
     for (unsigned active : {129u,
@@ -3041,7 +3045,7 @@ TEST(CudaReference_ColumnNewtonComparison)
                             3328u,
                             3584u,
                             4096u})
-        OrbitStudyCase<HpShark::DirectConvolution::RunNewtonComparison>(
+        OrbitStudyCase<HpShark::DirectConvolution::RunFeatureFinderComparison>(
             out, 5, active, 2048, repeats, 0);
 }
 

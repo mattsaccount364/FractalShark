@@ -19,7 +19,7 @@ struct AlgorithmViews {
     bool Reuse;
     // These are inputs to existing checksum fixtures. Explicit step sizes
     // preserve their original table construction across storage choices.
-    OrbitStorage::Mode Orbit{OrbitStorage::Mode::Uncompressed};
+    RefOrbitStorageMode Orbit{RefOrbitStorageMode::Uncompressed};
     LAParameters::Grouping StepSize{LAParameters::Grouping::Fine};
 };
 
@@ -34,7 +34,7 @@ CaseName(const RenderCase &test, std::string_view family)
                                    ? "RefOrbitKaratsuba_"
                                    : "RenderGolden_";
     const auto storage = SupportsOrbitStorage(test.Algorithm.Algorithm)
-                             ? "_" + std::string(OrbitStorage::Describe(test.Orbit).Key)
+                             ? "_" + std::string(DescribeRefOrbitStorage(test.Orbit).Key)
                              : std::string{};
     return prefix + std::string{family} + "_" + test.Algorithm.AlgorithmStr + storage + "_View" +
            std::to_string(test.View) + "_Bits" + (test.Bits == IterTypeEnum::Bits32 ? "32" : "64") +
@@ -244,7 +244,7 @@ BuildCases()
         RenderCase test;
         test.Kind = Scenario::HardView;
         test.Algorithm = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv2);
-        test.Orbit = OrbitStorage::Mode::LossyRC;
+        test.Orbit = RefOrbitStorageMode::LossyRC;
         test.StepSize = LAParameters::Grouping::Compact;
         test.View = 27;
         test.Bits = IterTypeEnum::Bits64;

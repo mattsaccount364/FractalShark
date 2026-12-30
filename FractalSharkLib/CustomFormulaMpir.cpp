@@ -3,10 +3,10 @@
 #include "CustomFormulaMpir.h"
 #include "Environment.h"
 #include "Exceptions.h"
-#include "OrbitProgress.h"
 #include "PointZoomBBConverter.h"
 #include "PrecisionCalculator.h"
-#include "RefOrbitPublication.h"
+#include "RefOrbit/RefOrbitProgress.h"
+#include "RefOrbit/RefOrbitPublication.h"
 
 #include <algorithm>
 #include <cmath>
@@ -411,7 +411,7 @@ public:
                 }
                 return ProjectPair(value, m_Values[m_Scratch]);
             } else
-                return ProjectOrbitSample<T>(value.backend()).Published;
+                return ProjectRefOrbitSample<T>(value.backend()).Published;
         };
         return {project(z.X), project(z.Y)};
     }
@@ -507,7 +507,7 @@ MpirRefOrbitCalc::GetAndCreateUsefulPerturbationResults(const OrbitRequest &requ
                        : std::make_unique<Machine>(request.Reference.Code, cache.Bits, cache.X, cache.Y);
     size_t count = hit ? hit->Samples.size() : 0;
     bool stopped = false;
-    std::optional<OrbitProgress> progress;
+    std::optional<RefOrbitProgress> progress;
     if (request.Progress)
         progress.emplace(*request.Progress, std::chrono::steady_clock::now());
     constexpr size_t PollSteps = 64;
@@ -533,7 +533,7 @@ MpirRefOrbitCalc::GetAndCreateUsefulPerturbationResults(const OrbitRequest &requ
         if (progress && count % PollSteps == 0)
             progress->Batch(
                 std::span<const GPUReferenceIter<T, PerturbExtras::Disable>>{data.GetData(), count},
-                OrbitProgressBackend::CpuST,
+                RefOrbitProgressBackend::CpuST,
                 static_cast<uint32_t>((cache.Bits + 31) / 32),
                 count - 1,
                 request.Limit,

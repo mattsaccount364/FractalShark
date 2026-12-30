@@ -1,0 +1,2044 @@
+#include "TestFramework.h"
+
+#include "AbortMonitor.h"
+#include "ConsoleLog.h"
+#include "Environment.h"
+#include "Fractal.h"
+#include "FractalViewPresets.h"
+#include "PerturbationResults.h"
+#include "PointZoomBBConverter.h"
+#include "RecommendedSettings.h"
+#include "RefOrbit/RefOrbitAdaptiveGenerator.h"
+#include "RefOrbit/RefOrbitAdaptiveInterpolation.h"
+#include "RefOrbit/RefOrbitAdaptivePolynomial.h"
+#include "RefOrbit/RefOrbitAdaptiveTrajectory.h"
+#include "RefOrbit/RefOrbitBlockStore.h"
+#include "RefOrbit/RefOrbitPublication.h"
+#include "RenderAlgorithm.h"
+#include "RenderTestSupport.h"
+#include "RenderThreadPool.h"
+#include "ReturnMap/ReturnMapArithmetic.h"
+#include "ReturnMap/ReturnMapStorage.h"
+#include "ReturnMapFixture.h"
+#include "ScopedMpir.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <filesystem>
+#include <limits>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace FractalShark::Tests {
+namespace {
+
+// Reconstruct the actual renderer word as a dyadic and compare directly
+// with the independent full-width ST state. No propagated bounds, gap
+// comparisons, or predicted widths from the implementation enter this test.
+class SpacingOracle {
+public:
+    bool
+    Within(mpf_srcptr exact, double mantissa, int32_t scale, int digits)
+    {
+        if (!exact->_mp_size)
+            return mantissa == 0;
+        const auto high = exact->_mp_d[std::abs(exact->_mp_size) - 1];
+        const int64_t exponent = int64_t(exact->_mp_exp) * GMP_NUMB_BITS - std::countl_zero(high);
+        SetScaled(m_Sample.backend(), mantissa, scale);
+        SetScaled(m_Spacing.backend(), 1.0, exponent - digits);
+        mpf_sub(m_Error.backend(), m_Sample.backend(), exact);
+        mpf_abs(m_Error.backend(), m_Error.backend());
+        return mpf_cmp(m_Error.backend(), m_Spacing.backend()) < 0;
+    }
+
+private:
+    static void
+    SetScaled(mpf_ptr out, double value, int64_t shift)
+    {
+        mpf_set_d(out, value);
+        if (shift < 0)
+            mpf_div_2exp(out, out, static_cast<mp_bitcnt_t>(-shift));
+        else
+            mpf_mul_2exp(out, out, static_cast<mp_bitcnt_t>(shift));
+    }
+    HighPrecision m_Sample, m_Spacing, m_Error;
+};
+
+// The oracle follows the full ST recurrence independently, including at
+// committed jumps, where the Adaptive driver reuses a prior rounded pair.
+template <class T>
+RefOrbitReturnMapStats
+CompareExpectedSamples(const HighPrecision &cx,
+                       const HighPrecision &cy,
+                       uint64_t count,
+                       Platform::TaskWorkers *team,
+                       RefOrbitBackend backend,
+                       uint64_t expectedFailure)
+{
+    constexpr auto format = std::is_same_v<T, double>            ? RefOrbitSampleFormat::Native64
+                            : std::is_same_v<T, float>           ? RefOrbitSampleFormat::Native32
+                            : std::is_same_v<T, HDRFloat<float>> ? RefOrbitSampleFormat::Hdr32
+                                                                 : RefOrbitSampleFormat::Hdr64;
+    HighPrecision s{cx}, t{cy}, sum, diff, next;
+    const auto project = [](mpf_srcptr a, mpf_srcptr b) {
+        return RefOrbitSampleWords::Capture(ProjectRefOrbitSample<T>(a).Published,
+                                            ProjectRefOrbitSample<T>(b).Published);
+    };
+    ReturnMapScratchRows<RefOrbitSampleWords> block;
+    SpacingOracle oracle;
+    const auto decision = RefOrbitBackendPolicy::IsAdaptiveCpu(backend)
+                              ? RefOrbitDecision{backend, 0, backend, std::nullopt}
+                              : RefOrbitBackendPolicy::PlanGpu(backend, 0, cx.precisionInBits(), count);
+    RefOrbitAdaptiveGenerator adaptive(cx.backend(), cy.backend(), count, format, decision, team);
+    // Report progress only for long, wide independent comparisons.
+    constexpr uint64_t progressInterval = 32 * 1024;
+    const bool report = count >= progressInterval && cx.precisionInBits() > 100'000;
+    for (uint64_t index = 1; index <= count; ++index) {
+        if (report && index % progressInterval == 0)
+            Log::LogLine(__FILE__, __LINE__) << "Return map oracle comparing " << index << "/" << count;
+        const auto sample = adaptive.NextRefOrbitSample(index);
+        ASSERT_TRUE(sample.From != RefOrbitAdaptiveSource::Cancelled);
+        if (sample.From == RefOrbitAdaptiveSource::Restart) {
+            const auto stats = adaptive.FinishRefOrbit();
+            if (index != expectedFailure)
+                Log::LogLine(__FILE__, __LINE__)
+                    << "Unexpected return map restart at " << index << ", " << stats.Reason << ", "
+                    << stats.FailureComponent << ", bits=" << stats.MinimumBits << "-"
+                    << stats.MaximumBits << ", p=" << stats.Block << ", fit=" << stats.FitBits
+                    << ", terms=" << stats.Terms << ", endpoints=" << stats.Endpoints
+                    << ", tail=" << stats.Tail << ", error=" << stats.FailureErrorLog2
+                    << ", gap=" << stats.FailureGapLog2;
+            ASSERT_EQ(index, expectedFailure);
+            ASSERT_TRUE(!sample.X && !sample.Y);
+            ASSERT_EQ(stats.FailureIndex, index);
+            ASSERT_EQ(stats.Direct + stats.Repeated + stats.Endpoints + stats.Tail, index - 1);
+            ASSERT_EQ(stats.Replayed, 0u);
+            // A failed attempt is terminal, including if called again.
+            ASSERT_TRUE(adaptive.NextRefOrbitSample(index).From == RefOrbitAdaptiveSource::Restart);
+            ASSERT_EQ(adaptive.FinishRefOrbit().GpuSamples, stats.GpuSamples);
+            return stats;
+        }
+        const auto actual = sample.From == RefOrbitAdaptiveSource::Repeat ? block.Get(sample.Offset)
+                                                                          : project(sample.X, sample.Y);
+        ASSERT_EQ(block.Size(), index - 1);
+        block.Append(actual);
+        constexpr int digits =
+            format == RefOrbitSampleFormat::Hdr32 || format == RefOrbitSampleFormat::Native32
+                ? std::numeric_limits<float>::digits
+                : std::numeric_limits<double>::digits;
+        ASSERT_TRUE(oracle.Within(s.backend(), actual.X, actual.Ex, digits));
+        ASSERT_TRUE(oracle.Within(t.backend(), actual.Y, actual.Ey, digits));
+        mpf_mul_2exp(sum.backend(), s.backend(), 1);
+        mpf_mul(next.backend(), sum.backend(), t.backend());
+        mpf_add(next.backend(), next.backend(), cy.backend());
+        mpf_add(sum.backend(), s.backend(), t.backend());
+        mpf_sub(diff.backend(), s.backend(), t.backend());
+        mpf_mul(s.backend(), sum.backend(), diff.backend());
+        mpf_add(s.backend(), s.backend(), cx.backend());
+        mpf_swap(t.backend(), next.backend());
+    }
+    ASSERT_EQ(expectedFailure, 0u);
+    const auto stats = adaptive.FinishRefOrbit();
+    ASSERT_EQ(stats.CpuSteps + stats.DirectSteps + stats.TransformSteps, stats.Direct);
+    ASSERT_TRUE(stats.ScratchBytes >= count * sizeof(uint64_t));
+    ASSERT_TRUE(stats.MinimumHeadroom > 0);
+    ASSERT_EQ(stats.FailureIndex, 0u);
+    ASSERT_EQ(stats.Direct + stats.Repeated + stats.Endpoints + stats.Tail, count);
+    if (RefOrbitBackendPolicy::IsAdaptiveCpu(backend)) {
+        ASSERT_EQ(stats.CpuSteps, stats.Direct);
+        ASSERT_EQ(stats.Mt3Steps, backend == RefOrbitBackend::AdaptiveCpuMT3 ? stats.Direct : 0u);
+        ASSERT_EQ(stats.GpuSamples, 0u);
+    }
+    return stats;
+}
+
+template <class T>
+RefOrbitReturnMapStats
+CompareSamples(const HighPrecision &cx,
+               const HighPrecision &cy,
+               uint64_t count,
+               Platform::TaskWorkers *team,
+               RefOrbitBackend backend)
+{
+    return CompareExpectedSamples<T>(cx, cy, count, team, backend, 0);
+}
+
+template <class T>
+RefOrbitReturnMapStats
+CompareReturns(
+    size_t view, mp_bitcnt_t bits, uint64_t count, Platform::TaskWorkers *team, RefOrbitBackend backend)
+{
+    MPIRPrecision precision{bits};
+    const auto [cx, cy] = ReturnCenter(view, bits, count);
+    const auto stats = CompareSamples<T>(cx, cy, count, team, backend);
+    // Structural coverage, independent of GPU load or host timings.
+    Log::LogLine(__FILE__, __LINE__)
+        << RefOrbitBackendPolicy::GeneratorName(backend) << " checked view=" << view
+        << " samples=" << count << " bits=" << stats.MinimumBits << "-" << stats.MaximumBits
+        << " CPU=" << stats.CpuSteps << " Direct=" << stats.DirectSteps
+        << " NTT=" << stats.TransformSteps << " restores=" << stats.CheckpointRestores
+        << " levels=" << stats.Levels << " shorter_fits=" << stats.ShorterFits
+        << " repeated=" << stats.Repeated << " prefix_samples=" << stats.PrefixSamples
+        << " prefix_fast=" << stats.PrefixFast << " longest=" << stats.LongestPrefix
+        << " after=" << stats.LongestPrefixStart << " endpoints=" << stats.Endpoints
+        << " anchors=" << stats.SparseAnchors << " jumps=" << stats.InterpolationBlocks
+        << " skipped=" << stats.InterpolationRows << " trials=" << stats.InterpolationAttempts
+        << " evaluations=" << stats.InterpolationEvaluations
+        << " interpolation_threads=" << stats.MaxInterpolationThreads
+        << " gpu_samples=" << stats.GpuSamples << " tail=" << stats.Tail;
+    return stats;
+}
+
+} // namespace
+
+TEST(AdaptiveReturnMap_ColdReference)
+{
+    constexpr uint64_t block = 16'045;
+    const auto stats =
+        CompareReturns<double>(28, 512, 56 * block, nullptr, RefOrbitBackend::AdaptiveCpuST);
+    ASSERT_EQ(stats.Block, block);
+    ASSERT_TRUE(stats.Endpoints > 0);
+    ASSERT_EQ(stats.Replayed, 0u);
+    ASSERT_EQ(CompareReturns<double>(5, 512, block, nullptr, RefOrbitBackend::AdaptiveCpuST).Direct,
+              block);
+}
+
+TEST(AdaptiveReturnMap_ParallelAndReplay)
+{
+    // MT3 exercises the same bounded arithmetic and the partial final
+    // block. Check every projected word against the independent ST stream.
+    Platform::TaskWorkers team;
+    constexpr uint64_t block = 16'045;
+    const auto stats =
+        CompareReturns<double>(28, 512, 4 * block + 103, &team, RefOrbitBackend::AdaptiveCpuMT3);
+    ASSERT_EQ(stats.Block, block);
+    ASSERT_EQ(stats.Endpoints, 3u);
+    ASSERT_EQ(stats.Repeated, 3 * (block - 1) + 103);
+}
+
+TEST(AdaptiveReturnMap_ConversionBoundaries)
+{
+    MPIRPrecision precision{512};
+    HighPrecision x{1}, half{1}, y{0};
+    RefOrbitPrecisionSchedule gaps(512, x.backend(), y.backend());
+    const auto radius = ReturnMapErrorBound::PowerOfTwo(-96);
+    double headroom = std::numeric_limits<double>::infinity();
+    const auto accepts = [&] {
+        return gaps.CertifyDisk(
+            x.backend(), y.backend(), RefOrbitSampleFormat::Native64, radius, headroom);
+    };
+    ASSERT_FALSE(accepts());
+    mpf_div_2exp(half.backend(), half.backend(), 53);
+    mpf_add(x.backend(), x.backend(), half.backend());
+    ASSERT_FALSE(accepts());
+    mpf_div_2exp(half.backend(), half.backend(), 1);
+    mpf_add(x.backend(), x.backend(), half.backend());
+    ASSERT_TRUE(accepts());
+    ASSERT_TRUE(headroom > 40);
+    ASSERT_TRUE(gaps.GetError().IsZero());
+
+    // No minimum binary64 subnormal should pollute a real-axis disk
+    // at a scale deeper than the exponent range of double.
+    mpf_set_ui(x.backend(), 1);
+    mpf_div_2exp(x.backend(), x.backend(), 4096);
+    const auto tiny = ReturnMapMagnitude(x.backend(), y.backend());
+    ASSERT_TRUE(tiny.IsFinite() && !tiny.IsZero());
+    ASSERT_EQ(tiny.BinaryExponent(), -4096);
+    ASSERT_TRUE(ReturnMapMagnitude(y.backend(), y.backend()).IsZero());
+}
+
+TEST(AdaptiveReturnMap_LowWordsCannotPredictNext)
+{
+    // These two real parameters agree in both Z1 words and the Z2
+    // control word. The low bits of c change the Z2 publication by one
+    // ulp, as in the Lean lost_digit example. Both steps are exact here.
+    MPIRPrecision precision{256};
+    const auto pair = [](uint32_t units) {
+        HighPrecision delta{units}, c{"-1.5"}, next;
+        mpf_div_2exp(delta.backend(), delta.backend(), 56);
+        mpf_sub(c.backend(), c.backend(), delta.backend());
+        mpf_mul(next.backend(), c.backend(), c.backend());
+        mpf_add(next.backend(), next.backend(), c.backend());
+        return std::pair{ProjectRefOrbitSample<double>(c.backend()),
+                         ProjectRefOrbitSample<double>(next.backend())};
+    };
+    const auto [a, first] = pair(1);
+    const auto [b, second] = pair(3);
+    ASSERT_EQ(a.Control, b.Control);
+    ASSERT_EQ(a.Published, b.Published);
+    ASSERT_EQ(first.Control, second.Control);
+    ASSERT_EQ(first.Published, 0.75);
+    ASSERT_EQ(second.Published, 0.75 + 0x1p-53);
+}
+
+namespace {
+
+void
+CheckStorageAndPeriodicity(RefOrbitBackend experiment)
+{
+    const auto mode =
+        RefOrbitBackendPolicy::IsAdaptiveCpu(experiment) ? GpuMode::Disabled : GpuMode::Auto;
+    MPIRPrecision precision{512};
+    Fractal camera(128, 128, nullptr, false, UINT64_MAX, true, mode);
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    camera.View(28, false);
+    camera.SetNumIterations<uint64_t>(900'000);
+    RefOrbitCalc calculator(camera, UINT64_MAX);
+    calculator.SetOptions(AddPointOptions::DontSave);
+    ReturnMapScratchRows<RefOrbitSampleWords> baseline;
+    uint64_t period{};
+    const auto build = [&](RefOrbitBackend method, RefOrbitStorageMode storage) {
+        camera.SetOrbitStorage({storage});
+        calculator.SetPerturbationAlg(method);
+        calculator.ResetGuess(camera.GetPtz().GetPtX(), camera.GetPtz().GetPtY());
+        calculator.AddPerturbationReferencePoint<uint64_t,
+                                                 HDRFloat<double>,
+                                                 double,
+                                                 PerturbExtras::Disable,
+                                                 RefOrbitCalc::BenchmarkMode::Disable>(camera.GetPtz());
+        const auto *results = calculator.GetLast<uint64_t, HDRFloat<double>, PerturbExtras::Disable>();
+        ASSERT_TRUE(results != nullptr);
+        const auto &key = results->GetReferencePrecisionKey();
+        ASSERT_TRUE(key.Generator == method);
+        ASSERT_TRUE(results->GetOrbitStorage().Method == storage);
+        if (method == RefOrbitBackend::STPeriodicity) {
+            period = results->GetPeriodMaybeZero();
+            ASSERT_TRUE(period > 0);
+            ASSERT_FALSE(key.ReturnMap.has_value());
+        } else {
+            ASSERT_TRUE(key.ReturnMap.has_value());
+            ASSERT_TRUE(key.ReturnMap->Repeated > 0);
+            ASSERT_EQ(results->GetCountOrbitEntries(), baseline.Size());
+            ASSERT_EQ(results->GetPeriodMaybeZero(), period);
+        }
+        RefOrbitStorageReader reader{*results};
+        for (size_t i = 0; i < results->GetCountOrbitEntries(); ++i) {
+            HDRFloat<double> x, y;
+            results->GetComplex(reader, i, x, y);
+            const auto sample = RefOrbitSampleWords::Capture(x, y);
+            if (method == RefOrbitBackend::STPeriodicity)
+                baseline.Append(sample);
+            else
+                ASSERT_TRUE(sample == baseline.Get(i));
+        }
+    };
+    build(RefOrbitBackend::STPeriodicity, RefOrbitStorageMode::Uncompressed);
+    for (const auto storage : {RefOrbitStorageMode::Uncompressed,
+                               RefOrbitStorageMode::LosslessFma,
+                               RefOrbitStorageMode::LosslessFixedBitmap,
+                               RefOrbitStorageMode::LosslessFmaBitmap})
+        build(experiment, storage);
+}
+
+void
+CheckWaypointWords(RefOrbitBackend experiment)
+{
+    const auto mode =
+        RefOrbitBackendPolicy::IsAdaptiveCpu(experiment) ? GpuMode::Disabled : GpuMode::Auto;
+    MPIRPrecision precision{512};
+    constexpr auto extras = PerturbExtras::SimpleCompression;
+    // Use a different mantissa and iteration width than the lossless
+    // stream test. Stop between endpoints to include a partial block.
+    constexpr uint32_t limit = 4 * 16'045 + 103;
+    Fractal camera(128, 128, nullptr, false, UINT64_MAX, true, mode);
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    camera.View(28, false);
+    camera.SetIterType(IterTypeEnum::Bits32);
+    camera.SetNumIterations<uint32_t>(limit);
+    camera.SetOrbitStorage({RefOrbitStorageMode::LossyRC});
+    RefOrbitCalc calculator{camera, UINT64_MAX};
+    calculator.SetOptions(AddPointOptions::DontSave);
+    const auto build = [&](RefOrbitBackend backend) {
+        calculator.SetPerturbationAlg(backend);
+        calculator.ResetGuess(camera.GetPtz().GetPtX(), camera.GetPtz().GetPtY());
+        // Exercise the cache lookup as well. A manual switch must not
+        // return the preceding ST orbit when no width override is set.
+        const auto *result =
+            calculator.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                             HDRFloat<float>,
+                                                             float,
+                                                             extras,
+                                                             RefOrbitCalc::Extras::None>(
+                camera.GetPtz());
+        ASSERT_TRUE(result != nullptr && result->GetCompressedOrbitSize() > 1);
+        // The stored orbit begins at the synthetic zero, before the
+        // requested limit samples Z_1 through Z_limit.
+        ASSERT_EQ(result->GetCountOrbitEntries(), limit + 1);
+        if (backend == experiment) {
+            const auto &stats = result->GetReferencePrecisionKey().ReturnMap;
+            ASSERT_TRUE(stats.has_value());
+            constexpr uint64_t endpoints = 3;
+            ASSERT_EQ(stats->Endpoints, endpoints);
+            ASSERT_EQ(stats->Repeated, endpoints * 16'044 + 103);
+            ASSERT_EQ(stats->Replayed, 0u);
+        }
+        std::vector<std::pair<uint64_t, RefOrbitSampleWords>> words;
+        for (size_t i = 0; i < result->GetCompressedOrbitSize(); ++i) {
+            const auto &entry = result->GetOrbitData()[i];
+            const uint64_t index = entry.u.f.CompressionIndex;
+            words.emplace_back(index, RefOrbitSampleWords::Capture(entry.x, entry.y));
+        }
+        return words;
+    };
+    const auto ordinary = build(RefOrbitBackend::STPeriodicity);
+    ASSERT_TRUE(ordinary == build(experiment));
+}
+
+} // namespace
+
+TEST(AdaptiveReturnMap_CpuStorageAndPeriodicity)
+{
+    CheckStorageAndPeriodicity(RefOrbitBackend::AdaptiveCpuST);
+}
+
+TEST(AdaptiveReturnMap_CpuWaypointWords) { CheckWaypointWords(RefOrbitBackend::AdaptiveCpuMT3); }
+
+TEST(AdaptiveReturnMap_ManualSelection)
+{
+    constexpr auto adaptive = RefOrbitBackend::AdaptiveReturnMap;
+    constexpr auto direct = RefOrbitBackend::AdaptiveGpuDirect;
+    constexpr auto ntt = RefOrbitBackend::AdaptiveGpuNtt;
+    constexpr auto st = RefOrbitBackend::AdaptiveCpuST;
+    constexpr auto mt3 = RefOrbitBackend::AdaptiveCpuMT3;
+    for (const auto option : {adaptive, st, mt3, direct, ntt}) {
+        ASSERT_TRUE(RefOrbitBackendPolicy::IsAdaptive(option));
+        ASSERT_EQ(RefOrbitBackendPolicy::IsGpu(option), option == direct || option == ntt);
+        ASSERT_FALSE(RefOrbitBackendPolicy::RequiresReuse(option));
+        ASSERT_TRUE(RefOrbitBackendPolicy::FromCommand(RefOrbitBackendPolicy::MenuCommand(option)) ==
+                    option);
+        for (const auto other : {adaptive, st, mt3, direct, ntt}) {
+            ASSERT_EQ(RefOrbitBackendPolicy::InvalidatesCache(option, other), option != other);
+            ASSERT_EQ(RefOrbitBackendPolicy::MatchesProducer(option, other), option == other);
+        }
+    }
+    const auto &renderer = GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx32PerturbedLAv3);
+    for (const uint64_t bits : {256u, 14'784u, 21'824u, 131'136u, 380'544u}) {
+        const auto automatic = RefOrbitBackendPolicy::ResolveAuto(bits, true, renderer, 32);
+        ASSERT_FALSE(RefOrbitBackendPolicy::IsAdaptive(automatic));
+        const auto a = RefOrbitBackendPolicy::PlanGpu(adaptive, bits, 0, 1'000'000);
+        const auto b = RefOrbitBackendPolicy::PlanGpu(ntt, bits, 0, 1'000'000);
+        ASSERT_TRUE(a.Gpu.has_value() && b.Gpu.has_value());
+        ASSERT_TRUE(b.Gpu->Arithmetic == HpShark::OrbitProduct::Transform);
+        ASSERT_EQ(a.Gpu->WorkingBits(), b.Gpu->WorkingBits());
+        ASSERT_TRUE(a.Gpu->WorkingBits() >= bits);
+    }
+    Fractal camera(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    camera.GetRenderPool()->Drain();
+    // The manual product choice must not depend on an assumed setup time.
+    const auto shortPlan = RefOrbitBackendPolicy::PlanGpu(adaptive, 80'000, 0, 1);
+    const auto longPlan = RefOrbitBackendPolicy::PlanGpu(adaptive, 80'000, 0, 1'000'000);
+    ASSERT_TRUE(shortPlan.Gpu.has_value() && longPlan.Gpu.has_value());
+    ASSERT_TRUE(shortPlan.Gpu->Arithmetic == HpShark::OrbitProduct::Transform);
+    ASSERT_TRUE(shortPlan.Gpu->Arithmetic == longPlan.Gpu->Arithmetic);
+    ASSERT_TRUE(RefOrbitBackendPolicy::PlanGpu(direct, 80'000, 0, 1).Gpu->Arithmetic ==
+                HpShark::OrbitProduct::Complete);
+    const auto disabled = RefOrbitBackendPolicy::Resolve(adaptive, 512, camera, 32);
+    ASSERT_FALSE(disabled.Gpu.has_value());
+    ASSERT_TRUE(disabled.Backend == st);
+    ASSERT_TRUE(RefOrbitBackendPolicy::Resolve(adaptive, 640, camera, 3).Backend == mt3);
+    ASSERT_TRUE(RefOrbitBackendPolicy::Resolve(adaptive, 640, camera, 2).Backend == st);
+    ASSERT_TRUE(RefOrbitBackendPolicy::Resolve(st, 640, camera, 32).Backend == st);
+    ASSERT_TRUE(RefOrbitBackendPolicy::Resolve(mt3, 512, camera, 1).Backend == mt3);
+}
+
+TEST(AdaptiveReturnMap_MappedRows)
+{
+    // Reuse the actual HDR control/publication type across several
+    // mapping extensions. Signed zero and the unreduced control
+    // exponent would be lost by a numeric conversion during copying.
+    using Row = RefOrbitSample<HDRFloat<double>>;
+    ReturnMapScratchRows<Row> rows;
+    const auto make = [](int32_t i) {
+        return Row{HDRFloat<double>{-i, -0.0}, HDRFloat<double>{-i - 1, 1.0 + i * 0x1p-20}};
+    };
+    const auto check = [&](size_t index, int32_t expected) {
+        const auto row = rows.Get(index);
+        const auto original = make(expected);
+        ASSERT_TRUE(RefOrbitSampleWords::Capture(row.Control, row.Published) ==
+                    RefOrbitSampleWords::Capture(original.Control, original.Published));
+    };
+    constexpr int32_t count = 16'385;
+    for (int32_t i = 0; i < count; ++i)
+        rows.Append(make(i));
+    ASSERT_EQ(rows.Bytes(), sizeof(Row) * count);
+    for (int32_t i = 0; i < count; ++i)
+        check(i, i);
+    rows.Set(0, make(count));
+    check(0, count);
+    check(count - 1, count - 1);
+    rows.Clear();
+    ASSERT_EQ(rows.Size(), 0u);
+    ASSERT_THROWS(rows.Get(0), FractalSharkSeriousException);
+    rows.Append(make(23));
+    check(0, 23);
+    ASSERT_THROWS(rows.Set(1, make(0)), FractalSharkSeriousException);
+}
+
+TEST(AdaptiveReturnMap_CoefficientArithmetic)
+{
+    // Asymmetric dyadics near cancellation. Form a reference with enough
+    // significant limbs for all four exact scalar products and both sums.
+    constexpr uint32_t sourceBits = 1024;
+    constexpr uint32_t oracleBits = 3 * sourceBits;
+    MPIRPrecision precision{oracleBits};
+    ScopedMpirComplex left(sourceBits), right(sourceBits), result(sourceBits);
+    ScopedMpirComplex exact(oracleBits), temp(oracleBits);
+    ReturnMapArithmetic arithmetic(sourceBits);
+    const auto set = [&](mpf_ptr value, int high, uint32_t shift) {
+        mpf_set_si(value, high);
+        mpf_set_ui(temp.Real(), 1);
+        mpf_div_2exp(temp.Real(), temp.Real(), shift);
+        mpf_add(value, value, temp.Real());
+    };
+    const auto check = [&](const ScopedMpirComplex &operand, uint32_t bits) {
+        result.SetWorkingBits(bits);
+        const auto radius = arithmetic.Multiply(result, left, operand);
+        mpf_mul(temp.Real(), left.Real(), operand.Real());
+        mpf_mul(temp.Imag(), left.Imag(), operand.Imag());
+        mpf_sub(exact.Real(), temp.Real(), temp.Imag());
+        mpf_mul(temp.Real(), left.Real(), operand.Imag());
+        mpf_mul(temp.Imag(), left.Imag(), operand.Real());
+        mpf_add(exact.Imag(), temp.Real(), temp.Imag());
+        mpf_sub(temp.Real(), exact.Real(), result.Real());
+        mpf_sub(temp.Imag(), exact.Imag(), result.Imag());
+        mpf_abs(temp.Real(), temp.Real());
+        mpf_abs(temp.Imag(), temp.Imag());
+        mpf_add(temp.Real(), temp.Real(), temp.Imag());
+        ASSERT_TRUE(radius.IsFinite());
+        if (mpf_sgn(temp.Real()))
+            ASSERT_TRUE(
+                ReturnMapErrorBound::Less(ReturnMapErrorBound::FromMpfUpper(temp.Real()), radius));
+    };
+    for (const int sign : {-1, 1}) {
+        set(left.Real(), 1, 887);
+        set(left.Imag(), sign, 439);
+        set(right.Real(), -1, 563);
+        set(right.Imag(), sign, 791);
+        for (const auto bits : {64u, 192u, 512u, sourceBits}) {
+            check(right, bits);
+            check(left, bits);
+        }
+    }
+    // Exact cancellation in both a sum and a difference.
+    mpf_neg(left.Imag(), left.Real());
+    mpf_set(right.Imag(), right.Real());
+    check(right, 128);
+    check(left, 128);
+}
+
+TEST(AdaptiveReturnMap_CpuAndBoundaries)
+{
+    // At small widths the adaptive recurrence runs entirely on the CPU.
+    // A dyadic seed on an ST truncation boundary still satisfies the
+    // renderer-spacing contract. A sign-ambiguous component never does.
+    MPIRPrecision precision{512};
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    const HighPrecision x{-0.625}, y{0.25};
+    const auto dyadic = CompareSamples<HDRFloat<double>>(x, y, 17, nullptr, backend);
+    ASSERT_EQ(dyadic.CpuSteps, 17u);
+    ASSERT_EQ(dyadic.GpuSamples, 0u);
+
+    // Along the repelling fixed point a factor of roughly four per
+    // step releases several whole limbs without reaching a GPU width.
+    HighPrecision imaginary{1};
+    mpf_div_2exp(imaginary.backend(), imaginary.backend(), 420);
+    const auto shrinking =
+        CompareSamples<HDRFloat<double>>(HighPrecision{-2}, imaginary, 170, nullptr, backend);
+    ASSERT_EQ(shrinking.CpuSteps, 170u);
+    ASSERT_TRUE(shrinking.PrecisionDrops > 1);
+    ASSERT_EQ(shrinking.GpuSamples, 0u);
+
+    // At x=-1/2 the next imaginary coordinate is exactly zero. The
+    // nonzero propagated radius no longer proves its sign. The preceding
+    // power-of-two sample is accepted, and the attempt stops at Z2.
+    const auto crossing =
+        CompareExpectedSamples<HDRFloat<double>>(HighPrecision{-0.5}, y, 3, nullptr, backend, 2);
+    ASSERT_EQ(crossing.Direct, 1u);
+    ASSERT_TRUE(std::string_view(crossing.FailureBoundary) == "zero crossing");
+    HighPrecision tiny{1};
+    mpf_div_2exp(tiny.backend(), tiny.backend(), 500);
+    const auto rejected = CompareExpectedSamples<HDRFloat<float>>(x, tiny, 1, nullptr, backend, 1);
+    ASSERT_EQ(rejected.Direct, 0u);
+    ASSERT_TRUE(std::string_view(rejected.FailureComponent) == "imaginary");
+    ASSERT_TRUE(std::string_view(rejected.FailureBoundary) == "zero crossing");
+    ASSERT_EQ(rejected.GpuSamples, 0u);
+}
+
+TEST(AdaptiveReturnMap_CpuProjections)
+{
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    constexpr uint64_t block = 16'045;
+    const auto seed = CompareReturns<double>(28, 512, block, nullptr, backend);
+    ASSERT_EQ(seed.Block, 0u);
+    ASSERT_EQ(seed.CpuSteps, block);
+    // Here gain minus accumulation allowance never frees a whole limb.
+    // A map can still use narrower coefficients than the direct steps.
+    ASSERT_EQ(seed.PrecisionDrops, 0u);
+    ASSERT_EQ(seed.MinimumBits, seed.MaximumBits);
+    const auto full = CompareReturns<float>(28, 512, 2 * block, nullptr, backend);
+    ASSERT_EQ(full.Block, block);
+    ASSERT_EQ(full.Levels, 1u);
+    ASSERT_EQ(full.Endpoints, 1u);
+    ASSERT_EQ(full.Repeated, block - 1);
+    const auto partial = CompareReturns<HDRFloat<float>>(28, 512, 2 * block + 77, nullptr, backend);
+    ASSERT_EQ(partial.Endpoints, 1u);
+    ASSERT_EQ(partial.Repeated, block - 1 + 77);
+    ASSERT_EQ(partial.CpuSteps, block);
+    ASSERT_EQ(partial.GpuSamples, 0u);
+    ASSERT_TRUE(partial.FitBits > 0 && partial.FitBits < partial.MaximumBits);
+    ASSERT_TRUE(partial.Terms > 0 && partial.Terms <= 4);
+    // View 29 reaches a short return after Z_26427, then trains a longer
+    // map on the history that includes that first block and its tail.
+    // CompareReturns also checks every HDR projection against MPIR.
+    constexpr uint64_t shorter = 6'608;
+    constexpr uint64_t longer = 52'859;
+    const auto deep = CompareReturns<HDRFloat<double>>(29, 2'560, 2 * longer, nullptr, backend);
+    ASSERT_EQ(deep.Block, longer);
+    ASSERT_EQ(deep.Levels, 2u);
+    ASSERT_EQ(deep.ShorterFits, 1u);
+    ASSERT_EQ(deep.Endpoints, 2u);
+    ASSERT_EQ(deep.Repeated, (shorter - 1) + (longer - 1));
+    ASSERT_TRUE(deep.MinimumBits < deep.MaximumBits);
+    ASSERT_EQ(deep.GpuSamples, 0u);
+}
+
+TEST(AdaptiveReturnMap_NonRecordShorterPlan)
+{
+    // Feed the planner a synthetic sequence of magnitudes. At the first
+    // return, 2*depth bits of cancellation still leave a GPU-sized fit.
+    // Later amplification makes a *shallower* return affordable, even
+    // though there is room for only the original prefix at that point.
+    constexpr int depth = 3'500;
+    constexpr size_t length = MinimumReturnMapBlock;
+    constexpr size_t stretch = 2 * depth + 400;
+    constexpr size_t start = length + stretch + 1;
+    RefOrbitPrecisionHints hints{RefOrbitFitCeiling + 2 * depth + 104};
+    const auto half = ReturnMapErrorBound::PowerOfTwo(-1);
+    const auto two = ReturnMapErrorBound::PowerOfTwo(1);
+    const auto first = ReturnMapErrorBound::PowerOfTwo(-depth);
+    const auto later = ReturnMapErrorBound::PowerOfTwo(-depth + 500);
+    for (size_t j = 1; j < length; ++j)
+        hints.Observe(half);
+    ASSERT_FALSE(hints.Candidate(length, start, first, true));
+    hints.Observe(first);
+    for (size_t j = 0; j < stretch; ++j)
+        hints.Observe(two);
+
+    // A short trial requires a ready wide history and a complete
+    // endpoint. Rejected preconditions must not consume the length slot.
+    ASSERT_FALSE(hints.Candidate(start, length - 1, later, true));
+    ASSERT_FALSE(hints.Candidate(start, length, later, false));
+    const auto plan = hints.Candidate(start, length, later, true);
+    ASSERT_TRUE(plan.has_value());
+    ASSERT_EQ(plan->Length, length);
+    ASSERT_TRUE(plan->Bits.front() < RefOrbitFitCeiling);
+    ASSERT_FALSE(hints.Candidate(start, length, later, true));
+}
+
+namespace {
+
+// Compare the occupied MPIR limbs, including the extra limb beyond the
+// nominal precision. Numerically equal coordinates can have different
+// representations, and a one-bit radius change can affect a later jump.
+void
+CheckInterpolationWords(const ScopedMpirComplex &a,
+                        const ScopedMpirComplex &b,
+                        ReturnMapErrorBound da,
+                        ReturnMapErrorBound db)
+{
+    const auto check = [](mpf_srcptr x, mpf_srcptr y) {
+        ASSERT_EQ(x->_mp_prec, y->_mp_prec);
+        ASSERT_EQ(x->_mp_size, y->_mp_size);
+        if (x->_mp_size) {
+            ASSERT_EQ(x->_mp_exp, y->_mp_exp);
+            ASSERT_TRUE(std::equal(x->_mp_d, x->_mp_d + std::abs(x->_mp_size), y->_mp_d));
+        }
+    };
+    check(a.Real(), b.Real());
+    check(a.Imag(), b.Imag());
+    ASSERT_EQ(da.Magnitude().getExp(), db.Magnitude().getExp());
+    ASSERT_EQ(std::bit_cast<uint64_t>(da.Magnitude().getMantissa()),
+              std::bit_cast<uint64_t>(db.Magnitude().getMantissa()));
+}
+
+void
+CheckInterpolationTeam(const RefOrbitInterpolationDisk &disk,
+                       std::span<const RefOrbitReturnObservation> observations,
+                       const ScopedMpirComplex &target,
+                       ScopedMpirComplex &out,
+                       ReturnMapErrorBound &error,
+                       Platform::TaskWorkers &team)
+{
+    ScopedMpirComplex threaded(out.Bits());
+    ReturnMapErrorBound radius;
+    const auto serial = InterpolateRefOrbitEndpoint(disk, observations, target, out, error, nullptr);
+    const auto parallel =
+        InterpolateRefOrbitEndpoint(disk, observations, target, threaded, radius, &team);
+    ASSERT_TRUE(serial.Accepted && parallel.Accepted);
+    ASSERT_FALSE(serial.Cancelled || parallel.Cancelled);
+    ASSERT_EQ(serial.Threads, 1u);
+    const auto terms = static_cast<uint32_t>(observations.size() - 1);
+    const auto expectedThreads = std::max(1u, std::min(terms, Platform::LogicalProcessorCount()));
+    ASSERT_EQ(parallel.Threads, expectedThreads);
+    CheckInterpolationWords(out, threaded, error, radius);
+}
+
+} // namespace
+
+TEST(AdaptiveReturnMap_InterpolationEnclosure)
+{
+    // F_2(t)=(c+t)^2+c, c=i/4. Three exact dyadic observations
+    // determine it. Exercise a complex quotient and the explicit
+    // analytic remainder with just two nodes as well.
+    constexpr uint32_t bits = 512;
+    MPIRPrecision precision{bits};
+    ScopedMpirComplex zero(bits), first(bits), second(bits), target(bits);
+    ScopedMpirComplex base(bits), x(bits), y(bits), out(bits);
+    mpf_set_d(first.Real(), 0.0625);
+    mpf_set_d(second.Imag(), -0.0625);
+    mpf_set_d(target.Real(), 0.03125);
+    mpf_set_d(target.Imag(), 0.03125);
+    mpf_set_d(base.Real(), -0.0625);
+    mpf_set_d(base.Imag(), 0.25);
+    mpf_set_d(x.Real(), -0.05859375);
+    mpf_set_d(x.Imag(), 0.28125);
+    mpf_set_d(y.Real(), -0.03515625);
+    mpf_set_d(y.Imag(), 0.25);
+    RefOrbitInterpolationDisk disk{-2, ReturnMapStepNoise(bits)};
+    ASSERT_TRUE(disk.Advance(ReturnMapErrorBound::PowerOfTwo(-2)));
+    std::array<RefOrbitReturnObservation, 3> data{
+        {{&zero, &base, {}}, {&first, &x, {}}, {&second, &y, {}}}};
+    ReturnMapErrorBound error;
+    const auto enclosed = [&] {
+        ScopedMpirComplex exact(bits), delta(bits);
+        mpf_set_d(exact.Real(), -0.078125);
+        mpf_set_d(exact.Imag(), 0.267578125);
+        const auto rounding = ReturnMapArithmetic::Subtract(delta, exact, out);
+        return ReturnMapErrorBound::Less(ReturnMapErrorBound::Add(ReturnMapMagnitude(delta), rounding),
+                                         error);
+    };
+    Platform::TaskWorkers team;
+    CheckInterpolationTeam(disk, data, target, out, error, team);
+    ASSERT_TRUE(enclosed());
+    ASSERT_TRUE(mpf_cmp_d(out.Real(), -0.078125) == 0 && mpf_cmp_d(out.Imag(), 0.267578125) == 0);
+    CheckInterpolationTeam(disk, {data.data(), 2}, target, out, error, team);
+    ASSERT_TRUE(enclosed());
+    // The two-node linear prediction really does miss the quadratic term.
+    ASSERT_TRUE(mpf_cmp_d(out.Real(), -0.078125) != 0 || mpf_cmp_d(out.Imag(), 0.267578125) != 0);
+    const auto clean = error;
+    data[1].Radius = ReturnMapErrorBound::PowerOfTwo(0);
+    CheckInterpolationTeam(disk, {data.data(), 2}, target, out, error, team);
+    ASSERT_TRUE(ReturnMapErrorBound::Less(clean, error));
+    data[2].Node = data[1].Node;
+    ASSERT_FALSE(InterpolateRefOrbitEndpoint(disk, data, target, out, error, &team).Accepted);
+    ASSERT_FALSE(InterpolateRefOrbitEndpoint(disk, {}, target, out, error, &team).Accepted);
+    mpf_set_d(target.Real(), 0.125);
+    ASSERT_FALSE(
+        InterpolateRefOrbitEndpoint(disk, {data.data(), 2}, target, out, error, &team).Accepted);
+}
+
+TEST(AdaptiveReturnMap_InterpolationClusteredNodes)
+{
+    // Distinct near returns can have the same leading binary64 words.
+    // Exercise all node counts, including the nine observations used by
+    // View 32 fits. Evaluate F_4(t) independently by three squarings from
+    // c+t. The dyadic inputs have at most 96 fractional bits, so the
+    // degree-eight results fit exactly in the wider oracle.
+    constexpr uint32_t oracleBits = 1'024;
+    constexpr uint32_t evaluationBits = 512;
+    constexpr unsigned gapBits = 96;
+    constexpr size_t count = RefOrbitSparseReturns::MaxNodes + 1;
+    MPIRPrecision precision{oracleBits};
+    ScopedMpirComplex c(oracleBits), target(oracleBits), exact(oracleBits), delta(oracleBits);
+    mpf_set_d(c.Imag(), 0.25);
+    mpf_set_d(target.Real(), 0x1p-32);
+    mpf_set_d(target.Imag(), -0x1p-31);
+    const auto evaluate = [&](const ScopedMpirComplex &node, ScopedMpirComplex &value) {
+        ScopedMpirComplex squares(oracleBits);
+        mpf_set(value.Real(), node.Real());
+        mpf_add(value.Imag(), node.Imag(), c.Imag());
+        for (int j = 1; j < 4; ++j) {
+            mpf_mul(squares.Real(), value.Real(), value.Real());
+            mpf_mul(squares.Imag(), value.Imag(), value.Imag());
+            mpf_mul(value.Imag(), value.Imag(), value.Real());
+            mpf_mul_2exp(value.Imag(), value.Imag(), 1);
+            mpf_add(value.Imag(), value.Imag(), c.Imag());
+            mpf_sub(value.Real(), squares.Real(), squares.Imag());
+        }
+    };
+    evaluate(target, exact);
+
+    // With |c|=1/4 the unperturbed prefix stays inside radius 1/2.
+    RefOrbitInterpolationDisk disk{-3, ReturnMapStepNoise(oracleBits)};
+    for (int j = 1; j < 4; ++j)
+        ASSERT_TRUE(disk.Advance(ReturnMapErrorBound::PowerOfTwo(-1)));
+    std::array<std::optional<ScopedMpirComplex>, count> nodes, values;
+    std::array<RefOrbitReturnObservation, count> observations{};
+    ScopedMpirComplex out(evaluationBits);
+    ReturnMapErrorBound error;
+    Platform::TaskWorkers team;
+    for (size_t i = 0; i < count; ++i) {
+        auto &node = nodes[i].emplace(oracleBits);
+        auto &value = values[i].emplace(oracleBits);
+        if (i) {
+            mpf_set_ui(delta.Real(), static_cast<unsigned long>(i));
+            mpf_div_2exp(delta.Real(), delta.Real(), gapBits);
+            mpf_add(node.Real(), target.Real(), delta.Real());
+            mpf_set(node.Imag(), target.Imag());
+            ASSERT_EQ(mpf_get_d(node.Real()), mpf_get_d(target.Real()));
+            ASSERT_TRUE(mpf_cmp(node.Real(), target.Real()) > 0);
+        }
+        evaluate(node, value);
+        observations[i] = {&node, &value, {}};
+        CheckInterpolationTeam(disk, {observations.data(), i + 1}, target, out, error, team);
+        const auto rounding = ReturnMapArithmetic::Subtract(delta, exact, out);
+        ASSERT_TRUE(ReturnMapErrorBound::Less(
+            ReturnMapErrorBound::Add(ReturnMapMagnitude(delta), rounding), error));
+    }
+    // All terms of F_4 are now represented. Require at least half the
+    // working bits to rule out a vacuous enclosure from lost differences.
+    constexpr int requiredBits = evaluationBits / 2;
+    ASSERT_TRUE(ReturnMapErrorBound::Less(error, ReturnMapErrorBound::PowerOfTwo(-requiredBits)));
+
+    // Reject a collision away from the caller's first term. Even if the
+    // preceding term was already accumulated, neither output may change.
+    const auto reject = [&](Platform::TaskWorkers *workers, bool cancelled) {
+        ScopedMpirComplex candidate(evaluationBits), expected(evaluationBits);
+        mpf_set_si(candidate.Real(), -11);
+        mpf_set_ui(candidate.Imag(), 7);
+        expected.Set(candidate);
+        const auto sentinel = ReturnMapErrorBound::PowerOfTwo(-37);
+        auto radius = sentinel;
+        const auto result =
+            InterpolateRefOrbitEndpoint(disk, observations, target, candidate, radius, workers);
+        ASSERT_FALSE(result.Accepted);
+        ASSERT_EQ(result.Cancelled, cancelled);
+        CheckInterpolationWords(candidate, expected, radius, sentinel);
+    };
+    observations[3].Node = observations[2].Node;
+    reject(nullptr, false);
+    reject(&team, false);
+    observations[3].Node = &*nodes[3];
+    AbortMonitor monitor{false};
+    monitor.SetStopCalculating(true);
+    reject(&team, true);
+    monitor.ResetStopCalculating();
+    CheckInterpolationTeam(disk, observations, target, out, error, team);
+}
+
+TEST(AdaptiveReturnMap_InterpolationWide)
+{
+    // Use the full View 32 working precision and the endpoint's guard limb.
+    // Odd denominators fill the mantissas so the products and divisions
+    // exercise MPIR's wide arithmetic without generating a deep orbit.
+    constexpr uint32_t bits = 811'520;
+    constexpr uint32_t width = bits + GMP_NUMB_BITS;
+    constexpr size_t count = RefOrbitSparseReturns::MaxNodes + 1;
+    MPIRPrecision precision{width};
+    // Install the production allocator as well as binding caller TLS. The
+    // worker scratch must disappear before its arena is rebound for the
+    // next evaluation, while the caller's sums and slots remain valid.
+    MPIRBoundedAllocator allocator;
+    allocator.InitScopedAllocators();
+    MpirTlsScope tls(MpirTlsScope::Mode::Bounded);
+    Platform::TaskWorkers team;
+    RefOrbitInterpolationDisk disk{-3, ReturnMapStepNoise(bits)};
+    ASSERT_TRUE(disk.Advance(ReturnMapErrorBound::PowerOfTwo(-2)));
+    std::array<std::optional<ScopedMpirComplex>, count> nodes, values;
+    std::array<RefOrbitReturnObservation, count> observations{};
+    ScopedMpirComplex target(width), out(width), scratch(width);
+    const auto setNode = [](ScopedMpirComplex &node, uint32_t i) {
+        mpf_set_ui(node.Real(), 1);
+        mpf_set_ui(node.Imag(), 1);
+        mpf_div_ui(node.Real(), node.Real(), 2 * i + 1);
+        mpf_div_ui(node.Imag(), node.Imag(), 4 * i + 3);
+        mpf_div_2exp(node.Real(), node.Real(), 100'000);
+        mpf_div_2exp(node.Imag(), node.Imag(), 100'001);
+    };
+    setNode(target, count);
+    for (uint32_t i = 0; i < count; ++i) {
+        auto &node = nodes[i].emplace(width);
+        auto &value = values[i].emplace(width);
+        if (i)
+            setNode(node, i);
+        // Sample F_2(t) = (i/4 + t)^2 + i/4 at the stored dyadics.
+        mpf_set_d(scratch.Real(), 0.25);
+        mpf_add(value.Imag(), node.Imag(), scratch.Real());
+        mpf_mul(value.Real(), node.Real(), node.Real());
+        mpf_mul(scratch.Imag(), value.Imag(), value.Imag());
+        mpf_sub(value.Real(), value.Real(), scratch.Imag());
+        mpf_mul(value.Imag(), value.Imag(), node.Real());
+        mpf_mul_2exp(value.Imag(), value.Imag(), 1);
+        mpf_add(value.Imag(), value.Imag(), scratch.Real());
+        observations[i] = {&node, &value, ReturnMapStepNoise(bits)};
+    }
+    ReturnMapErrorBound error;
+    for (const auto used : {3u, 6u, 9u}) {
+        CheckInterpolationTeam(disk, {observations.data(), used}, target, out, error, team);
+        ASSERT_TRUE(error.IsFinite());
+    }
+}
+
+TEST(AdaptiveReturnMap_InterpolationWorkerHandoff)
+{
+    // Exercise the actual MT3 lease. Synthetic sparse observations force
+    // a two-term evaluation between ordinary CPU steps two and three.
+    constexpr uint32_t bits = 512;
+    constexpr auto length = RefOrbitSparseReturns::MinimumLength;
+    MPIRPrecision precision{bits};
+    Platform::TaskWorkers team;
+    ScopedMpirComplex c(bits), point(bits);
+    mpf_set_d(c.Real(), 0.125);
+    mpf_set_d(c.Imag(), 0.125);
+    RefOrbitProjectionPrefix prefix;
+    RefOrbitReturnMapStats prefixStats;
+    for (size_t j = 0; j < length; ++j)
+        prefix.Append({1.0, 1.0, -1, -42}, ReturnMapErrorBound::PowerOfTwo(0), prefixStats);
+    const auto test = [&](RefOrbitBackend backend,
+                          ScopedMpirComplex &endpoint,
+                          ReturnMapErrorBound &radius) {
+        const RefOrbitDecision decision{backend, bits, backend, std::nullopt};
+        RefOrbitReturnMapStats stats;
+        RefOrbitAdaptiveTrajectory trajectory(
+            c.Real(), c.Imag(), 4 * length, bits, bits, bits, decision, &team, stats);
+        RefOrbitSparseReturns returns(bits, bits, RefOrbitSampleFormat::Hdr64, stats, &trajectory);
+        // On the synthetic prefix |2Z| is approximately one. These three
+        // distinct inputs need two nonzero nodes at the selected budget.
+        for (int i = 1; i <= 3; ++i) {
+            mpf_set_d(point.Real(), i * 0x1p-135);
+            mpf_set_d(point.Imag(), i * 0x1p-136);
+            returns.Record(i * length, point, {}, i == 1 ? std::optional<int64_t>{0} : std::nullopt);
+        }
+        RefOrbitPrecisionHints hints(bits);
+        ScopedMpirComplex row(bits);
+        const auto ordinary = [&](uint64_t index) {
+            ReturnMapErrorBound x, y, error;
+            ASSERT_TRUE(trajectory.Prepare(index, bits, nullptr, row));
+            ASSERT_TRUE(trajectory.Read(index, row, x, y, error));
+            trajectory.Accept(index, ReturnMapMagnitude(row), hints);
+        };
+        ordinary(1);
+        ordinary(2);
+        bool cancelled = false;
+        ASSERT_EQ(
+            returns.Prepare(3 * length, length, prefix, ReturnMapErrorBound::PowerOfTwo(0), cancelled),
+            0u);
+        ASSERT_EQ(stats.InterpolationEvaluations, 0u);
+        ASSERT_EQ(
+            returns.Prepare(3 * length, length, prefix, ReturnMapErrorBound::PowerOfTwo(100), cancelled),
+            length);
+        ASSERT_FALSE(cancelled);
+        ASSERT_EQ(stats.InterpolationEvaluations, 1u);
+        const auto threaded =
+            backend == RefOrbitBackend::AdaptiveCpuMT3 && Platform::LogicalProcessorCount() > 1;
+        ASSERT_EQ(stats.MaxInterpolationThreads, threaded ? 2u : 1u);
+        ASSERT_EQ(stats.Parallel, threaded);
+        endpoint.Set(returns.Endpoint());
+        radius = returns.EndpointError();
+
+        // The candidate is still private. Resuming the ordinary cursor
+        // must reacquire the square jobs and advance the untouched Z2.
+        ordinary(3);
+        trajectory.Drain();
+        ASSERT_EQ(mpf_cmp_d(row.Real(), 119.0 / 1024), 0);
+        ASSERT_EQ(mpf_cmp_d(row.Imag(), 21.0 / 128), 0);
+    };
+    ScopedMpirComplex serial(bits + GMP_NUMB_BITS), threaded(bits + GMP_NUMB_BITS);
+    ReturnMapErrorBound a, b;
+    test(RefOrbitBackend::AdaptiveCpuST, serial, a);
+    test(RefOrbitBackend::AdaptiveCpuMT3, threaded, b);
+    CheckInterpolationWords(serial, threaded, a, b);
+}
+
+TEST(AdaptiveReturnMap_InterpolationPreflight)
+{
+    // Exercise the rejection paths without a GPU. Identical tiny inputs
+    // cannot determine a divided difference, even when every word of the
+    // synthetic prefix has ample margin. No trial may extend that prefix.
+    constexpr auto length = RefOrbitSparseReturns::MinimumLength;
+    constexpr uint32_t bits = 512;
+    constexpr auto format = RefOrbitSampleFormat::Hdr64;
+    MPIRPrecision precision{bits};
+    ScopedMpirComplex point(bits);
+    mpf_set_d(point.Real(), 0x1p-200);
+    mpf_set_d(point.Imag(), -0x1p-201);
+    const auto gain = ReturnMapErrorBound::PowerOfTwo(0);
+    RefOrbitProjectionPrefix prefix;
+    RefOrbitReturnMapStats stats;
+    for (size_t j = 0; j < length; ++j)
+        prefix.Append({0.125, 0.125, 0, 0}, gain, stats);
+    const auto populate = [&](RefOrbitSparseReturns &returns) {
+        returns.Record(length, point, {}, 0);
+        returns.Record(2 * length, point, {}, std::nullopt);
+    };
+
+    RefOrbitSparseReturns trial(bits, bits, format, stats, nullptr);
+    populate(trial);
+    ASSERT_EQ(stats.SparseAnchors, 2u);
+    bool cancelled = false;
+    ASSERT_EQ(trial.Prepare(2 * length, length - 1, prefix, gain, cancelled), 0u);
+    ASSERT_EQ(stats.InterpolationAttempts, 0u);
+    ASSERT_EQ(trial.Prepare(2 * length, length, prefix, gain, cancelled), 0u);
+    ASSERT_FALSE(cancelled);
+    ASSERT_EQ(stats.InterpolationRejected, 1u);
+    ASSERT_EQ(stats.InterpolationBlocks, 0u);
+    ASSERT_EQ(prefix.Size(), length);
+
+    // An ordinary gate can pass yet lack the additional 1/32 spacing
+    // required for an interior. A length containing this row is ineligible.
+    RefOrbitReturnMapStats tightStats;
+    RefOrbitSparseReturns tight(bits, bits, format, tightStats, nullptr);
+    ScopedMpirComplex edge(bits);
+    mpf_set_ui(edge.Real(), 1);
+    mpf_set_ui(edge.Imag(), 1);
+    const auto radius = ReturnMapErrorBound::FromProjection(HDRFloat<double>{-53, 63.0 / 64.0});
+    RefOrbitSampleEnvelope gate;
+    ASSERT_TRUE(gate.Accept(edge.Real(), format, radius, tightStats));
+    tight.CheckMargin(1, edge, radius, {}, {1.0, 1.0, 0, 0});
+    populate(tight);
+    ASSERT_EQ(tightStats.SparseAnchors, 0u);
+
+    // Stop while scanning the prefix, before an endpoint can be installed.
+    RefOrbitReturnMapStats stoppedStats;
+    RefOrbitSparseReturns stopped(bits, bits, format, stoppedStats, nullptr);
+    populate(stopped);
+    AbortMonitor monitor{false};
+    monitor.SetStopCalculating(true);
+    const auto result = stopped.Prepare(2 * length, length, prefix, gain, cancelled);
+    monitor.ResetStopCalculating();
+    ASSERT_EQ(result, 0u);
+    ASSERT_TRUE(cancelled);
+    ASSERT_EQ(stoppedStats.InterpolationBlocks, 0u);
+    ASSERT_EQ(prefix.Size(), length);
+}
+
+TEST(AdaptiveReturnMap_FrozenPrefix)
+{
+    // A run ends before its own anchor. A differing deep word may
+    // immediately start another run, even at equal numerical value
+    // with different stored HDR words.
+    constexpr size_t anchor = MinimumReturnMapBlock;
+    const auto far = ReturnMapErrorBound::PowerOfTwo(0);
+    const auto nearOrigin = ReturnMapErrorBound::PowerOfTwo(-MinimumReturnMapDepth - 1);
+    const RefOrbitSampleWords word{0.75, -0.625, 0, 0};
+    const RefOrbitSampleWords deep{0.75, -0.625, -100, -100};
+    const RefOrbitSampleWords scaled{1.5, -1.25, -101, -101};
+    RefOrbitProjectionPrefix prefix;
+    RefOrbitReturnMapStats stats;
+    for (size_t j = 1; j < anchor; ++j)
+        ASSERT_FALSE(prefix.Append(j == 1 ? deep : word, j == 1 ? nearOrigin : far, stats));
+    ASSERT_FALSE(prefix.Append(deep, nearOrigin, stats));
+    ASSERT_TRUE(prefix.Active());
+    ASSERT_FALSE(prefix.Append(scaled, nearOrigin, stats));
+    ASSERT_TRUE(prefix.Active());
+    // The first predicted sample has 2|Z| just below 2^-99.
+    // Keep two 64-bit limbs, respecting both the horizon and grid.
+    ASSERT_EQ(prefix.GuardReduction(512, 1024, 0), 512u);
+    ASSERT_EQ(prefix.GuardReduction(512, 1024, 1), 640u);
+    ASSERT_EQ(prefix.GuardReduction(512, 576, 1), 576u);
+    ASSERT_EQ(prefix.GuardReduction(1024, 512, 1), 1024u);
+    for (size_t j = 0; j < anchor; ++j) {
+        const auto expected = prefix.Get(j);
+        const auto source = prefix.Append(expected, j && j + 1 < anchor ? far : nearOrigin, stats);
+        ASSERT_TRUE(source.has_value());
+        ASSERT_EQ(*source, j);
+    }
+    ASSERT_EQ(stats.PrefixRuns, 1u);
+    ASSERT_EQ(stats.LongestPrefix, anchor);
+    ASSERT_EQ(stats.LongestPrefixStart, anchor + 1);
+    // The last deep match is a new anchor, so the next source is row
+    // zero, not the preceding run's anchor.
+    ASSERT_TRUE(prefix.Active());
+    ASSERT_TRUE(prefix.Expected() == deep);
+    const auto source = prefix.Append(deep, nearOrigin, stats);
+    ASSERT_TRUE(source.has_value());
+    ASSERT_EQ(*source, 0u);
+    ASSERT_EQ(stats.PrefixRuns, 2u);
+}
+
+// Exercise the host side of both GPU capture layouts on CPU-only hosts.
+// Only the two leading limbs are used. Supply extra low words to catch
+// addressing bugs and a nonzero row to check the batch stride.
+class PrefixCapture {
+public:
+    void
+    Set(mpf_srcptr x, mpf_srcptr y)
+    {
+        const auto store = [&](size_t component, mpf_srcptr value) {
+            const auto leading = RefOrbitPublication::ReadLeadingBits(value);
+            SetComponent(component, leading.Window, leading.Exponent, mpf_sgn(value) < 0);
+        };
+        store(0, x);
+        store(1, y);
+    }
+
+    void
+    Set(const RefOrbitSampleWords &word)
+    {
+        const auto store = [&](size_t component, double mantissa, int32_t scale) {
+            int exponent;
+            const auto magnitude = std::frexp(std::abs(mantissa), &exponent);
+            SetComponent(component,
+                         static_cast<uint64_t>(std::ldexp(magnitude, 64)),
+                         int64_t(exponent) + scale,
+                         std::signbit(mantissa));
+        };
+        store(0, word.X, word.Ex);
+        store(1, word.Y, word.Ey);
+    }
+
+    void
+    SetComponent(size_t component, uint64_t leading, int64_t exponent, bool negative)
+    {
+        auto *row = m_Window.Row(1);
+        row[component] = static_cast<uint32_t>(2 * exponent + int64_t(negative));
+        auto *top = row + (component + 1) * m_Window.Words;
+        top[0] = static_cast<uint32_t>(leading);
+        top[1] = static_cast<uint32_t>(leading >> 32);
+    }
+
+    bool
+    Check(RefOrbitSampleFormat format,
+          const RefOrbitSampleWords &word,
+          ReturnMapErrorBound error,
+          ReturnMapErrorBound &z)
+    {
+        return RefOrbitProjectionPrefix::Check(m_Window, 1, format, word, error, z);
+    }
+
+private:
+    static constexpr uint32_t width = 4;
+    std::array<uint32_t, 4 * (width + 1)> m_Storage{};
+    HpShark::CaptureWindow m_Window{m_Storage.data(), width};
+};
+
+TEST(AdaptiveReturnMap_PrefixCaptureBoundaries)
+{
+    PrefixCapture capture;
+    ReturnMapErrorBound z;
+    for (const auto format : {RefOrbitSampleFormat::Hdr32,
+                              RefOrbitSampleFormat::Hdr64,
+                              RefOrbitSampleFormat::Native32,
+                              RefOrbitSampleFormat::Native64}) {
+        const bool single =
+            format == RefOrbitSampleFormat::Native32 || format == RefOrbitSampleFormat::Hdr32;
+        const bool hdr = format == RefOrbitSampleFormat::Hdr32 || format == RefOrbitSampleFormat::Hdr64;
+        const int scale = hdr ? -100'000 : 0;
+        const int digits = single ? 24 : 53;
+        const RefOrbitSampleWords pair{0.75, -0.625, scale, scale};
+        capture.Set(pair);
+        ASSERT_TRUE(capture.Check(format, pair, {}, z));
+        ASSERT_TRUE(ReturnMapErrorBound::Less(ReturnMapErrorBound::PowerOfTwo(scale - 1), z));
+        ASSERT_TRUE(ReturnMapErrorBound::Less(z, ReturnMapErrorBound::PowerOfTwo(scale)));
+        const auto tooWide = ReturnMapErrorBound::PowerOfTwo(scale - digits - 3);
+        ASSERT_FALSE(capture.Check(format, pair, tooWide, z));
+        ASSERT_TRUE(capture.Check(format, pair, ReturnMapErrorBound::PowerOfTwo(scale - digits - 4), z));
+
+        auto wrong = pair;
+        wrong.Y = -wrong.Y;
+        ASSERT_FALSE(capture.Check(format, wrong, {}, z));
+        wrong = pair;
+        ++wrong.Ex;
+        ASSERT_FALSE(capture.Check(format, wrong, {}, z));
+
+        // Do not rely on a rounded-to-even tie, a smaller neighboring
+        // binade, or an uninitialized/zero stop marker from either kernel.
+        constexpr uint64_t base = uint64_t{3} << 62;
+        const uint64_t half = uint64_t{1} << (63 - digits);
+        capture.SetComponent(0, base + half, scale, false);
+        ASSERT_FALSE(capture.Check(format, pair, {}, z));
+        capture.SetComponent(0, base - half, scale, false);
+        ASSERT_FALSE(capture.Check(format, pair, {}, z));
+        capture.SetComponent(0, base + half / 2, scale, false);
+        ASSERT_TRUE(capture.Check(format, pair, {}, z));
+        capture.SetComponent(0, 0, scale, false);
+        ASSERT_FALSE(capture.Check(format, pair, {}, z));
+        wrong = pair;
+        wrong.X = 0.5;
+        capture.Set(wrong);
+        ASSERT_FALSE(capture.Check(format, wrong, {}, z));
+    }
+}
+
+// Use an independent finite MPIR orbit as a source for the window reader.
+// The test never uploads data to the device. It checks each accepted word
+// against the unrounded coordinate as well as its actual published bits.
+template <class T>
+void
+CheckView32Windows(const HighPrecision &cx, const HighPrecision &cy, uint64_t count)
+{
+    constexpr bool single = std::is_same_v<T, HDRFloat<float>>;
+    constexpr auto format = single ? RefOrbitSampleFormat::Hdr32 : RefOrbitSampleFormat::Hdr64;
+    RefOrbitProjectionPrefix prefix;
+    RefOrbitReturnMapStats stats;
+    PrefixCapture capture;
+    SpacingOracle oracle;
+    const auto bits = static_cast<uint32_t>(cx.precisionInBits());
+    RefOrbitPrecisionHints hints{bits};
+    uint32_t proposal{}, guarded{};
+    HighPrecision x{cx}, y{cy}, sum, diff, next;
+    for (uint64_t i = 1; i <= count; ++i) {
+        const auto word = RefOrbitSampleWords::Capture(ProjectRefOrbitSample<T>(x.backend()).Published,
+                                                       ProjectRefOrbitSample<T>(y.backend()).Published);
+        auto z = ReturnMapMagnitude(x.backend(), y.backend());
+        const auto exactZ = z;
+        capture.Set(x.backend(), y.backend());
+        if (prefix.Active() && capture.Check(format, prefix.Expected(), {}, z)) {
+            ++stats.PrefixFast;
+            ASSERT_TRUE(prefix.Expected() == word);
+            ASSERT_TRUE(oracle.Within(x.backend(), word.X, word.Ex, single ? 24 : 53));
+            ASSERT_TRUE(oracle.Within(y.backend(), word.Y, word.Ey, single ? 24 : 53));
+            ASSERT_FALSE(ReturnMapErrorBound::Less(z, exactZ));
+        } else {
+            z = exactZ;
+        }
+        const auto offset = prefix.Append(word, z, stats);
+        if (offset) {
+            ASSERT_TRUE(*offset < i - 1);
+            ASSERT_TRUE(prefix.Get(*offset) == word);
+        }
+        // At a hypothetical downshift after the first batch, the
+        // predicted Z_1901 contraction is just ahead. Verify against
+        // subsequent *actual* MPIR samples, independently of the GPU.
+        hints.Observe(exactZ);
+        constexpr size_t anchor = 17'726;
+        if (i == anchor + RefOrbitCaptureBatchSize) {
+            proposal = hints.NextBits(i);
+            guarded = prefix.GuardReduction(proposal, bits, count - i);
+            ASSERT_TRUE(guarded > proposal);
+            ASSERT_TRUE(guarded <= bits);
+        }
+        if (i == anchor + 1'901) {
+            ASSERT_TRUE(proposal < hints.NextBits(i));
+            ASSERT_TRUE(guarded >= hints.NextBits(i));
+        }
+        // The earlier 8,861-step return breaks at the smaller 1,901
+        // endpoint. A later 17,726-step return can go much further.
+        if (i == 8'861 + 1'901 || i == 17'726 + 8'861)
+            ASSERT_FALSE(offset.has_value());
+        mpf_mul_2exp(sum.backend(), x.backend(), 1);
+        mpf_mul(next.backend(), sum.backend(), y.backend());
+        mpf_add(next.backend(), next.backend(), cy.backend());
+        mpf_add(sum.backend(), x.backend(), y.backend());
+        mpf_sub(diff.backend(), x.backend(), y.backend());
+        mpf_mul(x.backend(), sum.backend(), diff.backend());
+        mpf_add(x.backend(), x.backend(), cx.backend());
+        mpf_swap(y.backend(), next.backend());
+    }
+    Log::LogLine(__FILE__, __LINE__)
+        << "View 32 MPIR windows HDR" << (single ? 32 : 64) << " samples=" << count
+        << " matched=" << stats.PrefixSamples << " fast=" << stats.PrefixFast
+        << " longest=" << stats.LongestPrefix << " after=" << stats.LongestPrefixStart
+        << " proposed_bits=" << proposal << " guarded_bits=" << guarded;
+    ASSERT_TRUE(stats.PrefixRuns > 1);
+    ASSERT_EQ(stats.LongestPrefixStart, 17'726u);
+    ASSERT_EQ(stats.LongestPrefix, 8'860u);
+    ASSERT_TRUE(stats.PrefixFast > 20'000);
+    ASSERT_TRUE(stats.PrefixFast <= stats.PrefixSamples);
+    ASSERT_EQ(prefix.Bytes(), count * sizeof(RefOrbitSampleWords));
+}
+
+// A local Imagina reference is optional. Its rounded samples exercise
+// long-distance addressing, mismatches and the capture reader, not the
+// accuracy of the original high-precision generator. The independent MPIR
+// checks above cover arithmetic, including the actual unrounded input.
+void
+CheckView32Trace(const std::filesystem::path &path)
+{
+    RenderTests::ScopedDirectory directory{"AdaptiveReturnMap_View32Trace"};
+    MPIRPrecision precision{256};
+    Fractal camera{32, 24, nullptr, false, UINT64_MAX, true, GpuMode::Disabled};
+    camera.GetRenderPool()->Drain();
+    camera.SetOrbitStorage(RefOrbitStorageOptions{});
+    RefOrbitCalc cache{camera, UINT64_MAX};
+    cache.SetOptions(AddPointOptions::EnableWithoutSave);
+    RecommendedSettings settings;
+    const auto *base = cache.LoadOrbit(ImaginaSettings::UseSaved,
+                                       CompressToDisk::MaxCompressionImagina,
+                                       camera.GetRenderAlgorithm(),
+                                       path.wstring(),
+                                       &settings);
+    const auto check = [&]<class I>() {
+        const auto *orbit = cache.GetLast<I, HDRFloat<double>, PerturbExtras::Disable>();
+        ASSERT_TRUE(orbit && base == orbit);
+        constexpr size_t period = 22'680'804;
+        ASSERT_EQ(orbit->GetCountOrbitEntries(), period + 1);
+        const auto *data = orbit->GetOrbitData();
+        ASSERT_TRUE(data);
+        PrefixCapture capture;
+        RefOrbitProjectionPrefix prefix;
+        RefOrbitReturnMapStats stats;
+        uint64_t originalMatches{};
+        for (size_t i = 1; i <= period; ++i) {
+            // Imagina's corrected sum can have an unreduced mantissa.
+            // Feed that value to the capture as stored. For the independent
+            // publication oracle use the [1,2) layout of HDR64 produced
+            // by ProjectRefOrbitSample, preserving every significand bit.
+            const auto raw = RefOrbitSampleWords::Capture(data[i].x, data[i].y);
+            capture.Set(raw);
+            auto x = data[i].x;
+            auto y = data[i].y;
+            HdrReduce(x);
+            HdrReduce(y);
+            const auto sample = RefOrbitSampleWords::Capture(x, y);
+            ReturnMapErrorBound z;
+            if (prefix.Active() &&
+                capture.Check(RefOrbitSampleFormat::Hdr64, prefix.Expected(), {}, z)) {
+                ASSERT_TRUE(prefix.Expected() == sample);
+                ++stats.PrefixFast;
+            } else {
+                // The fixture contains full dyadics, so an upward power
+                // of two per coordinate suffices to propose a new return.
+                const auto component = [](double value, int32_t scale) {
+                    int exponent;
+                    std::frexp(value, &exponent);
+                    return ReturnMapErrorBound::PowerOfTwo(int64_t(scale) + exponent);
+                };
+                z = ReturnMapErrorBound::Norm(component(sample.X, sample.Ex),
+                                              component(sample.Y, sample.Ey));
+            }
+            const auto source = prefix.Append(sample, z, stats);
+            if (source) {
+                ASSERT_TRUE(*source < i - 1);
+                ASSERT_TRUE(prefix.Get(*source) == sample);
+                const auto &old = data[*source + 1];
+                originalMatches += raw == RefOrbitSampleWords::Capture(old.x, old.y);
+            }
+        }
+        Log::LogLine(__FILE__, __LINE__)
+            << "View 32 Imagina HDR double replay, samples=" << period << " runs=" << stats.PrefixRuns
+            << " matched=" << stats.PrefixSamples << " fast=" << stats.PrefixFast
+            << " original_words=" << originalMatches << " longest=" << stats.LongestPrefix
+            << " after=" << stats.LongestPrefixStart;
+        ASSERT_TRUE(originalMatches <= stats.PrefixSamples);
+        ASSERT_TRUE(stats.PrefixSamples > period / 2);
+        ASSERT_TRUE(stats.PrefixFast > period / 2);
+        ASSERT_TRUE(stats.LongestPrefix > 1'000'000);
+        ASSERT_TRUE(stats.LongestPrefixStart > 1'000'000);
+    };
+    if (settings.GetIterType() == IterTypeEnum::Bits64)
+        check.template operator()<uint64_t>();
+    else
+        check.template operator()<uint32_t>();
+}
+
+TEST(AdaptiveReturnMap_View32Prefix)
+{
+    constexpr uint64_t count = 26'600;
+    constexpr mp_bitcnt_t bits = 12'224;
+    MPIRPrecision precision{bits};
+    const auto [cx, cy] = ReturnCenter(32, bits, count);
+    CheckView32Windows<HDRFloat<float>>(cx, cy, count);
+    CheckView32Windows<HDRFloat<double>>(cx, cy, count);
+    if (const auto trace = Platform::EnvironmentVariable("FS_RETURN_MAP_VIEW32_TRACE"))
+        CheckView32Trace(std::filesystem::absolute(*trace));
+}
+
+TEST(AdaptiveReturnMap_View32ShorterFit)
+{
+    // This subproblem still has enough precision to follow the 17,726
+    // near return to its first new endpoint, but fits entirely on the CPU.
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    constexpr uint64_t count = 26'600;
+    const auto run = []<class T>() {
+        const auto stats = CompareReturns<T>(32, 12'224, count, nullptr, backend);
+        ASSERT_EQ(stats.GpuSamples, 0u);
+        ASSERT_TRUE(stats.ShorterFits > 0);
+        ASSERT_EQ(stats.Block, 8'861u);
+        ASSERT_TRUE(stats.Endpoints > 0);
+        ASSERT_TRUE(stats.Repeated >= 8'860u);
+    };
+    run.template operator()<HDRFloat<float>>();
+    run.template operator()<HDRFloat<double>>();
+}
+
+// A return can round correctly today while losing thousands of *relative*
+// bits at the next close approach to zero. Force each degree through the
+// actual polynomial evaluator, independent of the scheduler's proposals.
+// The oracle advances once in ST order. Only projected prefix rows and
+// three endpoint continuations survive, never a full array of MPIR states.
+void
+CheckView32DelayedFailure(uint32_t bits)
+{
+    constexpr uint64_t start = 17'726;
+    constexpr uint64_t length = 8'861;
+    constexpr uint64_t endpoint = start + length;
+    constexpr uint64_t last = 2 * start;
+    constexpr auto format = RefOrbitSampleFormat::Hdr64;
+    const auto noise = ReturnMapStepNoise(bits);
+    MPIRPrecision precision{bits};
+    const auto [cx, cy] = ReturnCenter(32, bits, last);
+    ScopedMpirComplex direct(bits), base(bits), seed(bits), fitted(bits), delta(bits), scratch(bits);
+    ReturnMapScratchRows<RefOrbitSampleWords> prefix;
+    RefOrbitSampleEnvelope gate;
+    RefOrbitReturnMapStats stats;
+    const auto word = [](const ScopedMpirComplex &z) {
+        return RefOrbitSampleWords::Capture(ProjectRefOrbitSample<HDRFloat<double>>(z.Real()).Published,
+                                            ProjectRefOrbitSample<HDRFloat<double>>(z.Imag()).Published);
+    };
+    const auto advance = [&](ScopedMpirComplex &z) {
+        mpf_mul_2exp(scratch.Real(), z.Real(), 1);
+        mpf_mul(scratch.Imag(), scratch.Real(), z.Imag());
+        mpf_add(scratch.Imag(), scratch.Imag(), cy.backend());
+        mpf_add(scratch.Real(), z.Real(), z.Imag());
+        mpf_sub(z.Imag(), z.Real(), z.Imag());
+        mpf_mul(z.Real(), scratch.Real(), z.Imag());
+        mpf_add(z.Real(), z.Real(), cx.backend());
+        mpf_swap(z.Imag(), scratch.Imag());
+    };
+
+    struct Trial {
+        RefOrbitReturnPolynomial Map;
+        ScopedMpirComplex State;
+        ReturnMapErrorBound Radius;
+        uint64_t FirstMismatch{};
+        uint64_t FirstRejected{};
+        double EndpointLogError{};
+    };
+    const auto trial = [&](size_t terms) {
+        RefOrbitFitPlan plan;
+        plan.Length = length;
+        plan.Terms = terms;
+        plan.FullWidth = true;
+        // The squared displacement suppresses each successive power by
+        // about 2,248 bits. Keep more than three terms' worth of precision
+        // so the discarded powers dominate coefficient rounding.
+        plan.Bits.fill(RoundToMpirLimbBits(9'500));
+        // log2 |Z_start| is about -3530.25. Check membership in Step().
+        plan.Domain = ReturnMapErrorBound::PowerOfTwo(-3'530);
+        return Trial{RefOrbitReturnPolynomial{plan, noise}, ScopedMpirComplex{bits}, {}};
+    };
+    std::array<Trial, 3> trials{trial(1), trial(2), trial(3)};
+    for (uint64_t i = 1; i <= last; ++i) {
+        advance(direct);
+        if (i < length) {
+            prefix.Append(word(direct));
+            for (auto &probe : trials) {
+                // Variation prepares the old coefficient norms for Advance.
+                probe.Map.Variation();
+                ASSERT_TRUE(probe.Map.Advance(direct, {}, nullptr));
+            }
+        } else if (i == length)
+            base.Set(direct);
+        else if (i == start)
+            seed.Set(direct);
+        else if (i > start && i < endpoint)
+            ASSERT_TRUE(prefix.Get(i - start - 1) == word(direct));
+        if (i < endpoint)
+            continue;
+
+        const auto expected = word(direct);
+        if (i == endpoint)
+            ASSERT_FALSE(expected == word(base));
+        for (auto &probe : trials) {
+            auto &z = probe.State;
+            if (i == endpoint) {
+                ASSERT_TRUE(probe.Map.Step(base, {}, seed, {}, fitted, probe.Radius));
+                // Copy into the original grid. Widening does not reset the error.
+                mpf_set(z.Real(), fitted.Real());
+                mpf_set(z.Imag(), fitted.Imag());
+            } else {
+                const auto factor = ReturnMapErrorBound::Add(
+                    ReturnMapErrorBound::Twice(ReturnMapMagnitude(z)), probe.Radius);
+                probe.Radius =
+                    ReturnMapErrorBound::Add(ReturnMapErrorBound::Multiply(factor, probe.Radius), noise);
+                advance(z);
+            }
+            if (!probe.FirstMismatch && !(word(z) == expected))
+                probe.FirstMismatch = i;
+            if (!probe.FirstRejected && (!gate.Accept(z.Real(), format, probe.Radius, stats) ||
+                                         !gate.Accept(z.Imag(), format, probe.Radius, stats)))
+                probe.FirstRejected = i;
+            if (i != endpoint && i != last)
+                continue;
+            mpf_sub(delta.Real(), z.Real(), direct.Real());
+            mpf_sub(delta.Imag(), z.Imag(), direct.Imag());
+            ASSERT_TRUE(ReturnMapErrorBound::Less(ReturnMapMagnitude(delta), probe.Radius));
+            const double relative = ReturnMapMagnitude(delta).Log2() - ReturnMapMagnitude(direct).Log2();
+            if (i == endpoint) {
+                ASSERT_TRUE(relative < -2'000);
+                ASSERT_EQ(probe.FirstRejected, 0u);
+                probe.EndpointLogError = relative;
+                continue;
+            }
+
+            const auto degree = probe.Map.Plan().Terms;
+            Log::LogLine(__FILE__, __LINE__)
+                << "View 32 delayed return bits=" << bits << " terms=" << degree << " log2_relative_at_"
+                << endpoint << "=" << probe.EndpointLogError << " log2_relative_at_" << last << "="
+                << relative << " log2_absolute_at_" << last << "=" << ReturnMapMagnitude(delta).Log2()
+                << " first_mismatch=" << probe.FirstMismatch
+                << " first_rejected=" << probe.FirstRejected;
+            // The short fit may be refused conservatively. It must never
+            // certify the later gross error. The cubic still has ample room.
+            ASSERT_TRUE(std::abs(relative - probe.EndpointLogError - 5'804) < 2);
+            if (degree < 3) {
+                ASSERT_EQ(probe.FirstMismatch, last);
+                ASSERT_TRUE(probe.FirstRejected > endpoint && probe.FirstRejected <= last);
+                ASSERT_TRUE(relative > 1'000);
+            } else {
+                ASSERT_EQ(probe.FirstMismatch, 0u);
+                ASSERT_EQ(probe.FirstRejected, 0u);
+                ASSERT_TRUE(relative < -900);
+            }
+        }
+    }
+}
+
+TEST(AdaptiveReturnMap_View32DelayedFailure)
+{
+    CheckView32DelayedFailure(22'016);
+    CheckView32DelayedFailure(32'768);
+}
+
+namespace {
+
+template <class T, class SubType>
+RefOrbitReturnMapStats
+CompareRestart(Fractal &camera,
+               RefOrbitBackend adaptive,
+               const HighPrecision &cx,
+               const HighPrecision &cy,
+               uint32_t bits,
+               uint32_t limit,
+               uint64_t failure,
+               RefOrbitBackend expected,
+               RefOrbitStorageMode storage)
+{
+    constexpr auto extras = PerturbExtras::Disable;
+    camera.SetIterType(IterTypeEnum::Bits32);
+    camera.SetNumIterations<uint32_t>(limit);
+    camera.SetOrbitStorage({storage});
+    RefOrbitCalc calculator{camera, UINT64_MAX};
+    calculator.SetOptions(AddPointOptions::DontSave);
+    calculator.SetReferencePrecisionOverride(bits);
+    const auto build = [&](RefOrbitBackend backend) {
+        calculator.SetPerturbationAlg(backend);
+        calculator.ResetGuess(cx, cy);
+        calculator.AddPerturbationReferencePoint<uint32_t,
+                                                 T,
+                                                 SubType,
+                                                 extras,
+                                                 RefOrbitCalc::BenchmarkMode::Disable>(camera.GetPtz());
+        const auto *result = calculator.GetLast<uint32_t, T, extras>();
+        ASSERT_TRUE(result != nullptr);
+        const auto &key = result->GetReferencePrecisionKey();
+        ASSERT_TRUE(key.Backend == backend);
+        ASSERT_TRUE(key.Generator == expected);
+        ASSERT_EQ(key.RequestedBits, bits);
+        ASSERT_TRUE(result->GetOrbitStorage().Method == storage);
+        ASSERT_TRUE(key.ReturnMap.has_value() == (backend == adaptive));
+        RefOrbitStorageReader reader{*result};
+        std::vector<RefOrbitSampleWords> words;
+        for (size_t i = 0; i < result->GetCountOrbitEntries(); ++i) {
+            T x, y;
+            result->GetComplex(reader, i, x, y);
+            words.push_back(RefOrbitSampleWords::Capture(x, y));
+        }
+        return std::pair{result->GetPeriodMaybeZero(), words};
+    };
+    const auto ordinary = build(expected);
+    ASSERT_TRUE(ordinary.second.size() > failure);
+    ASSERT_TRUE(ordinary == build(adaptive));
+    const auto *replacement = calculator.GetLast<uint32_t, T, extras>();
+    const auto &stats = *replacement->GetReferencePrecisionKey().ReturnMap;
+    ASSERT_EQ(stats.FailureIndex, failure);
+    ASSERT_EQ(stats.Replayed, 0u);
+    ASSERT_EQ(stats.Direct + stats.Repeated + stats.Endpoints + stats.Tail, failure - 1);
+    return stats;
+}
+
+void
+CheckAdaptiveRestart()
+{
+    // The low-width CPU stage cannot certify this small imaginary sign.
+    // A GPU-supported writer must contain the entire ordinary replacement,
+    // while a native writer receives the complete independent ST stream.
+    MPIRPrecision precision{512};
+    Fractal camera(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Auto);
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::DontSave);
+    camera.View(28, false);
+    MPIRPrecision working{512};
+    HighPrecision x{-0.5}, y{1};
+    mpf_div_2exp(y.backend(), y.backend(), 500);
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    const auto stats = CompareRestart<HDRFloat<double>, double>(
+        camera, backend, x, y, 512, 13, 1, RefOrbitBackend::GpuDirect, RefOrbitStorageMode::LosslessFma);
+    ASSERT_EQ(stats.GpuSamples, 0u);
+    ASSERT_TRUE(std::string_view(stats.FailureBoundary) == "zero crossing");
+    CompareRestart<double, double>(camera,
+                                   backend,
+                                   x,
+                                   y,
+                                   512,
+                                   13,
+                                   1,
+                                   RefOrbitBackend::STPeriodicity,
+                                   RefOrbitStorageMode::Uncompressed);
+}
+
+void
+CheckReturnMapPixels(RefOrbitBackend experiment)
+{
+    // At the preset's full zoom a short render is uniform. At this wider
+    // scale the periodicity probe stops the reference and the pixels
+    // have distinct escape counts.
+    RenderTests::ScopedDirectory scratch{"AdaptiveReturnMap_Pixels"};
+    constexpr size_t width = 48;
+    constexpr size_t height = 32;
+    constexpr uint64_t limit = 3'200'000;
+    constexpr mp_bitcnt_t bits = 1'024;
+    MPIRPrecision precision{bits};
+    const auto [cx, cy] = ReturnCenter(15, bits, limit);
+    const PointZoomBBConverter view{
+        cx, cy, HighPrecision{"1e100"}, PointZoomBBConverter::TestMode::Enabled};
+    const auto render = [&](RenderAlgorithmEnum algorithm,
+                            RefOrbitStorageMode storage,
+                            RefOrbitBackend backend) {
+        Fractal camera{width, height, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+        camera.GetRenderPool()->Drain();
+        camera.SetResultsAutosave(AddPointOptions::DontSave);
+        camera.SetPerturbationAlg(backend);
+        camera.ResetDimensions(width, height, 1);
+        camera.SetIterType(IterTypeEnum::Bits64);
+        camera.SetOfflineView(view);
+        camera.SetNumIterations<uint64_t>(limit);
+        ASSERT_TRUE(camera.SetRenderAlgorithm(GetRenderAlgorithmTupleEntry(algorithm)));
+        camera.SetOrbitStorage({storage});
+        camera.CalcFractal(true);
+        ASSERT_EQ(camera.SaveCurrentFractal(L"retry.png", true, SaveOverwritePolicy::SkipExisting), 0);
+        camera.CleanupThreads(true);
+        ASSERT_TRUE(std::filesystem::remove("retry.png"));
+
+        camera.GetRenderPool()->Drain();
+        RefOrbitDetails details;
+        camera.GetSomeDetails(details);
+        ASSERT_TRUE(details.Generator == backend);
+        ASSERT_TRUE(details.Storage == storage);
+        ASSERT_TRUE(details.LASize > 0);
+        // Internal counts include the synthetic zero before the first sample.
+        ASSERT_EQ(details.InternalPeriodMaybeZero, View15TailProbe + 1);
+        ASSERT_EQ(details.UncompressedIters, View15TailProbe + 1);
+        if (backend == experiment) {
+            ASSERT_TRUE(details.ReturnMap.has_value());
+            ASSERT_EQ(details.ReturnMap->FailureIndex, 0u);
+            ASSERT_TRUE(details.ReturnMap->Repeated > 0);
+            ASSERT_EQ(details.ReturnMap->Replayed, 0u);
+        }
+        std::vector<uint64_t> pixels;
+        pixels.reserve(width * height);
+        for (size_t y = 0; y < height; ++y)
+            for (size_t x = 0; x < width; ++x)
+                pixels.push_back(camera.GetCurIters().GetItersArrayValSlow(x, y));
+        return pixels;
+    };
+    const auto check = [&](RenderAlgorithmEnum algorithm, RefOrbitStorageMode storage) {
+        const auto expected = render(algorithm, storage, RefOrbitBackend::STPeriodicity);
+        ASSERT_TRUE(std::ranges::any_of(expected, [&](uint64_t v) { return v != expected.front(); }));
+        // Pixel parity for this fixture is stronger than the bounded mode
+        // guarantees in general. Its one-ULP contract ends before storage.
+        ASSERT_TRUE(expected == render(algorithm, storage, experiment));
+    };
+    check(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2, RefOrbitStorageMode::Uncompressed);
+    check(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3, RefOrbitStorageMode::LosslessFmaBitmap);
+}
+
+void
+CheckAdaptiveView32Capture()
+{
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    // Cross both the break at +1,901 and the longer repeat at +8,861.
+    // Include the mismatching endpoint and ordinary rows after the break.
+    constexpr uint64_t count = 26'600;
+    const auto check = [&]<class T>(uint32_t bits, bool transform) {
+        const auto stats = CompareReturns<T>(32, bits, count, nullptr, backend);
+        ASSERT_EQ(stats.Direct, count);
+        ASSERT_EQ(stats.Transform, transform);
+        ASSERT_EQ(transform ? stats.TransformSteps : stats.DirectSteps, count);
+        ASSERT_EQ(stats.LongestPrefixStart, 17'726u);
+        ASSERT_EQ(stats.LongestPrefix, 8'860u);
+        ASSERT_TRUE(stats.PrefixFast > 20'000);
+        ASSERT_TRUE(stats.PrefixFast <= stats.PrefixSamples);
+        ASSERT_TRUE(stats.PrefixSamples <= stats.Direct);
+        ASSERT_EQ(stats.Repeated, 0u);
+        ASSERT_EQ(stats.ScratchBytes, count * sizeof(RefOrbitSampleWords));
+    };
+
+    // Stay on the same side of the product crossover even after the
+    // precision reductions. Both GPU products share the capture layout.
+    const auto run = [&]<class T>() {
+        check.template operator()<T>(32'768, false);
+        check.template operator()<T>(131'072, true);
+    };
+    run.template operator()<HDRFloat<float>>();
+    run.template operator()<HDRFloat<double>>();
+
+    // Opt in to the much larger independent ST products at the preset's
+    // actual precision. The length remains the same fixed prefix.
+    if (Platform::EnvironmentVariable("FS_RETURN_MAP_VIEW32_WIDE") == "1") {
+        MPIRPrecision precision{256};
+        const auto preset = GetViewPreset(32, count, 0, 0);
+        const PointZoomBBConverter view{
+            preset.minX, preset.minY, preset.maxX, preset.maxY, PointZoomBBConverter::TestMode::Enabled};
+        const auto bits = RoundToMpirLimbBits(static_cast<uint32_t>(Fractal::GetPrecision(view, false)));
+        check.template operator()<HDRFloat<double>>(bits, true);
+    }
+}
+
+// Exercise the actual reference builder and period detector without
+// rendering pixels or building LA tables. Full-length validation uses
+// the same disk-backed storage as an interactive reference. The complete
+// independent ST oracle is restricted to the short capture test above.
+void
+CheckAdaptiveView32Orbit()
+{
+    const bool full = Platform::EnvironmentVariable("FS_RETURN_MAP_VIEW32_FULL") == "1";
+    constexpr uint32_t period = 22'680'804;
+    // Leave room past the expected terminal probe so the iteration limit
+    // alone cannot satisfy the period assertion.
+    const uint32_t limit = full ? period + 1'024 : 26'600;
+    const uint32_t count = full ? period : limit;
+    RenderTests::ScopedDirectory scratch{"AdaptiveReturnMap_View32Orbit"};
+    MPIRPrecision precision{256};
+    Fractal camera{128, 128, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::EnableWithoutSave);
+    camera.View(32, false);
+    camera.SetIterType(IterTypeEnum::Bits32);
+    camera.SetNumIterations<uint32_t>(limit);
+    camera.SetOrbitStorage({RefOrbitStorageMode::Uncompressed});
+    RefOrbitCalc calculator{camera, UINT64_MAX};
+    calculator.SetOptions(AddPointOptions::EnableWithoutSave);
+    calculator.SetPerturbationAlg(RefOrbitBackend::AdaptiveReturnMap);
+    calculator.ResetGuess(camera.GetPtz().GetPtX(), camera.GetPtz().GetPtY());
+    calculator.AddPerturbationReferencePoint<uint32_t,
+                                             HDRFloat<double>,
+                                             double,
+                                             PerturbExtras::Disable,
+                                             RefOrbitCalc::BenchmarkMode::Disable>(camera.GetPtz());
+    const auto *result = calculator.GetLast<uint32_t, HDRFloat<double>, PerturbExtras::Disable>();
+    ASSERT_TRUE(result);
+    const auto &key = result->GetReferencePrecisionKey();
+    ASSERT_TRUE(key.Generator == RefOrbitBackend::AdaptiveReturnMap);
+    ASSERT_TRUE(key.ReturnMap.has_value());
+    const auto &stats = *key.ReturnMap;
+    ASSERT_EQ(stats.FailureIndex, 0u);
+    ASSERT_EQ(result->GetCountOrbitEntries(), count + 1);
+    ASSERT_EQ(result->GetPeriodMaybeZero(), full ? period + 1 : 0u);
+    ASSERT_EQ(stats.Direct + stats.Repeated + stats.Endpoints + stats.Tail, count);
+    ASSERT_TRUE(stats.TransformSteps > 0);
+    ASSERT_TRUE(stats.PrefixFast > stats.Direct / 2);
+    ASSERT_TRUE(stats.PrefixFast <= stats.PrefixSamples);
+    ASSERT_TRUE(stats.PrefixSamples <= stats.Direct);
+    if (full) {
+        ASSERT_TRUE(stats.InterpolationBlocks > 0);
+        ASSERT_TRUE(stats.InterpolationRows > 0);
+        ASSERT_EQ(stats.InterpolationBlocks + stats.InterpolationRejected, stats.InterpolationAttempts);
+        ASSERT_TRUE(stats.GpuSamples < count - 1);
+    }
+
+    // Validate the reported longest run from the final published words,
+    // including the exponents and the first different pair after it.
+    ASSERT_EQ(stats.LongestPrefixStart, full ? 13'610'031u : 17'726u);
+    ASSERT_EQ(stats.LongestPrefix, full ? 4'538'868u : 8'860u);
+    const auto *data = result->GetOrbitData();
+    ASSERT_TRUE(data);
+    const auto word = [&](uint64_t i) { return RefOrbitSampleWords::Capture(data[i].x, data[i].y); };
+    for (uint64_t j = 1; j <= stats.LongestPrefix; ++j)
+        ASSERT_TRUE(word(j) == word(stats.LongestPrefixStart + j));
+    const auto mismatch = stats.LongestPrefix + 1;
+    ASSERT_TRUE(stats.LongestPrefixStart + mismatch <= count);
+    ASSERT_FALSE(word(mismatch) == word(stats.LongestPrefixStart + mismatch));
+
+    if (!full)
+        return;
+
+    // An independent cold GPU reference covers the entire production
+    // trajectory, including the last resume. This is a fixture comparison,
+    // not a proof that Auto and Adaptive must round identically. Retain
+    // both file-backed orbits, with separate caches and no LA or pixels.
+    RefOrbitCalc baseline{camera, UINT64_MAX};
+    baseline.SetOptions(AddPointOptions::EnableWithoutSave);
+    baseline.SetPerturbationAlg(RefOrbitBackend::Auto);
+    baseline.ResetGuess(camera.GetPtz().GetPtX(), camera.GetPtz().GetPtY());
+    baseline.AddPerturbationReferencePoint<uint32_t,
+                                           HDRFloat<double>,
+                                           double,
+                                           PerturbExtras::Disable,
+                                           RefOrbitCalc::BenchmarkMode::Disable>(camera.GetPtz());
+    const auto *normal = baseline.GetLast<uint32_t, HDRFloat<double>, PerturbExtras::Disable>();
+    ASSERT_TRUE(normal);
+    const auto &source = normal->GetReferencePrecisionKey();
+    ASSERT_TRUE(source.Generator == RefOrbitBackend::GPU ||
+                source.Generator == RefOrbitBackend::GpuDirect);
+    ASSERT_EQ(source.WorkingBits, key.WorkingBits);
+    ASSERT_EQ(normal->GetPeriodMaybeZero(), period + 1);
+    ASSERT_EQ(normal->GetCountOrbitEntries(), count + 1);
+    const auto *expected = normal->GetOrbitData();
+    ASSERT_TRUE(expected);
+    const auto neighbors = [](double a, int32_t ea, double b, int32_t eb) {
+        // HDR significands are normalized. Align across a binade carry
+        // with an exact power of two before comparing adjacent words.
+        if (std::abs(int64_t(ea) - eb) > 1)
+            return false;
+        a = std::ldexp(a, ea < eb ? -1 : 0);
+        b = std::ldexp(b, eb < ea ? -1 : 0);
+        return std::nextafter(a, b) == b;
+    };
+    size_t different = 0;
+    for (uint64_t i = 0; i <= count; ++i) {
+        const auto a = word(i);
+        const auto b = RefOrbitSampleWords::Capture(expected[i].x, expected[i].y);
+        if (a == b)
+            continue;
+        ++different;
+        ASSERT_TRUE(neighbors(a.X, a.Ex, b.X, b.Ex));
+        ASSERT_TRUE(neighbors(a.Y, a.Ey, b.Y, b.Ey));
+    }
+    Log::LogLine(__FILE__, __LINE__) << "View 32 HDR double vs Auto: " << different << " / " << count + 1
+                                     << " different sample pairs, all within one step";
+}
+
+void
+CheckAdaptiveInterpolation()
+{
+    // At these precisions the same preset supplies the first few useful
+    // pairs early enough for a full independent MPIR oracle. Continue
+    // beyond the last endpoint so an off-by-one resume fails as well.
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    Platform::TaskWorkers team;
+    const auto check = [](const RefOrbitReturnMapStats &stats, uint64_t count) {
+        ASSERT_TRUE(stats.SparseAnchors > 0);
+        ASSERT_TRUE(stats.InterpolationBlocks > 0);
+        ASSERT_TRUE(stats.InterpolationEvaluations >= stats.InterpolationBlocks);
+        ASSERT_TRUE(stats.MaxInterpolationThreads >= std::min(2u, Platform::LogicalProcessorCount()));
+        ASSERT_EQ(stats.InterpolationBlocks + stats.InterpolationRejected, stats.InterpolationAttempts);
+        ASSERT_TRUE(stats.InterpolationRows > 0);
+        ASSERT_EQ(stats.InterpolationRows, stats.Repeated);
+        ASSERT_EQ(stats.InterpolationBlocks, stats.Endpoints);
+        ASSERT_TRUE(stats.GpuSamples < count - 1);
+        ASSERT_EQ(stats.Replayed, 0u);
+        ASSERT_EQ(stats.ScratchBytes, count * sizeof(RefOrbitSampleWords) + stats.SparseBytes);
+    };
+    constexpr uint64_t first = 160'000;
+    const auto direct = CompareReturns<HDRFloat<double>>(32, 51'968, first, &team, backend);
+    check(direct, first);
+    ASSERT_TRUE(direct.DirectSteps > 0);
+    ASSERT_EQ(direct.LongestJump, 17'726u);
+    constexpr uint64_t second = 340'000;
+    const auto transformed = CompareReturns<HDRFloat<float>>(32, 74'048, second, &team, backend);
+    check(transformed, second);
+    ASSERT_TRUE(transformed.TransformSteps > 0);
+    ASSERT_TRUE(transformed.InterpolationBlocks >= 2);
+}
+
+void
+CheckInterpolationProducts()
+{
+    // Force the product while varying only the host pool. Compare every
+    // delivered word and every copy source through the first jump and
+    // resumed ordinary steps. Each product has its own rounding history.
+    constexpr uint64_t count = 160'000;
+    constexpr uint32_t bits = 51'968;
+    MPIRPrecision precision{bits};
+    const auto [cx, cy] = ReturnCenter(32, bits, count);
+    Platform::TaskWorkers team;
+    struct SampleRecord {
+        RefOrbitAdaptiveSource Source;
+        size_t Offset;
+        RefOrbitSampleWords Word;
+        bool operator==(const SampleRecord &) const = default;
+    };
+    for (const auto backend : {RefOrbitBackend::AdaptiveGpuDirect, RefOrbitBackend::AdaptiveGpuNtt}) {
+        const auto decision = RefOrbitBackendPolicy::PlanGpu(backend, bits, bits, count);
+        ReturnMapScratchRows<SampleRecord> serial;
+        const auto run = [&](Platform::TaskWorkers *workers) {
+            RefOrbitAdaptiveGenerator engine(
+                cx.backend(), cy.backend(), count, RefOrbitSampleFormat::Hdr64, decision, workers);
+            for (uint64_t index = 1; index <= count; ++index) {
+                const auto sample = engine.NextRefOrbitSample(index);
+                ASSERT_TRUE(sample.From != RefOrbitAdaptiveSource::Restart);
+                ASSERT_TRUE(sample.From != RefOrbitAdaptiveSource::Cancelled);
+                SampleRecord row{sample.From, sample.Offset, {}};
+                if (sample.From == RefOrbitAdaptiveSource::Repeat) {
+                    ASSERT_TRUE(sample.Offset < index - 1);
+                    row.Word = serial.Get(sample.Offset).Word;
+                } else {
+                    row.Word = RefOrbitSampleWords::Capture(
+                        ProjectRefOrbitSample<HDRFloat<double>>(sample.X).Published,
+                        ProjectRefOrbitSample<HDRFloat<double>>(sample.Y).Published);
+                }
+                if (workers)
+                    ASSERT_TRUE(row == serial.Get(index - 1));
+                else
+                    serial.Append(row);
+            }
+            return engine.FinishRefOrbit();
+        };
+        const auto baseline = run(nullptr);
+        const auto threaded = run(&team);
+        ASSERT_EQ(baseline.MaxInterpolationThreads, 1u);
+        ASSERT_TRUE(threaded.MaxInterpolationThreads >= std::min(2u, Platform::LogicalProcessorCount()));
+        ASSERT_TRUE(threaded.InterpolationBlocks > 0);
+        ASSERT_EQ(baseline.InterpolationBlocks, threaded.InterpolationBlocks);
+        ASSERT_EQ(baseline.InterpolationRejected, threaded.InterpolationRejected);
+        ASSERT_EQ(baseline.InterpolationEvaluations, threaded.InterpolationEvaluations);
+        ASSERT_EQ(baseline.MinimumHeadroom, threaded.MinimumHeadroom);
+        ASSERT_EQ(threaded.Direct,
+                  backend == RefOrbitBackend::AdaptiveGpuDirect ? threaded.DirectSteps
+                                                                : threaded.TransformSteps);
+    }
+}
+
+void
+CheckAdaptiveDeepPrefix()
+{
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    // The full independent MPIR comparison does three 380k-bit
+    // products per row. Keep it opt-in for ordinary GPU test runs.
+    constexpr uint64_t period = 669'772;
+    const bool full = Platform::EnvironmentVariable("FS_RETURN_MAP_LONG") == "1";
+    const uint64_t count = full ? period : 11;
+    const auto stats = CompareReturns<HDRFloat<float>>(30, 380'544, count, nullptr, backend);
+    ASSERT_EQ(stats.FailureIndex, 0u);
+    ASSERT_TRUE(stats.Transform);
+    ASSERT_EQ(stats.TransformSteps, count);
+    ASSERT_TRUE(stats.MaximumCaptureBits < stats.MaximumBits);
+    if (full) {
+        ASSERT_TRUE(stats.GpuSamples >= count);
+        ASSERT_TRUE(stats.PrecisionDrops > 0);
+        ASSERT_TRUE(stats.PrecisionRises > 0);
+        ASSERT_TRUE(stats.CheckpointRestores > 0);
+        ASSERT_EQ(stats.ScratchBytes, count * sizeof(RefOrbitSampleWords) + stats.SparseBytes);
+    } else {
+        ASSERT_EQ(stats.GpuSamples, count);
+    }
+}
+
+// c = -2 + i*2^-k shadows the repelling fixed point 2. The derivative
+// grows by nearly four per step while y stays small. The ordinary schedule
+// therefore crosses product boundaries without a forced precision override.
+void
+CheckAdaptiveHandoffs()
+{
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    const auto run = [&](uint32_t bits, mp_bitcnt_t depth, uint64_t count) {
+        MPIRPrecision precision{bits};
+        HighPrecision x{-2}, y{1};
+        mpf_div_2exp(y.backend(), y.backend(), depth);
+        const auto stats = CompareSamples<HDRFloat<double>>(x, y, count, nullptr, backend);
+        ASSERT_EQ(stats.Direct, count);
+        ASSERT_EQ(stats.FailureIndex, 0u);
+        ASSERT_EQ(stats.BackendChanges, 1u);
+        ASSERT_TRUE(stats.PrecisionDrops > 0);
+        ASSERT_TRUE(stats.DirectSteps > 0);
+        return stats;
+    };
+    // Just above the sustained Direct width, followed by a single
+    // transition after the first complete capture batch.
+    const auto wide = run(71'744, 60'000, 1'087);
+    ASSERT_TRUE(wide.TransformSteps > 0);
+    ASSERT_EQ(wide.CpuSteps, 0u);
+    // Well below the smallest effective device window after five
+    // batches. Comparison continues across individually stepped samples.
+    const auto narrow = run(12'288, 11'264, 5'185);
+    ASSERT_EQ(narrow.TransformSteps, 0u);
+    ASSERT_TRUE(narrow.CpuSteps > 0);
+}
+
+void
+CheckAdaptivePrecision()
+{
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    // This orbit has no useful map. Validate both reductions against ST
+    // through the terminal probe, including the handoff to a smaller
+    // storage bucket. No wide training tape should be materialized.
+    constexpr uint64_t count = 69'078;
+    const auto stats = CompareReturns<HDRFloat<float>>(13, 14'784, count, nullptr, backend);
+    ASSERT_EQ(stats.DirectSteps, count);
+    ASSERT_EQ(stats.Levels, 0u);
+    ASSERT_TRUE(stats.MinimumBits < stats.MaximumBits);
+    ASSERT_TRUE(stats.PrecisionDrops > 1);
+    ASSERT_TRUE(stats.MaximumCaptureBits < stats.MinimumBits);
+    ASSERT_EQ(stats.ScratchBytes, count * sizeof(RefOrbitSampleWords) + stats.SparseBytes);
+}
+
+void
+CheckAdaptiveBlocks()
+{
+    constexpr auto backend = RefOrbitBackend::AdaptiveReturnMap;
+    const auto single = CompareReturns<HDRFloat<float>>(14, 21'824, 116'694, nullptr, backend);
+    ASSERT_TRUE(single.Levels > 0 && single.Repeated > single.Direct);
+    ASSERT_TRUE(single.DirectSteps > 0);
+    // The wide training pass must preserve all the already issued
+    // words. An increase in arithmetic width on the resumed GPU stage
+    // must not reset the uncertainty inherited from the return.
+    ASSERT_TRUE(single.MaximumCaptureBits > single.MinimumCaptureBits);
+    ASSERT_TRUE(single.PrecisionDrops > 1);
+    ASSERT_TRUE(single.PrecisionRises > 0);
+    ASSERT_TRUE(single.CheckpointRestores > 1);
+    ASSERT_TRUE(single.Parallel);
+    // The long block includes shorter mapped interiors. Compare the
+    // bounded float projection through the irregular final tail too.
+    constexpr uint64_t block = 116'694;
+    constexpr uint64_t period = 1'903'002;
+    const auto nested = CompareReturns<HDRFloat<float>>(12, 22'464, period, nullptr, backend);
+    ASSERT_EQ(nested.Block, block);
+    ASSERT_TRUE(nested.Levels >= 2);
+    ASSERT_TRUE(nested.Repeated >= 15 * (block - 1));
+    ASSERT_TRUE(nested.Direct < block);
+    ASSERT_TRUE(nested.Tail > 0);
+    ASSERT_EQ(nested.Replayed, 0u);
+}
+
+const bool adaptiveInterpolation = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_Interpolation", CheckAdaptiveInterpolation, true, "", false);
+const bool interpolationProducts = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_InterpolationProducts", CheckInterpolationProducts, true, "", false);
+const bool adaptiveView32Orbit = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_View32Orbit", CheckAdaptiveView32Orbit, true, "", false);
+const bool adaptiveView32Capture = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_View32Capture", CheckAdaptiveView32Capture, true, "", false);
+const bool adaptivePrefix = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_DeepPrefix", CheckAdaptiveDeepPrefix, true, "", false);
+const bool adaptiveHandoffs =
+    TestFramework::RegisterCase("AdaptiveReturnMap_Handoffs", CheckAdaptiveHandoffs, true, "", false);
+const bool adaptivePrecision =
+    TestFramework::RegisterCase("AdaptiveReturnMap_Precision", CheckAdaptivePrecision, true, "", false);
+const bool adaptiveBlocks =
+    TestFramework::RegisterCase("AdaptiveReturnMap_Blocks", CheckAdaptiveBlocks, true, "", false);
+const bool adaptiveStorage = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_StorageAndPeriodicity",
+    [] { CheckStorageAndPeriodicity(RefOrbitBackend::AdaptiveReturnMap); },
+    true,
+    "",
+    false);
+const bool adaptiveWaypoints = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_WaypointWords",
+    [] { CheckWaypointWords(RefOrbitBackend::AdaptiveReturnMap); },
+    true,
+    "",
+    false);
+
+const bool adaptivePixels = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_Pixels",
+    [] { CheckReturnMapPixels(RefOrbitBackend::AdaptiveReturnMap); },
+    true,
+    "",
+    false);
+const bool adaptiveRestart =
+    TestFramework::RegisterCase("AdaptiveReturnMap_Restart", CheckAdaptiveRestart, true, "", false);
+
+} // namespace
+
+} // namespace FractalShark::Tests

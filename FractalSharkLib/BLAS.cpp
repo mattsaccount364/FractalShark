@@ -15,7 +15,7 @@ namespace FractalShark {
 template <typename IterType, class T, PerturbExtras PExtras>
 BLAS<IterType, T, PExtras>::BLAS(PerturbationResults<IterType, T, PExtras> &results)
     : m_M{}, m_L{}, m_B{}, m_LM2{}, m_OldChunk{}, m_ElementsPerLevel{}, m_PerturbationResults{results},
-      m_CompressionHelper{std::make_unique<OrbitStorage::Reader<IterType, T, PExtras>>(results)}
+      m_CompressionHelper{std::make_unique<RefOrbitStorageReader<IterType, T, PExtras>>(results)}
 {
 }
 

@@ -249,8 +249,8 @@ BuildReferenceIterationPlan(const HpShark::NTT::Plan &basePlan,
     const bool stateImagZero = IsZero(zImag);
     const int64_t stateProductExponent64 = static_cast<int64_t>(stateCommonExponent) * 2ll +
                                            2ll * static_cast<int64_t>(ignoredPrecisionBits);
-    HpShark::OrbitArithmetic::MattsCudaAssert(stateProductExponent64 >= INT32_MIN &&
-                                              stateProductExponent64 <= INT32_MAX);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(stateProductExponent64 >= INT32_MIN &&
+                                                 stateProductExponent64 <= INT32_MAX);
     const int32_t stateProductExponent = static_cast<int32_t>(stateProductExponent64);
     const FusedTerm realProductTerm = MakeAlignedProductTerm(stateBothZero, stateProductExponent);
     const FusedTerm imagProductTerm =
@@ -332,8 +332,8 @@ BuildReferenceIterationPlan(const HpShark::NTT::Plan &basePlan,
     using Workspace = HpSharkReferenceWorkspace<SharkFloatParams>;
     const uint32_t activeN = requiredN < workspace.ActiveMinFusedN ? workspace.ActiveMinFusedN
                                                                    : static_cast<uint32_t>(requiredN);
-    HpShark::OrbitArithmetic::MattsCudaAssert(activeN >= workspace.ActiveMinFusedN);
-    HpShark::OrbitArithmetic::MattsCudaAssert(requiredCoefficients <= activeN);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(activeN >= workspace.ActiveMinFusedN);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(requiredCoefficients <= activeN);
     const uint32_t planSlot = CountTrailingZeros(activeN) - Workspace::MinFusedStages;
     if (planSlot >= Workspace::PlanCacheEntryCount ||
         (workspace.ValidPlanMask & (1u << planSlot)) == 0u) {
@@ -341,7 +341,7 @@ BuildReferenceIterationPlan(const HpShark::NTT::Plan &basePlan,
         return;
     }
     const HpShark::NTT::Plan &plan = workspace.Plans[planSlot];
-    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
 
     const uint64_t linearBits =
         static_cast<uint64_t>(SharkFloatParams::GlobalNumUint32) * 32ull - ignoredPrecisionBits;
@@ -392,8 +392,8 @@ BuildReferenceIterationPlan(const HpShark::NTT::Plan &basePlan,
     iterationPlan.ZRealResidualBitShift = static_cast<uint32_t>(stateRealResidualBitShift);
     iterationPlan.ZImagResidualBitShift = static_cast<uint32_t>(stateImagResidualBitShift);
 
-    HpShark::OrbitArithmetic::MattsCudaAssert(realRequiredCoefficients <= activeN);
-    HpShark::OrbitArithmetic::MattsCudaAssert(imagRequiredCoefficients <= activeN);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(realRequiredCoefficients <= activeN);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(imagRequiredCoefficients <= activeN);
     iterationPlan.RealCoefficientCount =
         realProductTerm.IsZero ? 0u : static_cast<uint32_t>(realRequiredCoefficients);
     iterationPlan.ImagCoefficientCount =
@@ -516,9 +516,9 @@ ExecuteReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
         return;
     }
 
-    HpShark::OrbitArithmetic::MattsCudaAssert(kind == HpSharkReferenceIterationKind::Ntt);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(kind == HpSharkReferenceIterationKind::Ntt);
     const uint32_t activeN = iterationPlan.ActiveN;
-    HpShark::OrbitArithmetic::MattsCudaAssert(
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(
         iterationPlan.PlanSlot < HpSharkReferenceWorkspace<SharkFloatParams>::PlanCacheEntryCount);
     const auto &plan = [&]() -> const HpShark::NTT::Plan & {
         if constexpr (SharkFloatParams::EnablePeriodicity) {
@@ -528,8 +528,8 @@ ExecuteReferenceIteration(HpSharkIterationSlot<SharkFloatParams> &slot,
         return workspace.Plans[iterationPlan.PlanSlot];
     }();
     HpShark::NTT::RootTables &roots = workspace.PlanRoots[iterationPlan.PlanSlot];
-    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
-    HpShark::OrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(roots.N) == activeN);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(plan.N) == activeN);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(static_cast<uint32_t>(roots.N) == activeN);
 
     if constexpr (!HpShark::DebugChecksums) {
         if (activeN > 1024u &&
@@ -909,7 +909,7 @@ RepairTransformPublication(HpSharkReferenceResults<P> *combo, const HpSharkItera
     // The next NTT cannot increment this count until the owner reaches
     // its first grid barrier. Stopping probes have no subsequent writer.
     const uint64_t index = combo->OutputIterCount - uint64_t(status != PeriodicityResult::Continue);
-    HpShark::OrbitArithmetic::RepairPublication(combo, index);
+    HpShark::RefOrbitArithmetic::RepairPublication(combo, index);
 }
 
 } // namespace HpShark::NTT::ReferenceDetail
@@ -950,7 +950,7 @@ __maxnreg__(HpShark::RegisterLimit)
                                         ? ~0u
                                         : (1u << workspace->ActivePlanCacheEntryCount) - 1u;
     const uint32_t fullPlanMask = activePlanMask << firstSlot;
-    HpShark::OrbitArithmetic::MattsCudaAssert(workspace->ValidPlanMask == fullPlanMask);
+    HpShark::RefOrbitArithmetic::MattsCudaAssert(workspace->ValidPlanMask == fullPlanMask);
 }
 
 template <class SharkFloatParams, bool capture>
@@ -1007,7 +1007,7 @@ __maxnreg__(HpShark::RegisterLimit)
         auto &slot = workspace.Iterations;
         for (uint64_t iteration = 0; iteration < combo->MaxRuntimeIters; ++iteration) {
             if (leader)
-                HpShark::OrbitArithmetic::CheckPeriodicity<SharkFloatParams>(combo, iteration);
+                HpShark::RefOrbitArithmetic::CheckPeriodicity<SharkFloatParams>(combo, iteration);
             if (leader && combo->PeriodicityStatus == PeriodicityResult::Continue)
                 ReferenceDetail::PrepareReferenceIteration<SharkFloatParams>(
                     slot, combo, block.dim_threads().x);
@@ -1036,12 +1036,12 @@ __maxnreg__(HpShark::RegisterLimit)
                 // Only the CPU can decide to publish or stop a hybrid orbit.
                 // Include the last probe that lies outside the safe input
                 // range so the CPU can recover it, if needed.
-                if (HpShark::OrbitArithmetic::EndCapture(*combo)) {
+                if (HpShark::RefOrbitArithmetic::EndCapture(*combo)) {
                     ++combo->OutputIterCount;
                     combo->PeriodicityStatus = PeriodicityResult::Escaped;
                 }
             } else {
-                HpShark::OrbitArithmetic::CheckPeriodicity<SharkFloatParams>(combo, iteration);
+                HpShark::RefOrbitArithmetic::CheckPeriodicity<SharkFloatParams>(combo, iteration);
             }
             if (combo->PeriodicityStatus == PeriodicityResult::Continue)
                 ReferenceDetail::PrepareReferenceIteration<SharkFloatParams>(
@@ -1057,9 +1057,9 @@ __maxnreg__(HpShark::RegisterLimit)
                 grid.sync();
             }
             if constexpr (capture) {
-                HpShark::OrbitArithmetic::CaptureLeadingPair(*combo, combo->DeviceCapture, iteration);
+                HpShark::RefOrbitArithmetic::CaptureLeadingPair(*combo, combo->DeviceCapture, iteration);
             } else if constexpr (HpSharkReferenceResults<SharkFloatParams>::PublishesBinary64) {
-                if (HpShark::OrbitArithmetic::OwnsPublication())
+                if (HpShark::RefOrbitArithmetic::OwnsPublication())
                     ReferenceDetail::RepairTransformPublication(combo, current);
             }
             if (current.Status != PeriodicityResult::Continue)

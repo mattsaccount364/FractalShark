@@ -29,10 +29,10 @@ template <class SharkFloatParams> struct HpSharkReferenceResults;
 
 // The CPU orchestrator sees typed states but has no dependency on CUDA
 // runtime headers. Both product engines checkpoint the same device layout.
-namespace OrbitArithmetic {
+namespace RefOrbitArithmetic {
 template <class Results> void DownloadCaptureState(Results &state);
 template <class Results> void UploadCaptureState(Results &state);
-} // namespace OrbitArithmetic
+} // namespace RefOrbitArithmetic
 
 namespace NTT {
 

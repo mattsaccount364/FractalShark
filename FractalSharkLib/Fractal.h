@@ -16,7 +16,7 @@
 
 namespace FractalShark::Tests {
 class FractalSaveTestAccess;
-class OrbitStorageTraceAccess;
+class RefOrbitStorageTraceAccess;
 } // namespace FractalShark::Tests
 
 namespace FractalShark {
@@ -26,16 +26,16 @@ struct CalcContext;
 } // namespace FractalShark
 #include "CudaDblflt.h"
 #include "CustomFormulaMpir.h"
-#include "FeatureFinderMode.h"
+#include "FeatureFinder/FeatureFinderMode.h"
 #include "HDRFloat.h"
 #include "HighPrecision.h"
 #include "ItersMemoryContainer.h"
-#include "OrbitStorageLayout.h"
-#include "RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitStorageLayout.h"
 #include "WPngImage/WPngImage.hh"
 
 #include "PointZoomBBConverter.h"
-#include "ReferenceOrbitView.h"
+#include "RefOrbit/RefOrbitDisplay.h"
 #include "RenderThreadPool.h"
 
 #include "BenchmarkDataCollection.h"
@@ -49,7 +49,7 @@ class AbortMonitor;
 } // namespace FractalShark
 #include "LAParameters.h"
 
-#include "RefOrbitDetails.h"
+#include "RefOrbit/RefOrbitDetails.h"
 
 #include <deque>
 #include <filesystem>
@@ -71,7 +71,7 @@ class Fractal {
 public:
     // TODO get rid of this junk:
     friend class Tests::FractalSaveTestAccess;
-    friend class Tests::OrbitStorageTraceAccess;
+    friend class Tests::RefOrbitStorageTraceAccess;
     friend class BenchmarkData;
     friend class AutoZoomer;
     friend class RenderThreadPool;
@@ -151,8 +151,8 @@ public:
 
     // The effective selection is always valid for the resolved renderer.
     // Interactive Auto transitions to a direct renderer discard the choice.
-    void SetOrbitStorage(OrbitStorage::Options options);
-    const OrbitStorage::Options &
+    void SetOrbitStorage(RefOrbitStorageOptions options);
+    const RefOrbitStorageOptions &
     GetOrbitStorage() const
     {
         return m_OrbitStorage;
@@ -432,13 +432,15 @@ public:
     FeatureSummary *ChooseClosestFeatureToScreenPoint(int clientX, int clientY) const;
     bool ZoomToFoundFeature(FeatureSummary &feature,
                             const HighPrecision *zoomFactor,
-                            NRCheckpointSavePolicy checkpointSavePolicy = NRCheckpointSavePolicy::Save);
+                            FeatureFinderCheckpointSavePolicy checkpointSavePolicy =
+                                FeatureFinderCheckpointSavePolicy::Save);
     bool ZoomToFoundFeature(int clientX,
                             int clientY,
-                            NRCheckpointSavePolicy checkpointSavePolicy = NRCheckpointSavePolicy::Save);
-    bool ResumeNRFromCheckpoint();
-    NRInnerLoopBackend GetNRInnerLoopBackend() const;
-    void SetNRInnerLoopBackend(NRInnerLoopBackend v);
+                            FeatureFinderCheckpointSavePolicy checkpointSavePolicy =
+                                FeatureFinderCheckpointSavePolicy::Save);
+    bool ResumeFeatureFinderFromCheckpoint();
+    FeatureFinderBackend GetFeatureFinderBackend() const;
+    void SetFeatureFinderBackend(FeatureFinderBackend v);
 
 private:
     void Initialize(int width, int height, void *nativeWindow, bool UseSensoCursor, GpuMode gpuMode);
@@ -545,7 +547,7 @@ private:
     std::string m_FormulaDetails; // copied into the frame under the calculation lock
     // Worker-owned display state. The Mandelbrot view and iteration storage
     // remain untouched during orbit navigation, including client resizes.
-    std::optional<FractalShark::ReferenceOrbitView> m_OrbitView;
+    std::optional<FractalShark::RefOrbitDisplay> m_OrbitView;
     const PointZoomBBConverter &
     NavigationView() const
     {
@@ -601,7 +603,7 @@ private:
     RenderAlgorithm m_RenderAlgorithm;
     // A lossless block directory lives outside GPUReferenceIter. Keep the
     // exact sample ABI and its PerturbExtras::Disable instantiations.
-    OrbitStorage::Options m_OrbitStorage{};
+    RefOrbitStorageOptions m_OrbitStorage{};
     void NormalizeOrbitStorage();
     RenderAlgorithm AlgorithmForView(const PointZoomBBConverter &view) const;
     bool ApplyRenderAlgorithm(RenderAlgorithm algorithm, bool keepImportedReference);

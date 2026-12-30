@@ -1,0 +1,147 @@
+#pragma once
+
+#include "CommandCatalog.h"
+#include "LaunchParams.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+namespace FractalShark {
+
+class Fractal;
+class RenderAlgorithm;
+
+} // namespace FractalShark
+
+namespace FractalShark {
+
+// These values also identify render fixtures. Preserve their numeric order.
+enum class RefOrbitBackend {
+    ST,
+    MT,
+    STPeriodicity,
+    MTPeriodicity3,
+    MTPeriodicity3PerturbMTHighSTMed,
+    MTPeriodicity3PerturbMTHighMTMed1,
+    MTPeriodicity3PerturbMTHighMTMed2,
+    MTPeriodicity3PerturbMTHighMTMed3,
+    MTPeriodicity3PerturbMTHighMTMed4,
+    MTPeriodicity5,
+    GPU,
+    Auto,
+    MTPeriodicity9Karatsuba,
+    MTPeriodicity9KaratsubaDynamicPrecision,
+    GpuDirect,
+    // Leave retired fixture IDs 15 and 16 unassigned.
+    AdaptiveReturnMap = 17,
+    AdaptiveCpuST,
+    AdaptiveCpuMT3,
+    AdaptiveGpuDirect,
+    AdaptiveGpuNtt,
+    IdLimit
+};
+
+enum class RefOrbitProgressBackend {
+    Direct,
+    Ntt,
+    CpuST,
+    CpuMT3,
+    CpuMT9,
+    AdaptiveReturnMap,
+    AdaptiveCpuST,
+    AdaptiveCpuMT3,
+    AdaptiveGpuDirect,
+    AdaptiveGpuNtt
+};
+
+// Only concrete producers can report progress. Auto resolves before publication.
+struct RefOrbitBackendOption {
+    RefOrbitBackend Value;
+    std::string_view Name;
+    const char *DisplayName;
+    FractalCommand Command;
+    std::optional<RefOrbitProgressBackend> Progress;
+    bool Reuse{};
+};
+
+// The host can estimate the backend without probing CUDA. A zero storage
+// width means the forced request exceeds capacity and must fail before launch.
+struct RefOrbitGpuPlan {
+    HpShark::OrbitProduct Arithmetic;
+    uint32_t ActiveLimbs{};
+    uint32_t StorageLimbs{};
+
+    uint64_t WorkingBits() const;
+    void CheckWidth() const;
+};
+
+// Requested is the user's setting. Backend is the cache key and the best
+// pre-launch estimate. Only the session that runs knows the actual producer.
+struct RefOrbitDecision {
+    RefOrbitBackend Requested{RefOrbitBackend::Auto};
+    uint64_t RequestedBits{};
+    RefOrbitBackend Backend{RefOrbitBackend::Auto};
+    std::optional<RefOrbitGpuPlan> Gpu;
+
+    RefOrbitBackend InitialGenerator() const;
+    std::string PlannedName() const;
+};
+
+// Stateless render policy. HpSharkFloatLib owns the arithmetic cost model,
+// storage families and device-specific cooperative launch checks.
+class RefOrbitBackendPolicy {
+public:
+    static std::span<const RefOrbitBackendOption> Catalog();
+    static const RefOrbitBackendOption &Describe(RefOrbitBackend backend);
+    static std::optional<RefOrbitBackend> Parse(std::string_view name);
+    static std::optional<RefOrbitBackend> FromCommand(FractalCommand command);
+    static FractalCommand MenuCommand(RefOrbitBackend backend);
+    static std::wstring_view MenuLabel(RefOrbitBackend backend);
+    static const char *DisplayName(RefOrbitBackend backend);
+    static const char *GeneratorName(RefOrbitBackend generator);
+    static bool IsMt9(RefOrbitBackend backend);
+    static bool IsGpu(RefOrbitBackend backend);
+    static constexpr bool
+    IsAdaptive(RefOrbitBackend backend)
+    {
+        return backend == RefOrbitBackend::AdaptiveReturnMap ||
+               backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT3 ||
+               backend == RefOrbitBackend::AdaptiveGpuDirect ||
+               backend == RefOrbitBackend::AdaptiveGpuNtt;
+    }
+    static constexpr bool
+    IsAdaptiveCpu(RefOrbitBackend backend)
+    {
+        return backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT3;
+    }
+    static bool RequiresReuse(RefOrbitBackend backend);
+    static bool InvalidatesCache(RefOrbitBackend previous, RefOrbitBackend next);
+    static bool MatchesProducer(RefOrbitBackend planned, RefOrbitBackend producer);
+    static RefOrbitProgressBackend ProgressBackend(RefOrbitBackend generator);
+    static const char *ProgressGenerator(RefOrbitProgressBackend progress);
+    static const char *ProgressCaption(RefOrbitProgressBackend progress);
+
+    // Eligibility uses the unpadded view. The arithmetic quote uses the
+    // actual MPIR working precision, including any explicit override.
+    static RefOrbitBackend ResolveAuto(uint64_t precisionBits,
+                                       bool gpuAvailable,
+                                       const RenderAlgorithm &renderAlgorithm,
+                                       size_t logicalProcessorCount);
+    static RefOrbitBackend ApplyPrecisionOverride(RefOrbitBackend backend, uint64_t bits);
+    static HpShark::OrbitProduct HybridProduct(uint32_t activeLimbs);
+    static RefOrbitDecision PlanGpu(RefOrbitBackend requested,
+                                    uint64_t requestedBits,
+                                    uint64_t defaultBits,
+                                    uint64_t iterations);
+    static RefOrbitDecision Resolve(RefOrbitBackend requested,
+                                    uint64_t requestedBits,
+                                    const Fractal &fractal,
+                                    size_t logicalProcessorCount);
+    static std::string Description();
+};
+
+} // namespace FractalShark

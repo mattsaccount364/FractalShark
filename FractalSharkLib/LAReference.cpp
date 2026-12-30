@@ -5,7 +5,7 @@
 #include "LAParameters.h"
 #include "LAReference.h"
 #include "PerturbationResults.h"
-#include "RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitCalc.h"
 
 #include <algorithm>
 #include <chrono>
@@ -66,7 +66,7 @@ typename LAReference<IterType, Float, SubType, PExtras>::ConstructionEntry
 LAReference<IterType, Float, SubType, PExtras>::MakeOrbitEntry(
     const LAParametersRuntime<Float> &parameters,
     const PerturbationResults<IterType, PerturbType, PExtras> &results,
-    OrbitStorage::Reader<IterType, Float, PExtras> &decompressor,
+    RefOrbitStorageReader<IterType, Float, PExtras> &decompressor,
     IterType index,
     bool appendNext)
 {
@@ -84,7 +84,7 @@ LAReference<IterType, Float, SubType, PExtras>::InitializeOrbitStage(
     const LAParametersRuntime<Float> &parameters,
     const PerturbationResults<IterType, PerturbType, PExtras> &PerturbationResults,
     IterType maxRefIteration,
-    OrbitStorage::Reader<IterType, Float, PExtras> &decompressor,
+    RefOrbitStorageReader<IterType, Float, PExtras> &decompressor,
     OrbitStageState &state,
     ConstructionTable &constructionTable)
 requires(PExtras != PerturbExtras::MaxCompression)
@@ -212,7 +212,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
 {
 
     auto compressionHelper{
-        std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
+        std::make_unique<RefOrbitStorageReader<IterType, Float, PExtras>>(PerturbationResults)};
 
     OrbitStageState state{};
     if (!InitializeOrbitStage(parameters,
@@ -315,7 +315,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
     }
 
     auto compressionHelper{
-        std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
+        std::make_unique<RefOrbitStorageReader<IterType, Float, PExtras>>(PerturbationResults)};
 
     OrbitStageState state{};
     if (!InitializeOrbitStage(parameters,
@@ -387,7 +387,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
         FractalShark::Platform::SetCurrentThreadName(L"LAReference Starter Thread");
 
         auto compressionHelper{
-            std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
+            std::make_unique<RefOrbitStorageReader<IterType, Float, PExtras>>(PerturbationResults)};
 
         const auto threadBoundary = maxRefIteration / ThreadCount;
 
@@ -478,7 +478,7 @@ requires(PExtras != PerturbExtras::MaxCompression)
         FractalShark::Platform::SetCurrentThreadName(
             (L"LAReference Worker Thread " + std::to_wstring(ThreadID)).c_str());
         auto compressionHelper{
-            std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
+            std::make_unique<RefOrbitStorageReader<IterType, Float, PExtras>>(PerturbationResults)};
 
         size_t NextThread = ThreadID + 1;
         const auto LastThread = ThreadCount - 1;
@@ -951,7 +951,7 @@ LAReference<IterType, Float, SubType, PExtras>::CreateNewLAStage(
     IterType Period = 0;
 
     auto compressionHelper{
-        std::make_unique<OrbitStorage::Reader<IterType, Float, PExtras>>(PerturbationResults)};
+        std::make_unique<RefOrbitStorageReader<IterType, Float, PExtras>>(PerturbationResults)};
 
     if (PrevStage > MaxLAStages) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << L"Too many stages :(";
@@ -1232,7 +1232,7 @@ RefinePairedTransform(const PerturbationResults<IterType, HDRFloat<double>, Layo
     // The first transition contributes A=B=1. Sample length is the
     // endpoint used for RefC, so it must not be multiplied into A or B.
     CompensatedCoefficient a, b;
-    OrbitStorage::Reader reader{orbit};
+    RefOrbitStorageReader reader{orbit};
     for (IterType i = 1; i < at.StepLength; ++i) {
         const auto z = orbit.GetComplex(reader, i);
         if (!a.Step(z, false) || !b.Step(z, true))

@@ -3,7 +3,7 @@
 #include "AutoZoomer.h"
 #include "ConsoleLog.h"
 #include "Environment.h"
-#include "FeatureSummary.h"
+#include "FeatureFinder/FeatureSummary.h"
 #include "PerturbationResults.h"
 #include "WaitCursor.h"
 
@@ -371,7 +371,9 @@ template void AutoZoomer::Run<Fractal::AutoZoomHeuristic::Max>();
 template void AutoZoomer::Run<Fractal::AutoZoomHeuristic::FilamentTip>();
 
 void
-AutoZoomer::RunFeatureAtPoint(int clientX, int clientY, NRCheckpointSavePolicy checkpointSavePolicy)
+AutoZoomer::RunFeatureAtPoint(int clientX,
+                              int clientY,
+                              FeatureFinderCheckpointSavePolicy checkpointSavePolicy)
 {
     FractalShark::Platform::WaitCursor waitCursor;
     auto &pool = *m_Fractal.GetRenderPool();
@@ -420,7 +422,7 @@ AutoZoomer::SetupFeatureZoom(Fractal &f,
                              FeatureZoomSetup &out,
                              int clientX,
                              int clientY,
-                             NRCheckpointSavePolicy checkpointSavePolicy)
+                             FeatureFinderCheckpointSavePolicy checkpointSavePolicy)
 {
     out.Speed = f.GetFeatureAutoZoomSpeed();
     const auto startingPtz = f.GetPtz();

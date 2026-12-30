@@ -8,7 +8,7 @@
 
 #include "Fractal.h"
 #include "HighPrecision.h"
-#include "RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitCalc.h"
 #include "RenderAlgorithm.h"
 
 #include <cstdint>
@@ -50,7 +50,7 @@ struct RenderRequest {
 
     // Discard cached references for this render; later requests may reuse the new orbits.
     bool ClearReferenceOrbits = false;
-    OrbitStorage::Mode Storage{OrbitStorage::Mode::Uncompressed};
+    RefOrbitStorageMode Storage{RefOrbitStorageMode::Uncompressed};
     std::optional<LAParameters::Grouping> LAGrouping;
     std::optional<LAParameters::Storage> LAStorage;
     std::optional<LAParameters::Acceptance> LAAcceptance;

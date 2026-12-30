@@ -2,14 +2,14 @@
 
 #include "BenchmarkData.h"
 #include "FeatureAutoZoomPlayback.h"
-#include "FeatureFinderMode.h"
+#include "FeatureFinder/FeatureFinderMode.h"
 #include "GPU_Types.h"
 #include "ItersMemoryContainer.h"
 #include "LAParameters.h"
 #include "OpenGLContext.h"
-#include "OrbitProgress.h"
 #include "PointZoomBBConverter.h"
-#include "RefOrbitDetails.h"
+#include "RefOrbit/RefOrbitDetails.h"
+#include "RefOrbit/RefOrbitProgress.h"
 #include "RenderAlgorithm.h"
 #include "RenderOverlaySnapshot.h"
 #include "SaveResult.h"
@@ -116,7 +116,7 @@ struct RenderPngWork {
 struct RenderFacts {
     uint64_t PaletteRotation{};
     RenderAlgorithm Algorithm;
-    OrbitStorage::Mode Storage{};
+    RefOrbitStorageMode Storage{};
     IterTypeEnum IterType{};
     bool AutoPixels{};
     bool FormulaPerturbation{};
@@ -128,7 +128,7 @@ struct RenderFacts {
     uint32_t Antialiasing{}, PaletteDepth{};
     uint64_t CoordinateBits{}, PolicyBits{};
     uint64_t OverallMs{}, PixelMs{}, SaveMs{}, LoadMs{}, FeatureMs{}, RefinementMs{};
-    std::optional<Newton::AdaptiveStats> LastAdaptiveNewton;
+    std::optional<FeatureFinderAdaptiveStats> LastAdaptiveFeatureFinder;
     bool Recolored{};
     bool Progressive{};
 };
@@ -287,7 +287,7 @@ struct RenderFrame {
     std::optional<PresentedViewState> ViewState;
 
     // A preview shares the sequence of its eventual frame, never its pixels.
-    std::unique_ptr<FractalShark::OrbitProgressFrame> Progress;
+    std::unique_ptr<FractalShark::RefOrbitProgressFrame> Progress;
 
     FractalShark::RenderOverlaySnapshot Overlay;
 
@@ -788,7 +788,7 @@ private:
 
     mutable std::mutex m_LastPresentedViewMutex;
     std::optional<PresentedViewState> m_LastPresentedView;
-    std::optional<FractalShark::OrbitProgressInfo> m_DisplayedProgress;
+    std::optional<FractalShark::RefOrbitProgressInfo> m_DisplayedProgress;
     std::optional<PresentedViewState> m_CurrentSettings;
     // Owned with m_CurIters under the calculation lock for palette changes.
     std::optional<PresentedViewState> m_PublishedView;

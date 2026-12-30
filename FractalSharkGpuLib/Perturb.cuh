@@ -1,7 +1,6 @@
 #pragma once
-#include "OrbitStorageLayout.h"
-#include "OrbitStorageLossyRC.h"
-#include "OrbitStorageUncompressed.h"
+#include "RefOrbit/RefOrbitStorageLayout.h"
+#include "RefOrbit/RefOrbitVectorCursor.h"
 
 #include <limits>
 
@@ -154,9 +153,9 @@ public:
 
     // Only the physical layout is a kernel template argument here. Both
     // paths use the same cursor calls, with no storage switch per sample.
-    static constexpr auto Method = OrbitStorage::VectorMethod<PExtras>;
+    static constexpr auto Method = RefOrbitVectorMethod<PExtras>;
 
-    struct SeqWorkspace : OrbitStorage::Cursor<Method, IterType, Type> {
+    struct SeqWorkspace : RefOrbitStorageCursor<Method, IterType, Type> {
         CUDA_CRAP
         SeqWorkspace(const GPUPerturbSingleResults &results, IterType start)
         {

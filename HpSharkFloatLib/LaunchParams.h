@@ -10,7 +10,7 @@ namespace HpShark {
 // Auto dispatches once per session. Both forced engines are explicit user choices.
 enum class OrbitProduct { Automatic, Transform, Complete };
 
-enum class ReferenceConsumer { Render, Newton };
+enum class ReferenceConsumer { Render, FeatureFinder };
 enum class OrbitTables { Fresh, Reuse };
 
 // One owner per sequential refinement. The concrete parameter specialization
@@ -24,7 +24,7 @@ struct RefinementWorkspace {
 
 // Optional host observations of one Newton endpoint evaluation. Times are disjoint
 // steady-clock intervals in nanoseconds. Launch includes the existing device wait.
-struct NewtonPassMeasurements {
+struct FeatureFinderPassMeasurements {
     uint64_t TablesNs{};
     uint64_t SessionNs{};
     uint64_t LaunchNs{};
@@ -55,7 +55,7 @@ struct LaunchParams {
     int32_t TotalThreads;
     OrbitProduct Arithmetic = OrbitProduct::Automatic;
     RefinementWorkspace *Refinement = nullptr;
-    NewtonPassMeasurements *Measurements = nullptr;
+    FeatureFinderPassMeasurements *Measurements = nullptr;
 
     std::string
     ToString() const

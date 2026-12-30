@@ -1,7 +1,7 @@
 #include "stdafx.h"
 
 #include "CliArguments.h"
-#include "RefOrbitBackendPolicy.h"
+#include "RefOrbit/RefOrbitBackendPolicy.h"
 #include "RenderToConsole.h"
 #include "ViewInput.h"
 
@@ -46,7 +46,7 @@ BuildRenderRequest(const CliArgs &args,
     req.Antialiasing = args.Antialiasing;
     req.Quiet = args.Quiet;
     req.ClearReferenceOrbits = args.ClearReferenceOrbits;
-    req.Storage = args.Storage.value_or(OrbitStorage::Mode::Uncompressed);
+    req.Storage = args.Storage.value_or(RefOrbitStorageMode::Uncompressed);
     req.LAGrouping = args.LAGrouping;
     req.LAStorage = args.LAStorage;
     req.LAAcceptance = args.LAAcceptance;

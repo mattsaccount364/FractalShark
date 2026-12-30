@@ -648,7 +648,7 @@ finish the four high-precision components after the product phase.
 The last step of each chunk supplies the full checkpoint. The
 host uses the endpoint for refinement (\cref{subsec:ff-inner-gpu}).
 
-The CUDA tests also exercise \code{NewtonStaged}. Each block stages
+The CUDA tests also exercise \code{FeatureFinderStaged}. Each block stages
 just two inputs. Two block roles form the orbit components and four
 form the signed derivative products of \eqref{eq:gpu-direct-streams}.
 The carry blocks combine the derivative terms. The six roles require
@@ -1549,8 +1549,8 @@ remove the cost of the necessary barriers.
 Rendering and refinement have independent cooperative loops, transform
 schedules, carry pipelines, plan slots, and device descriptors. Both use
 the field, twiddle, and tile operations in \code{HpShark::NTT}
-from \code{OrbitArithmetic\_cu.h}. Shared endpoint operations reside
-in \code{OrbitRecurrence\_cu.h} under \code{HpShark::OrbitArithmetic}.
+from \code{RefOrbitArithmetic\_cu.h}. Shared endpoint operations reside
+in \code{RefOrbitRecurrence\_cu.h} under \code{HpShark::RefOrbitArithmetic}.
 The renderer advances two state streams. Its HDR derivative supplies
 the periodicity probe. The Newton loop advances four streams and reads
 the old state and slope for the curvature recurrence before publishing
@@ -1568,9 +1568,9 @@ step and transitions without a prepared slot retain a separate
 synchronization before execution. The arithmetic dependency from
 $z_n$ to $z_{n+1}$ is unchanged.
 
-The generator emits \code{HpSharkReference} and
-\code{ReferenceGpuLoop} for the rendering families, and
-\code{HpSharkNewton} and \code{NewtonGpuLoop} for the derivative family.
+The instantiation lists pair \code{HpSharkRefOrbit} with
+\code{RefOrbitGpuLoop} for the rendering families and
+\code{HpSharkFeatureFinder} with \code{FeatureFinderGpuLoop} for the derivative family.
 Conversion and field primitives serve both. The Newton session keeps
 the endpoint on the device between chunks of up to 1,024 iterations.
 Only progress crosses the device boundary on unobserved chunks.

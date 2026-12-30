@@ -26,8 +26,8 @@ target_sources(FractalSharkTest PRIVATE
     TestLAEvaluation.cpp
     TestCpuRenderProof.cpp
     QuadraticStudy.h
-    OrbitStorageTrace.h
-    OrbitStorageTraceRunner.h
+    RefOrbitStorageTrace.h
+    RefOrbitStorageTraceRunner.h
     TestLAConstruction.cpp
     TestLAAccuracy.cpp
     TestLAStorage.cpp
@@ -39,15 +39,15 @@ target_sources(FractalSharkTest PRIVATE
     TestHDRFloatComplex.cpp
     TestHighPrecisionStrings.cpp
     TestLAParameters.cpp
-    TestOrbitStorage.cpp
+    TestRefOrbitStorage.cpp
     MenuStateTest.cpp
     TestMpirOrbitEval.cpp
     TestRefOrbitKaratsuba.cpp
     ReturnMapFixture.h
-    NewtonCertificate.h
-    NewtonCertificate.cpp
-    TestAdaptiveNewton.cpp
-    TestAdaptiveReturnMap.cpp
+    FeatureFinderCertificate.h
+    FeatureFinderCertificate.cpp
+    TestFeatureFinderAdaptive.cpp
+    TestRefOrbitAdaptive.cpp
     TestPointZoomBBConverter.cpp
     TestPrecisionCalculator.cpp
     TestGrowableVector.cpp
@@ -100,8 +100,8 @@ add_executable(FractalSharkCudaTest
     main.cpp
     GpuTestRuntime.cpp
     QuadraticStudy.h
-    OrbitStorageTrace.h
-    OrbitStorageTraceRunner.h
+    RefOrbitStorageTrace.h
+    RefOrbitStorageTraceRunner.h
     TestLAUpload.cu
     TestLAPair.cu
     LAWideStudy.cpp

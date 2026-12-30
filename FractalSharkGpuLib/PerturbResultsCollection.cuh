@@ -30,7 +30,7 @@ struct PerturbResultsCollection::InternalResults {
         std::unique_ptr<GPU_LAReference<I, HDRFloat<CudaDblflt<MattDblflt>>, CudaDblflt<MattDblflt>>>>;
     std::tuple<Orbits<uint32_t>, Orbits<uint64_t>> m_Orbits;
     std::tuple<References<uint32_t>, References<uint64_t>> m_References;
-    std::unique_ptr<OrbitStorage::Blocks::Upload> m_Blocks;
+    std::unique_ptr<RefOrbitGpuBlockUpload> m_Blocks;
     size_t m_GenerationNumber{};
     size_t m_LaGenerationNumber{};
 
@@ -73,13 +73,13 @@ PerturbResultsCollection::DeleteAll()
 
 void
 PerturbResultsCollection::SetOrbitBlocks(size_t generation,
-                                         std::unique_ptr<OrbitStorage::Blocks::Upload> orbit)
+                                         std::unique_ptr<RefOrbitGpuBlockUpload> orbit)
 {
     m_Results1->m_Blocks = std::move(orbit);
     m_Results1->m_GenerationNumber = generation;
 }
 
-const OrbitStorage::Blocks::Upload *
+const RefOrbitGpuBlockUpload *
 PerturbResultsCollection::GetBlocks() const
 {
     return m_Results1->m_Blocks.get();

@@ -28,6 +28,6 @@ void Run(const Request &request, std::ofstream &out);
 
 namespace HpShark::DirectConvolution {
 void Run(const FractalShark::Tests::ReferencePackingStudy::Request &request, std::ofstream &out);
-void RunNewtonComparison(const FractalShark::Tests::ReferencePackingStudy::Request &request,
-                         std::ofstream &out);
+void RunFeatureFinderComparison(const FractalShark::Tests::ReferencePackingStudy::Request &request,
+                                std::ofstream &out);
 } // namespace HpShark::DirectConvolution

@@ -75,4 +75,4 @@ bool TestFullReferencePerfView(TestTracker &Tests,
 
 } // namespace HpShark::Tests
 
-#include "TestNewtonRaphson.h"
+#include "TestFeatureFinder.h"

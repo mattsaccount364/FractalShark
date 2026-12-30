@@ -5,6 +5,19 @@ public import FractalSharkProofs.DirectPrecision.Resolution
 public import FractalSharkProofs.PerturbSweep
 public import FractalSharkProofs.DirectPrecision.OrbitAmplification
 
+public import FractalSharkProofs.VariablePrecision.Taylor
+public import FractalSharkProofs.VariablePrecision.Newton
+public import FractalSharkProofs.VariablePrecision.Sharp
+public import FractalSharkProofs.VariablePrecision.Halley
+public import FractalSharkProofs.VariablePrecision.Budget
+public import FractalSharkProofs.VariablePrecision.Schedule
+public import FractalSharkProofs.VariablePrecision.Quadratic
+public import FractalSharkProofs.VariablePrecision.QuadraticStep
+public import FractalSharkProofs.VariablePrecision.Radii
+public import FractalSharkProofs.VariablePrecision.Stability
+public import FractalSharkProofs.VariablePrecision.Curvature
+public import FractalSharkProofs.VariablePrecision.FixedCurvature
+
 public import FractalSharkProofs.ReferenceOrbit.SingleThreaded.Schedule
 public import FractalSharkProofs.ReferenceOrbit.CertifiedReturnMap
 public import FractalSharkProofs.ReferenceOrbit.HybridReturnMap
@@ -57,6 +70,7 @@ public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveCorrection
 public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptivePublication
 public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveWork
 public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveSolver
+public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveRates
 public import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveOptions
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapWork
 public import FractalSharkProofs.ReferenceOrbit.MT3.Precision

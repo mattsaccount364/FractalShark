@@ -4,9 +4,9 @@
 
 #include "Exceptions.h"
 #include "HpSharkFloat.h"
-#include "KernelHpSharkNewton.h"
+#include "KernelHpSharkFeatureFinder.h"
 #include "KernelHpSharkReferenceOrbit.h"
-#include "OrbitDevice.h"
+#include "RefOrbitDevice.h"
 
 #include <atomic>
 #include <cstdint>
@@ -19,8 +19,9 @@ namespace HpShark::NTT {
 // Only the table factory dispatches on the parameter family. Each solver
 // owns its device descriptor and setup kernel, including the carry format.
 template <class P>
-using NttWorkspace =
-    std::conditional_t<P::EnableNewtonRaphson, HpSharkNewtonWorkspace<P>, HpSharkReferenceWorkspace<P>>;
+using NttWorkspace = std::conditional_t<P::EnableFeatureFinder,
+                                        HpSharkFeatureFinderWorkspace<P>,
+                                        HpSharkReferenceWorkspace<P>>;
 
 template <class SharkFloatParams> class ReferencePreparedTables {
 public:
@@ -174,13 +175,13 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
 
         workspace.ZReal = allocateSpectrum();
         workspace.ZImag = allocateSpectrum();
-        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+        if constexpr (SharkFloatParams::EnableFeatureFinder) {
             workspace.DzdcReal = allocateSpectrum();
             workspace.DzdcImag = allocateSpectrum();
         }
         workspace.RealOutput = allocateSpectrum();
         workspace.ImagOutput = allocateSpectrum();
-        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+        if constexpr (SharkFloatParams::EnableFeatureFinder) {
             workspace.DzdcRealOutput = allocateSpectrum();
             workspace.DzdcImagOutput = allocateSpectrum();
         }
@@ -190,7 +191,7 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
                               WorkspaceAlignment));
         workspace.RealLimbs = allocateLimbs();
         workspace.ImagLimbs = allocateLimbs();
-        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+        if constexpr (SharkFloatParams::EnableFeatureFinder) {
             workspace.DzdcRealLimbs = allocateLimbs();
             workspace.DzdcImagLimbs = allocateLimbs();
         }
@@ -207,12 +208,12 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
         return workspaceOffset;
     };
     const size_t workspaceBytes = layoutWorkspace(nullptr);
-    auto workspaceStorage = HpShark::OrbitArithmetic::AllocateDevice<void>(
+    auto workspaceStorage = HpShark::RefOrbitArithmetic::AllocateDevice<void>(
         workspaceBytes, "cudaMalloc(Reference workspace storage)");
-    auto workspaceGpu = HpShark::OrbitArithmetic::AllocateDevice<Workspace>(
+    auto workspaceGpu = HpShark::RefOrbitArithmetic::AllocateDevice<Workspace>(
         sizeof(Workspace), "cudaMalloc(Reference workspace descriptor)");
-    HpShark::OrbitArithmetic::CheckCuda(cudaMemset(workspaceStorage.get(), 0, workspaceBytes),
-                                        "cudaMemset(Reference workspace storage)");
+    HpShark::RefOrbitArithmetic::CheckCuda(cudaMemset(workspaceStorage.get(), 0, workspaceBytes),
+                                           "cudaMemset(Reference workspace storage)");
 
     const size_t workspaceOffset = layoutWorkspace(static_cast<uint8_t *>(workspaceStorage.get()));
     workspace.ActualPrecisionLimbs = actualPrecisionLimbs;
@@ -259,7 +260,7 @@ AllocatePreparedTables(uint32_t actualPrecisionLimbs, uint32_t minFusedStages, u
         throw FractalShark::FractalSharkSeriousException(
             "Reference workspace size does not match its layout");
 
-    HpShark::OrbitArithmetic::CheckCuda(
+    HpShark::RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(workspaceGpu.get(), &workspace, sizeof(Workspace), cudaMemcpyHostToDevice),
         "cudaMemcpy(Reference workspace descriptor H2D)");
     return std::make_unique<PreparedTables>(
@@ -287,24 +288,24 @@ PrepareHpSharkReferenceTables(const HpShark::LaunchParams &launchParams,
     auto prepared = ReferenceSetupDetail::AllocatePreparedTables<SharkFloatParams>(
         actualPrecisionLimbs, minFusedStages, maxFusedStages);
     constexpr size_t TempBytes = HpShark::AdditionalUInt64Global * sizeof(uint64_t);
-    auto tempDataOwner = HpShark::OrbitArithmetic::AllocateDevice<uint64_t>(
+    auto tempDataOwner = HpShark::RefOrbitArithmetic::AllocateDevice<uint64_t>(
         TempBytes, "cudaMalloc(Reference setup debug scratch)");
     auto *tempData = tempDataOwner.get();
-    HpShark::OrbitArithmetic::CheckCuda(cudaMemset(tempData, 0, TempBytes),
-                                        "cudaMemset(Reference setup debug scratch)");
+    HpShark::RefOrbitArithmetic::CheckCuda(cudaMemset(tempData, 0, TempBytes),
+                                           "cudaMemset(Reference setup debug scratch)");
 
     auto *workspace = prepared->GetDeviceDescriptor();
     void *kernelArgs[] = {&workspace, &tempData};
     cudaStream_t stream{};
-    if constexpr (SharkFloatParams::EnableNewtonRaphson)
-        ComputeHpSharkNewtonSetup<SharkFloatParams>(launchParams, stream, kernelArgs);
+    if constexpr (SharkFloatParams::EnableFeatureFinder)
+        ComputeHpSharkFeatureFinderSetup<SharkFloatParams>(launchParams, stream, kernelArgs);
     else
         ComputeHpSharkReferenceSetup<SharkFloatParams>(launchParams, stream, kernelArgs);
 
     // If cudaFree reports an earlier failure, unwinding must not
     // attempt to release the same scratch allocation a second time.
-    HpShark::OrbitArithmetic::CheckCuda(cudaFree(tempDataOwner.release()),
-                                        "cudaFree(Reference setup debug scratch)");
+    HpShark::RefOrbitArithmetic::CheckCuda(cudaFree(tempDataOwner.release()),
+                                           "cudaFree(Reference setup debug scratch)");
     return prepared;
 }
 

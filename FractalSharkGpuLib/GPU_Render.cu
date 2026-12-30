@@ -134,10 +134,10 @@ ConvertLocToIndex(size_t X, size_t Y, size_t OriginalWidth)
 #include "GPU_RenderLAv3.cuh"
 #include "LAKernel.cuh"
 #include "LowPrecisionKernels.cuh"
-#include "OrbitStorageBlocks.cuh"
 #include "Perturb.cuh"
 #include "PerturbResultsCollection.cuh"
 #include "ReductionKernels.cuh"
+#include "RefOrbitGpuBlocks.cuh"
 
 namespace FractalShark {
 
@@ -818,7 +818,7 @@ template <class I, class Target, class TargetSub, class Source, class SourceSub>
 uint32_t
 GPURenderer::InitializeOrbitBlocks(
     size_t generation,
-    const OrbitStorage::Blocks::View &view,
+    const RefOrbitBlockView &view,
     I period,
     const LAReference<I, Source, SourceSub, PerturbExtras::Disable> *table)
 {
@@ -835,7 +835,7 @@ GPURenderer::InitializeOrbitBlocks(
 
     m_PerturbResults.DeleteAll();
     const auto upload = [&]() -> uint32_t {
-        auto storage = std::make_unique<OrbitStorage::Blocks::Upload>(m_ComputeStream);
+        auto storage = std::make_unique<RefOrbitGpuBlockUpload>(m_ComputeStream);
         std::unique_ptr<GPU_LAReference<I, Target, TargetSub>> rows;
         // Host data and temporary conversion buffers remain live until the
         // stream finishes, including on a failed allocation or transfer.
@@ -870,41 +870,41 @@ GPURenderer::InitializeOrbitBlocks(
 
 template uint32_t GPURenderer::InitializeOrbitBlocks<uint32_t, float, float, float, float>(
     size_t,
-    const OrbitStorage::Blocks::View &,
+    const RefOrbitBlockView &,
     uint32_t,
     const LAReference<uint32_t, float, float, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
     InitializeOrbitBlocks<uint32_t, HDRFloat<float>, float, HDRFloat<float>, float>(
         size_t,
-        const OrbitStorage::Blocks::View &,
+        const RefOrbitBlockView &,
         uint32_t,
         const LAReference<uint32_t, HDRFloat<float>, float, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::InitializeOrbitBlocks<uint64_t, float, float, float, float>(
     size_t,
-    const OrbitStorage::Blocks::View &,
+    const RefOrbitBlockView &,
     uint64_t,
     const LAReference<uint64_t, float, float, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
     InitializeOrbitBlocks<uint64_t, HDRFloat<float>, float, HDRFloat<float>, float>(
         size_t,
-        const OrbitStorage::Blocks::View &,
+        const RefOrbitBlockView &,
         uint64_t,
         const LAReference<uint64_t, HDRFloat<float>, float, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::InitializeOrbitBlocks<uint32_t, double, double, double, double>(
     size_t,
-    const OrbitStorage::Blocks::View &,
+    const RefOrbitBlockView &,
     uint32_t,
     const LAReference<uint32_t, double, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
     InitializeOrbitBlocks<uint32_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, double, double>(
         size_t,
-        const OrbitStorage::Blocks::View &,
+        const RefOrbitBlockView &,
         uint32_t,
         const LAReference<uint32_t, double, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
     InitializeOrbitBlocks<uint32_t, HDRFloat<double>, double, HDRFloat<double>, double>(
         size_t,
-        const OrbitStorage::Blocks::View &,
+        const RefOrbitBlockView &,
         uint32_t,
         const LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::InitializeOrbitBlocks<uint32_t,
@@ -913,24 +913,24 @@ template uint32_t GPURenderer::InitializeOrbitBlocks<uint32_t,
                                                      HDRFloat<double>,
                                                      double>(
     size_t,
-    const OrbitStorage::Blocks::View &,
+    const RefOrbitBlockView &,
     uint32_t,
     const LAReference<uint32_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::InitializeOrbitBlocks<uint64_t, double, double, double, double>(
     size_t,
-    const OrbitStorage::Blocks::View &,
+    const RefOrbitBlockView &,
     uint64_t,
     const LAReference<uint64_t, double, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
     InitializeOrbitBlocks<uint64_t, CudaDblflt<MattDblflt>, CudaDblflt<MattDblflt>, double, double>(
         size_t,
-        const OrbitStorage::Blocks::View &,
+        const RefOrbitBlockView &,
         uint64_t,
         const LAReference<uint64_t, double, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::
     InitializeOrbitBlocks<uint64_t, HDRFloat<double>, double, HDRFloat<double>, double>(
         size_t,
-        const OrbitStorage::Blocks::View &,
+        const RefOrbitBlockView &,
         uint64_t,
         const LAReference<uint64_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
 template uint32_t GPURenderer::InitializeOrbitBlocks<uint64_t,
@@ -939,7 +939,7 @@ template uint32_t GPURenderer::InitializeOrbitBlocks<uint64_t,
                                                      HDRFloat<double>,
                                                      double>(
     size_t,
-    const OrbitStorage::Blocks::View &,
+    const RefOrbitBlockView &,
     uint64_t,
     const LAReference<uint64_t, HDRFloat<double>, double, PerturbExtras::Disable> *);
 

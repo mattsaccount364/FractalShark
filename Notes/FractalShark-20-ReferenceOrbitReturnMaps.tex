@@ -139,7 +139,7 @@ interpolation, perturbation tails and acceptance for all four engines.
 \begin{description}
 \item[CPU ST.] The serial loop forms \((x+y)(x-y)\) and \((2x)y\)
   before adding the corresponding components of \(c_\star\).
-  Selecting CPU ST explicitly also keeps coefficient training serial.
+  CPU ST also keeps coefficient training and interpolation serial.
 \item[CPU MT3.] Two workers compute \(x^2\) and \(y^2\) while the
   caller computes \(2(xy)+\Im c_\star\). After both workers finish,
   the caller forms \(x^2-y^2+\Re c_\star\). The three products read
@@ -618,6 +618,35 @@ calculation in \cref{subsec:proof-return-horizon} describes the
 allowance for a known continuation. The running algorithm has
 only its present bounds and the history of earlier passes.
 
+\paragraph{Parallel evaluation of one endpoint.}
+The \(n-1\) summands in \eqref{eq:hybrid-interpolate} use the same
+target and read only the selected observations. Each can therefore
+form its numerator, denominator, quotient and residual bound
+independently. For example, six observations supply five such jobs
+because the zero node supplies the initial value \(y_0\). For a
+multi-term evaluation, CPU MT3 and both GPU engines use at most
+\(\min(n-1,h)\) CPU threads including the caller, where \(h\) is the
+number of available logical processors. Auto -- Adaptive follows the
+selected engine. The GPU can continue its speculative batch while
+the CPU works. MT3 first releases its square workers for reuse.
+
+Each thread preserves the factor order within a term and uses private
+MPIR temporaries. It writes the quotient and its radius into a slot
+owned by the caller, then publishes completion with a release store.
+After computing its own share, the caller polls the slots with acquire
+loads and adds terms in increasing node order. Both the rounded
+coordinate sum and the outward error sum depend on that order. Keeping
+it fixed preserves the serial arithmetic in \eqref{eq:hybrid-continuation}
+for the same inputs and precision. The bounds in
+\cref{subsec:proof-interpolated-return} apply to each checked term
+and to the ordered sum. The synchronization and MPIR implementation
+remain outside the mathematical proof.
+
+The caller joins the workers even if a denominator check fails or
+the calculation is cancelled. The workers park between evaluations.
+Temporary storage scales with the working precision and at most eight
+terms, independently of the number of iterations in the block.
+
 \paragraph{Committing a jump.}
 The CPU tries the longest available length first. A rejected
 proposal leaves the ordinary cursor in place. Only a successful
@@ -708,6 +737,15 @@ Tail steps use individual CPU perturbations. For a completed
 hybrid calculation these four disjoint counts add to the reference
 length less one. A partial final block contributes only the
 positions reached before the stop.
+
+Render Details distinguishes proposed jumps from endpoint evaluations.
+The disk and node selection tests can reject a proposal before any
+quotient is needed. The evaluation count includes endpoints subsequently
+rejected by the continuation or sample checks. The reported milliseconds
+cover the endpoint arithmetic and worker coordination, excluding the
+prefix scan, node selection and publication of the interior. GPU work
+can overlap that interval, so it cannot be added to the GPU time to
+obtain the total reference time.
 
 \begin{table}[!htbp]
 \centering

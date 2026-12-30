@@ -14,7 +14,7 @@ Let $N$ count the published coordinate pairs
 $(\hat{x}_n,\hat{y}_n)$, including the origin. A perturbation loop
 typically consumes consecutive pairs. An LA skip can move the reader
 to an arbitrary index. The renderer selects the arithmetic and
-\code{OrbitStorage::Mode} selects one of five ways to supply those
+\code{RefOrbitStorageMode} selects one of five ways to supply those
 pairs to both kinds of reads.
 
 \begin{description}
@@ -49,7 +49,7 @@ the number of stored records.
 The producers in \cref{sec:ref-orbit-calc} publish samples in
 logical order. A return map also supplies every sample, including
 the interiors of repeated blocks (\cref{subsec:return-map-delivery}).
-\code{OrbitStorage::Builder} consumes each successor once and retains
+\code{RefOrbitStorageBuilder} consumes each successor once and retains
 its state across batches. The packed writer buffers a bounded tail
 alongside its growing output. The waypoint writer retains a prediction
 and emits an absolute pair when its error test fires. Neither requires

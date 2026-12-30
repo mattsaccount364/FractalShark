@@ -3,9 +3,9 @@
 #include "Fractal.h"
 #include "LAReference.h"
 #include "LAv3Construction.h"
-#include "OrbitStorageLossyRC.h"
 #include "PerturbationResults.h"
 #include "PointZoomBBConverter.h"
+#include "RefOrbit/RefOrbitVectorCursor.h"
 #include "RenderTestSupport.h"
 #include "RenderThreadPool.h"
 #include "ScopedMpir.h"
@@ -1812,7 +1812,7 @@ CheckHierarchyLifetime()
     // as the source. A different method intentionally misses the cache.
     ASSERT_TRUE(camera.SetRenderAlgorithm(
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
-    camera.SetOrbitStorage({OrbitStorage::VectorMethod<extras>});
+    camera.SetOrbitStorage({RefOrbitVectorMethod<extras>});
     camera.SetIterType(sizeof(IterType) == 4 ? IterTypeEnum::Bits32 : IterTypeEnum::Bits64);
     camera.SetNumIterations<IterType>(18'000);
     constexpr auto v2 = RefOrbitCalc::Extras::IncludeLAv2;
@@ -1954,7 +1954,7 @@ TEST(OrbitStorage_IndependentLAGrouping)
         cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
         const auto fetch = [&](bool encoded) {
             camera.SetOrbitStorage(
-                {encoded ? OrbitStorage::Mode::LosslessFma : OrbitStorage::Mode::Uncompressed});
+                {encoded ? RefOrbitStorageMode::LosslessFma : RefOrbitStorageMode::Uncompressed});
             return cache.GetAndCreateUsefulPerturbationResults<uint32_t,
                                                                HDRFloat<double>,
                                                                double,
@@ -2043,7 +2043,7 @@ TEST(LosslessRows_ConstructionAndCache)
     camera.SetNumIterations<uint32_t>(200000);
     ASSERT_TRUE(camera.SetRenderAlgorithm(
         GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR)));
-    camera.SetOrbitStorage({OrbitStorage::Mode::LosslessFmaBitmap});
+    camera.SetOrbitStorage({RefOrbitStorageMode::LosslessFmaBitmap});
     RefOrbitCalc cache{camera, UINT64_MAX};
     cache.SetOptions(AddPointOptions::DontSave);
     cache.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::STPeriodicity);
@@ -2312,7 +2312,7 @@ CheckCompressedCursor()
         }
         CheckedWaypoints<T> table{points.data(), points.size()};
         const auto stored = static_cast<I>(points.size());
-        FractalShark::OrbitStorage::Cursor<FractalShark::OrbitStorage::Mode::LossyRC, I, T> cursor;
+        FractalShark::RefOrbitStorageCursor<FractalShark::RefOrbitStorageMode::LossyRC, I, T> cursor;
         for (I start = entries; start > 0; --start) {
             cursor.Seek(table, stored, entries, start - 1, cx, cy);
             for (I i = start - 1; i < entries; ++i) {
@@ -2344,7 +2344,7 @@ CheckCompressedCursor()
             return m_Point(slot);
         }
     };
-    FractalShark::OrbitStorage::Cursor<FractalShark::OrbitStorage::Mode::LossyRC, I, T> cursor;
+    FractalShark::RefOrbitStorageCursor<FractalShark::RefOrbitStorageMode::LossyRC, I, T> cursor;
     cursor.Seek(Dense{virtualTable}, count, count, count - 1, cx, cy);
     ASSERT_EQ(cursor.NextSlot, count);
     ASSERT_EQ(cursor.Index, count - 1);
@@ -2383,10 +2383,11 @@ TraceCompressedOrbit(std::ostream &out, unsigned view, IterType cappedAt)
     ASSERT_EQ(descriptor.GetUncompressedSize(), count);
     const auto *points = descriptor.GetFullOrbit();
     ASSERT_EQ(points[0].u.f.CompressionIndex, 0ull);
-    OrbitStorage::Reader<IterType, HDRFloat<T>, extras> reader{*source};
+    RefOrbitStorageReader<IterType, HDRFloat<T>, extras> reader{*source};
     CheckedWaypoints<HDRFloat<T>> table{points, static_cast<size_t>(stored)};
-    FractalShark::OrbitStorage::Cursor<FractalShark::OrbitStorage::Mode::LossyRC, IterType, HDRFloat<T>>
-        cursor;
+    FractalShark::
+        RefOrbitStorageCursor<FractalShark::RefOrbitStorageMode::LossyRC, IterType, HDRFloat<T>>
+            cursor;
     cursor.Seek(
         table, static_cast<IterType>(stored), count, 0, source->GetOrbitXLow(), source->GetOrbitYLow());
     size_t afterLast = 0;

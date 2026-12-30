@@ -1,5 +1,5 @@
 #include "DirectConvolutionSession_cu.h"
-#include "OrbitRecurrence_cu.h"
+#include "RefOrbitRecurrence_cu.h"
 
 namespace HpShark::DirectConvolution {
 // The two carry blocks read the same origin that was used to form the
@@ -52,11 +52,11 @@ Render(Endpoint<P> *state,
     }
     for (int step = 0; step < count; ++step) {
         if constexpr (capture) {
-            HpShark::OrbitArithmetic::CaptureLeadingPair(*state, points, step);
+            HpShark::RefOrbitArithmetic::CaptureLeadingPair(*state, points, step);
             // Z is immutable across the grid until the product barrier.
             // Every block sees the same end marker. A short capture has no
             // resumable endpoint, so no previous column bank needs repair.
-            if (HpShark::OrbitArithmetic::EndCapture(*state)) {
+            if (HpShark::RefOrbitArithmetic::EndCapture(*state)) {
                 if (leader) {
                     state->OutputIterCount = step + 1;
                     state->PeriodicityStatus = PeriodicityResult::Escaped;
@@ -64,7 +64,7 @@ Render(Endpoint<P> *state,
                 return;
             }
         } else if (leader) {
-            HpShark::OrbitArithmetic::CheckPeriodicity<P>(state, step);
+            HpShark::RefOrbitArithmetic::CheckPeriodicity<P>(state, step);
         }
         const int bank = capture ? 0 : (step & 1);
         auto &slot = bank ? work->Odd : work->Even;
@@ -79,8 +79,8 @@ Render(Endpoint<P> *state,
         else
             __syncthreads();
         if constexpr (!capture && HpSharkReferenceResults<P>::PublishesBinary64) {
-            if (HpShark::OrbitArithmetic::OwnsPublication())
-                HpShark::OrbitArithmetic::RepairPublication(state, step);
+            if (HpShark::RefOrbitArithmetic::OwnsPublication())
+                HpShark::RefOrbitArithmetic::RepairPublication(state, step);
         }
         if (!capture && step == 0 && state->PeriodicityStatus != PeriodicityResult::Continue)
             return;

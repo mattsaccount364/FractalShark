@@ -149,7 +149,7 @@ ReadCoordinate(std::istream &in, HighPrecision &coordinate)
 }
 
 void
-Validate(const Metadata &info, const OrbitStorage::Blocks::View &view)
+Validate(const Metadata &info, const RefOrbitBlockView &view)
 {
     const uint64_t limit = info.WideCounters ? INT64_MAX - 1 : INT32_MAX - 1;
     constexpr int64_t maxDepth = static_cast<int64_t>(FractalLimits::MaxPrecisionBits);
@@ -160,37 +160,37 @@ Validate(const Metadata &info, const OrbitStorage::Blocks::View &view)
         !std::isfinite(info.Radius.getMantissa()) || !(info.Radius.getMantissa() > 0) ||
         info.Radius.getExp() < -maxDepth || info.Radius.getExp() > maxDepth)
         throw FractalSharkSeriousException("Invalid exact Imagina reference limits, radius or viewport");
-    if (!OrbitStorage::IsPacked(view.Settings.Method))
+    if (!IsPackedRefOrbit(view.Settings.Method))
         throw FractalSharkSeriousException("Unsupported exact Imagina predictor");
 }
 
 // Keep the v1 extension independent of runtime enum ordering. Tag 1 was
 // reserved for a development format and has never been a valid exact file.
 uint64_t
-EncodeMethod(OrbitStorage::Mode method)
+EncodeMethod(RefOrbitStorageMode method)
 {
     switch (method) {
-        case OrbitStorage::Mode::LosslessFma:
+        case RefOrbitStorageMode::LosslessFma:
             return 0;
-        case OrbitStorage::Mode::LosslessFixedBitmap:
+        case RefOrbitStorageMode::LosslessFixedBitmap:
             return 2;
-        case OrbitStorage::Mode::LosslessFmaBitmap:
+        case RefOrbitStorageMode::LosslessFmaBitmap:
             return 3;
         default:
             throw FractalSharkSeriousException("Unsupported exact Imagina predictor");
     }
 }
 
-OrbitStorage::Mode
+RefOrbitStorageMode
 DecodeMethod(uint64_t tag)
 {
     switch (tag) {
         case 0:
-            return OrbitStorage::Mode::LosslessFma;
+            return RefOrbitStorageMode::LosslessFma;
         case 2:
-            return OrbitStorage::Mode::LosslessFixedBitmap;
+            return RefOrbitStorageMode::LosslessFixedBitmap;
         case 3:
-            return OrbitStorage::Mode::LosslessFmaBitmap;
+            return RefOrbitStorageMode::LosslessFmaBitmap;
         default:
             throw FractalSharkSeriousException("Unsupported exact Imagina predictor");
     }
@@ -200,7 +200,7 @@ DecodeMethod(uint64_t tag)
 void
 Write(std::ostream &file,
       const Metadata &info,
-      const OrbitStorage::Blocks::View &view,
+      const RefOrbitBlockView &view,
       const std::function<void(std::ostream &)> &writePrefix)
 {
     Validate(info, view);
@@ -219,7 +219,7 @@ Write(std::ostream &file,
     Put(out, info.Limit);
     Put(out, info.ReferenceLimit);
     Put(out, info.Period);
-    Put(out, OrbitStorage::Blocks::Bits(info.Radius.getMantissa()));
+    Put(out, RefOrbitWordBits(info.Radius.getMantissa()));
     Put(out, static_cast<uint64_t>(info.Radius.getExp()));
     Put(out, EncodeMethod(view.Settings.Method));
     Put(out, view.Settings.BlockSize);
@@ -227,8 +227,8 @@ Write(std::ostream &file,
     Put(out, view.PhysicalCount);
     Put(out, view.SpanCount);
     Put(out, view.WordCount());
-    Put(out, OrbitStorage::Blocks::Bits(view.C.X));
-    Put(out, OrbitStorage::Blocks::Bits(view.C.Y));
+    Put(out, RefOrbitWordBits(view.C.X));
+    Put(out, RefOrbitWordBits(view.C.Y));
     Put(out, static_cast<uint64_t>(view.C.FixedX));
     Put(out, static_cast<uint64_t>(view.C.FixedY));
     for (const auto *coordinate : {&info.X, &info.Y, &info.MinX, &info.MinY, &info.MaxX, &info.MaxY})
@@ -248,7 +248,7 @@ Write(std::ostream &file,
 std::unique_ptr<Recovery>
 TryRead(std::istream &file,
         const Imagina::IMFileHeader &header,
-        OrbitStorage::Dictionary upload,
+        RefOrbitDictionaryPolicy upload,
         const std::wstring &scratch)
 {
     file.seekg(0, std::ios::end);
@@ -285,7 +285,7 @@ TryRead(std::istream &file,
         throw FractalSharkSeriousException("Unsupported exact Imagina extension or version");
     auto result = std::make_unique<Recovery>();
     auto &info = result->Info;
-    OrbitStorage::Blocks::View view{};
+    RefOrbitBlockView view{};
     const auto flags = Get(in);
     if (flags & ~(Extended | Single | WideCounters | Paired))
         throw FractalSharkSeriousException("Unsupported exact Imagina flags");
@@ -297,7 +297,7 @@ TryRead(std::istream &file,
     info.Limit = Get(in);
     info.ReferenceLimit = Get(in);
     info.Period = Get(in);
-    info.Radius.setMantissa(OrbitStorage::Blocks::Number(Get(in)));
+    info.Radius.setMantissa(RefOrbitDoubleFromBits(Get(in)));
     info.Radius.setExp(std::bit_cast<int64_t>(Get(in)));
     const auto method = Get(in);
     const auto blockSize = Get(in);
@@ -308,8 +308,8 @@ TryRead(std::istream &file,
     view.PhysicalCount = Get(in);
     view.SpanCount = Get(in);
     const auto words = Get(in);
-    view.C.X = OrbitStorage::Blocks::Number(Get(in));
-    view.C.Y = OrbitStorage::Blocks::Number(Get(in));
+    view.C.X = RefOrbitDoubleFromBits(Get(in));
+    view.C.Y = RefOrbitDoubleFromBits(Get(in));
     view.C.FixedX = std::bit_cast<int64_t>(Get(in));
     view.C.FixedY = std::bit_cast<int64_t>(Get(in));
     for (auto *coordinate : {&info.X, &info.Y, &info.MinX, &info.MinY, &info.MaxX, &info.MaxY})
@@ -317,16 +317,15 @@ TryRead(std::istream &file,
     Validate(info, view);
     if (buffer.Size() > footer)
         throw FractalSharkSeriousException("Truncated exact Imagina metadata");
-    result->Packed =
-        OrbitStorage::Blocks::Orbit::ReadPacked(in, view, words, footer - buffer.Size(), scratch);
+    result->Packed = RefOrbitBlockStore::ReadPacked(in, view, words, footer - buffer.Size(), scratch);
     if (buffer.Size() != footer || Get(in) != magic || Get(in) != offset || Get(in) != length ||
         buffer.Checksum() != checksum)
         throw FractalSharkSeriousException("Exact Imagina checksum mismatch");
-    OrbitStorage::Blocks::Cursor cursor{};
+    RefOrbitHostBlockCursor cursor{};
     const auto zero = result->Packed->Read(cursor, 0);
-    const auto expected =
-        view.Extended ? OrbitStorage::Blocks::Sample::Capture(HDRFloat<double>{}, HDRFloat<double>{})
-                      : OrbitStorage::Blocks::Sample{};
+    const auto expected = view.Extended
+                              ? RefOrbitSampleWords::Capture(HDRFloat<double>{}, HDRFloat<double>{})
+                              : RefOrbitSampleWords{};
     if (!(zero == expected))
         throw FractalSharkSeriousException("Invalid initial sample in exact Imagina reference");
     return result;

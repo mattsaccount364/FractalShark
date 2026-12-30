@@ -19,7 +19,7 @@ namespace FractalShark {
 class Fractal;
 enum class CompressToDisk;
 enum class FeatureFinderMode;
-enum class NRInnerLoopBackend;
+enum class FeatureFinderBackend;
 enum class RenderAlgorithmEnum : uint32_t;
 
 } // namespace FractalShark
@@ -108,7 +108,7 @@ private:
     void OnFeatureFinderZoom();
     void OnFeatureFinderClear();
     void OnFeatureFinderResume();
-    void OnNrInnerLoop(NRInnerLoopBackend backend);
+    void OnFeatureFinderBackend(FeatureFinderBackend backend);
 
     void OnSelectBuiltInView(size_t oneBasedIndex);
 

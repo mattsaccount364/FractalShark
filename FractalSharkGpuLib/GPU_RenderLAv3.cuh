@@ -1,6 +1,6 @@
 #pragma once
 #include "LAv3Kernel.cuh"
-#include "OrbitStorageBlocks.cuh"
+#include "RefOrbitGpuBlocks.cuh"
 
 // Compiled in the renderer translation unit alongside the typed orbit
 // collection accessors and the padded output index calculation.

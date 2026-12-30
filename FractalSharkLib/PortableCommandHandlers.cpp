@@ -3,7 +3,7 @@
 
 #include "stdafx.h"
 #include "PortableCommandHandlers.h"
-#include "RefOrbitBackendPolicy.h"
+#include "RefOrbit/RefOrbitBackendPolicy.h"
 #include <utility>
 
 #include "AlgCmds.h"
@@ -11,8 +11,8 @@
 #include "Exceptions.h"
 #include "Fractal.h"
 #include "MenuState.h"
-#include "OrbitStorageCommands.h"
-#include "RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitStorageCommands.h"
 #include "RenderAlgorithm.h"
 #include "RenderBenchmark.h"
 #include "WaitCursor.h"
@@ -51,9 +51,9 @@ EffectOf(FractalCommand command) noexcept
     if (command >= FractalCommand::StandardView && command <= FractalCommand::View40)
         return CommandEffect::Render;
     if (TryFindAlgForCommand(command) || RefOrbitBackendPolicy::FromCommand(command) ||
-        OrbitStorage::FromCommand(command))
+        RefOrbitStorageFromCommand(command))
         return CommandEffect::Deferred;
-    for (const auto &choice : NewtonChoices)
+    for (const auto &choice : FeatureFinderChoices)
         if (choice.Command == command)
             return CommandEffect::Plain;
     for (const auto &choice : FeatureAutoZoomChoices)
@@ -323,16 +323,16 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
         return;
     }
 
-    if (const auto method = OrbitStorage::FromCommand(cmd)) {
+    if (const auto method = RefOrbitStorageFromCommand(cmd)) {
         QueueEdit(GetFractal(), cmd, "select orbit storage", [selected = *method](Fractal &f) {
             f.SetOrbitStorage({selected});
         });
         return;
     }
 
-    for (const auto &choice : NewtonChoices) {
+    for (const auto &choice : FeatureFinderChoices) {
         if (choice.Command == cmd) {
-            OnNrInnerLoop(choice.Backend);
+            OnFeatureFinderBackend(choice.Backend);
             return;
         }
     }
@@ -1108,16 +1108,16 @@ PortableCommandHandlers::OnFeatureFinderResume()
             "resume Newton refinement",
             [](Fractal &f) {
                 f.ResetStopCalculating();
-                return f.ResumeNRFromCheckpoint();
+                return f.ResumeFeatureFinderFromCheckpoint();
             },
             false);
 }
 
 void
-PortableCommandHandlers::OnNrInnerLoop(NRInnerLoopBackend backend)
+PortableCommandHandlers::OnFeatureFinderBackend(FeatureFinderBackend backend)
 {
     GetFractal().EnqueueMutation("select Newton refinement backend",
-                                 [backend](Fractal &f) { f.SetNRInnerLoopBackend(backend); });
+                                 [backend](Fractal &f) { f.SetFeatureFinderBackend(backend); });
 }
 
 // ---- Built-In Views -------------------------------------------------------

@@ -1021,7 +1021,7 @@ void
 RenderThreadPool::DescribeDisplayed(std::string &body, std::string &clipboard) const
 {
     std::optional<PresentedViewState> view;
-    std::optional<FractalShark::OrbitProgressInfo> progress;
+    std::optional<FractalShark::RefOrbitProgressInfo> progress;
     {
         std::lock_guard guard(m_LastPresentedViewMutex);
         progress = m_DisplayedProgress;
@@ -1518,22 +1518,22 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
     // Bind only while the serialized interactive calculation is using this
     // reference calculator. Offline renders, benchmarks and Newton never
     // install a sink. No GUI lifetime is extended by a queued histogram.
-    std::optional<FractalShark::OrbitProgressSink> sink;
+    std::optional<FractalShark::RefOrbitProgressSink> sink;
     if (m_NativeWindow && item.WorkMode == RenderWorkMode::Render &&
         item.PresentationMode == RenderPresentationMode::Immediate) {
         const auto generation = item.Supersedable ? item.EnqueueGeneration : uint64_t{0};
-        sink.emplace(FractalShark::OrbitProgressSink{
+        sink.emplace(FractalShark::RefOrbitProgressSink{
             item.ScrnWidth,
             item.ScrnHeight,
             [this, &item, generation] { return PreviewIsCurrent(item.DisplayEpoch, generation); },
-            [this, &item, generation](const FractalShark::OrbitProgressInfo &info,
-                                      const FractalShark::OrbitDensity &density) {
+            [this, &item, generation](const FractalShark::RefOrbitProgressInfo &info,
+                                      const FractalShark::RefOrbitDensity &density) {
                 RenderFrame frame{};
                 frame.SequenceNumber = item.SequenceNumber;
                 frame.OutputWidth = info.Width;
                 frame.OutputHeight = info.Height;
                 frame.IsProgressive = true;
-                frame.Progress = std::make_unique<FractalShark::OrbitProgressFrame>(
+                frame.Progress = std::make_unique<FractalShark::RefOrbitProgressFrame>(
                     info, item.DisplayEpoch, generation, density);
                 m_FrameQueue.Push(std::move(frame));
             }});
@@ -2475,7 +2475,7 @@ RenderThreadPool::ExecuteDisplay(RenderWorkItem &item)
             if (m_OrbitGeneration && m_HasOrbit) {
                 const size_t width = m_PendingWidth ? m_PendingWidth : m_Fractal->GetScrnWidth();
                 const size_t height = m_PendingHeight ? m_PendingHeight : m_Fractal->GetScrnHeight();
-                view.emplace(FractalShark::ReferenceOrbitView{*m_OrbitGeneration, width, height});
+                view.emplace(FractalShark::RefOrbitDisplay{*m_OrbitGeneration, width, height});
                 view->Resize(width, height);
             }
         } else {

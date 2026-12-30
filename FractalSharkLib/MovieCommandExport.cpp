@@ -6,9 +6,9 @@
 #include "Environment.h"
 #include "Exceptions.h"
 #include "Fractal.h"
-#include "RefOrbitBackendPolicy.h"
+#include "RefOrbit/RefOrbitBackendPolicy.h"
 #include "RenderAlgorithm.h"
-#include "SaveFileTransaction.h"
+#include "TransactionalFileSave.h"
 
 #include <algorithm>
 #include <chrono>
@@ -140,7 +140,7 @@ SerializeMovieConfiguration(Fractal &fractal)
     WriteMovieSetting(output, "render-algorithm", "AutoSelect");
     WriteMovieSetting(output, "perturbation-alg", "Auto");
     WriteMovieSetting(
-        output, "orbit-storage", OrbitStorage::Describe(fractal.GetOrbitStorage().Method).Key);
+        output, "orbit-storage", DescribeRefOrbitStorage(fractal.GetOrbitStorage().Method).Key);
     const auto &la = fractal.GetLAParameters();
     const auto grouping = la.GetGrouping();
     WriteMovieSetting(output,
@@ -248,7 +248,7 @@ MovieIniComments(std::string_view key)
     } else if (key == "orbit-storage") {
         comments
             << "# Per-pixel reference storage. Frames without a compatible reader use uncompressed.\n";
-        for (const auto &method : OrbitStorage::Methods) {
+        for (const auto &method : RefOrbitStorageMethods) {
             choice(method.Key);
             comments << '\n';
         }
@@ -420,9 +420,9 @@ SaveMovieConfiguration(const MovieCommandExport &output, const MovieConfiguratio
         }
     } cleanup{output};
     const auto write = [](const std::filesystem::path &path, std::string_view text) {
-        const auto result = SaveFileTransaction::Write(FractalShark::Platform::FromFsPath(path),
-                                                       SaveOverwritePolicy::SkipExisting,
-                                                       [text](std::ostream &stream) { stream << text; });
+        const auto result = WriteFileTransactionally(FractalShark::Platform::FromFsPath(path),
+                                                     SaveOverwritePolicy::SkipExisting,
+                                                     [text](std::ostream &stream) { stream << text; });
         if (!result.Succeeded() || result.Outcome != SaveOutcome::Written) {
             throw FractalSharkSeriousException("Could not save movie job: " + result.Diagnostic);
         }

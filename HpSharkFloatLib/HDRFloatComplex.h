@@ -6,15 +6,17 @@
 
 namespace FractalShark {
 
-template <class SubType> class HDRFloatComplex {
+// A shared binary exponent keeps both components on the same grid. Render
+// types retain the original 32-bit layout. Host precision estimates can use
+// the wider range without losing the relative scale of the components.
+template <class SubType, class TExp> class HDRFloatComplex {
 
 private:
     SubType mantissaReal;
     SubType mantissaImag;
-    int32_t exp;
+    TExp exp;
 
-    using HDRFloat = HDRFloat<SubType>;
-    using TExp = int32_t;
+    using HDRFloat = FractalShark::HDRFloat<SubType, HDROrder::Left, TExp>;
 
 public:
     using TemplateSubType = SubType;
@@ -33,6 +35,30 @@ public:
     friend class HDRFloatComplex<CudaDblflt<dblflt>>;
 
 #ifndef __CUDACC__
+    // Preserve both MPIR significands on a shared frexp grid, including
+    // subnormals. This conversion is used for host precision estimates,
+    // where the renderer's small-addend cutoff would discard useful bits.
+    static HDRFloatComplex
+    FromMpfAligned(mpf_srcptr real, mpf_srcptr imag)
+    requires(std::is_same_v<SubType, double> && std::is_same_v<TExp, int64_t>)
+    {
+        const auto x = HDRFloat::FromMpfComponents(real);
+        const auto y = HDRFloat::FromMpfComponents(imag);
+        const auto exponent = !mpf_sgn(real)   ? y.getExp()
+                              : !mpf_sgn(imag) ? x.getExp()
+                                               : std::max(x.getExp(), y.getExp());
+        const auto align = [exponent](const HDRFloat &value) {
+            constexpr int limit =
+                -std::numeric_limits<double>::min_exponent + std::numeric_limits<double>::digits;
+            const auto distance =
+                static_cast<uint64_t>(exponent) - static_cast<uint64_t>(value.getExp());
+            return value.getMantissa() == 0 || distance > limit
+                       ? 0.0
+                       : std::ldexp(value.getMantissa(), -static_cast<int>(distance));
+        };
+        return HDRFloatComplex{exponent, align(x), align(y)};
+    }
+
     template <bool IntegerOutput>
     CUDA_CRAP std::string
     ToString() const
@@ -158,7 +184,7 @@ public:
         this->exp = other.exp;
     }
 
-    CUDA_CRAP constexpr HDRFloatComplex(const HDRFloatComplex &other, int exp)
+    CUDA_CRAP constexpr HDRFloatComplex(const HDRFloatComplex &other, TExp exp)
     {
         this->mantissaReal = other.mantissaReal;
         this->mantissaImag = other.mantissaImag;

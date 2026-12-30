@@ -3,7 +3,7 @@
 #include "About.h"
 #include "CliArguments.h"
 #include "FractalPalette.h"
-#include "RefOrbitBackendPolicy.h"
+#include "RefOrbit/RefOrbitBackendPolicy.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -323,10 +323,10 @@ ParseArgs(int argc, char *argv[], CliArgs &a, std::ostream &errorOut)
             const auto *value = expectValue(i, "--orbit-storage");
             if (!value)
                 return false;
-            a.Storage = OrbitStorage::Parse(value);
+            a.Storage = ParseRefOrbitStorage(value);
             if (!a.Storage) {
                 errorOut << "Unknown --orbit-storage value " << value << ". Choose one of";
-                for (const auto &method : OrbitStorage::Methods)
+                for (const auto &method : RefOrbitStorageMethods)
                     errorOut << ' ' << method.Key;
                 errorOut << '\n';
                 return false;

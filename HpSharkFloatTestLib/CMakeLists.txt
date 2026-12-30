@@ -5,9 +5,10 @@ target_sources(HpSharkFloatTestLib PRIVATE
     HpSharkFloatTestLib.cpp
     KernelInvokeReferenceCorrectness.cpp
     ReferenceReferenceOrbit2.cpp
-    TestNewtonRaphson.cpp
+    TestFeatureFinder.h
+    TestFeatureFinder.cpp
     Tests.cpp
-    OrbitAudit.h
+    RefOrbitAudit.h
     TestTracker.cpp
 )
 

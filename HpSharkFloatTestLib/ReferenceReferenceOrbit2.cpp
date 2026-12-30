@@ -253,16 +253,16 @@ EnsureGlobalFusedWorkspace(uint32_t capacity, uint32_t limbCapacity)
         global.ZImag = std::make_unique<uint64_t[]>(capacity);
         global.RealOutput = std::make_unique<uint64_t[]>(capacity);
         global.ImagOutput = std::make_unique<uint64_t[]>(capacity);
-        if constexpr (SharkFloatParams::EnableNewtonRaphson)
+        if constexpr (SharkFloatParams::EnableFeatureFinder)
             global.DzdcRealOutput = std::make_unique<uint64_t[]>(capacity);
-        if constexpr (SharkFloatParams::EnableNewtonRaphson)
+        if constexpr (SharkFloatParams::EnableFeatureFinder)
             global.DzdcImagOutput = std::make_unique<uint64_t[]>(capacity);
         global.Product = std::make_unique<uint64_t[]>(capacity);
         global.RealLimbs = std::make_unique<int64_t[]>(limbCapacity);
         global.ImagLimbs = std::make_unique<int64_t[]>(limbCapacity);
-        if constexpr (SharkFloatParams::EnableNewtonRaphson)
+        if constexpr (SharkFloatParams::EnableFeatureFinder)
             global.DzdcRealLimbs = std::make_unique<int64_t[]>(limbCapacity);
-        if constexpr (SharkFloatParams::EnableNewtonRaphson)
+        if constexpr (SharkFloatParams::EnableFeatureFinder)
             global.DzdcImagLimbs = std::make_unique<int64_t[]>(limbCapacity);
         global.MagnitudeDigits = std::make_unique<uint32_t[]>(limbCapacity);
         global.Magnitude = std::make_unique<uint32_t[]>(limbCapacity);
@@ -301,7 +301,7 @@ EnsureGlobalFusedWorkspace(uint32_t capacity, uint32_t limbCapacity)
         global.OutputZImag = std::make_unique<HpSharkFloat<SharkFloatParams>>();
     }
 
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         if (!global.DzdcReal) {
             global.DzdcReal = std::make_unique<uint64_t[]>(capacity);
             global.DzdcImag = std::make_unique<uint64_t[]>(capacity);
@@ -360,11 +360,11 @@ LoadPreparedTables(const HpShark::NTT::ReferencePreparedTables<SharkFloatParams>
     // The solvers have different descriptor layouts. Bind the copy to the
     // prepared table's pointee type, including the Newton spectra.
     typename HpShark::NTT::ReferencePreparedTables<SharkFloatParams>::Workspace deviceWorkspace{};
-    HpShark::OrbitArithmetic::CheckCuda(cudaMemcpy(&deviceWorkspace,
-                                                   preparedTables.GetDeviceDescriptor(),
-                                                   sizeof(deviceWorkspace),
-                                                   cudaMemcpyDeviceToHost),
-                                        "cudaMemcpy(Reference prepared descriptor D2H)");
+    HpShark::RefOrbitArithmetic::CheckCuda(cudaMemcpy(&deviceWorkspace,
+                                                      preparedTables.GetDeviceDescriptor(),
+                                                      sizeof(deviceWorkspace),
+                                                      cudaMemcpyDeviceToHost),
+                                           "cudaMemcpy(Reference prepared descriptor D2H)");
     if (deviceWorkspace.ActiveMaxFusedN == 0 || deviceWorkspace.ActiveMaxFusedLimbs == 0 ||
         deviceWorkspace.ActiveMinFusedStages < Cache::MinFusedStages ||
         deviceWorkspace.ActiveMaxFusedStages < deviceWorkspace.ActiveMinFusedStages ||
@@ -386,7 +386,7 @@ LoadPreparedTables(const HpShark::NTT::ReferencePreparedTables<SharkFloatParams>
     // A failed copy must never leave a partially overwritten table marked valid.
     global.LoadedPreparedTablesId = 0;
     const auto copy = [](void *destination, const void *source, size_t bytes, const char *operation) {
-        HpShark::OrbitArithmetic::CheckCuda(
+        HpShark::RefOrbitArithmetic::CheckCuda(
             cudaMemcpy(destination, source, bytes, cudaMemcpyDeviceToHost), operation);
     };
     copy(global.StageOmegas.get(),
@@ -1754,7 +1754,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
     FusedTerm<SharkFloatParams> dzdcP3Term =
         MakeAlignedProductTerm<SharkFloatParams>(true, 0, SpectrumId::ZReal, SpectrumId::DzdcReal);
     FusedTerm<SharkFloatParams> dzdcOneTerm{};
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         assert(dzdcReal != nullptr);
         assert(dzdcImag != nullptr);
         assert(one != nullptr);
@@ -1824,7 +1824,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
     uint64_t derivativeP1RequiredCoefficients = 0;
     uint64_t derivativeP2RequiredCoefficients = 0;
     uint64_t derivativeP3RequiredCoefficients = 0;
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         derivativeRealShiftBits =
             derivativeRealZero ? 0ull
                                : static_cast<uint64_t>(dzdcReal->Exponent - derivativeCommonExponent);
@@ -1859,12 +1859,12 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
     }
 
     const bool hasLinearTerm = !realConstantTerm.IsZero || !imagConstantTerm.IsZero ||
-                               (SharkFloatParams::EnableNewtonRaphson && !dzdcOneTerm.IsZero);
+                               (SharkFloatParams::EnableFeatureFinder && !dzdcOneTerm.IsZero);
     if (requiredCoefficients == 0) {
         if (!hasLinearTerm) {
             SetZero(outReal);
             SetZero(outImag);
-            if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            if constexpr (SharkFloatParams::EnableFeatureFinder) {
                 SetZero(outDzdcReal);
                 SetZero(outDzdcImag);
             }
@@ -1878,7 +1878,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
                                       ignoredPrecisionBits,
                                       workspace.ImagLimbs,
                                       limbCount);
-            if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            if constexpr (SharkFloatParams::EnableFeatureFinder) {
                 GatherLinearToSignedLimbs(dzdcOneTerm.IsZero ? nullptr : one,
                                           ignoredPrecisionBits,
                                           workspace.DzdcRealLimbs,
@@ -1902,7 +1902,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
                                  DebugStatePurpose::SignedCarry2,
                                  DebugStatePurpose::FinalAdd2,
                                  verboseMode);
-            if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+            if constexpr (SharkFloatParams::EnableFeatureFinder) {
                 FinalizeSignedStream({workspace.DzdcRealLimbs, limbCount, dzdcRealExponent, outDzdcReal},
                                      workspace.MagnitudeDigits,
                                      workspace.Magnitude,
@@ -1923,7 +1923,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
         }
         StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::Result_Add1, *outReal);
         StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::Result_Add2, *outImag);
-        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+        if constexpr (SharkFloatParams::EnableFeatureFinder) {
             StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::Result_AddDzdc1, *outDzdcReal);
             StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::Result_AddDzdc2, *outDzdcImag);
         }
@@ -1983,7 +1983,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
         std::max(outputBits, imagProductBitOffset + imagRequiredCoefficients * bitsPerCoefficient);
     outputBits =
         std::max(outputBits, imagLinearBitOffset + (imagConstantTerm.IsZero ? uint64_t{0} : linearBits));
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         const uint64_t derivativeRequiredCoefficients =
             std::max(derivativeP1RequiredCoefficients,
                      std::max(derivativeP2RequiredCoefficients, derivativeP3RequiredCoefficients));
@@ -2026,7 +2026,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
                        DebugStatePurpose::Z0YY,
                        DebugStatePurpose::Z2YY,
                        verboseMode);
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         const uint32_t dzdcRealResidualBitShift = static_cast<uint32_t>(derivativeRealResidualBitShift);
         const uint32_t dzdcImagResidualBitShift = static_cast<uint32_t>(derivativeImagResidualBitShift);
         PackAlignedForward(debugHostCombo,
@@ -2074,7 +2074,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
         workspace.RealOutput[i] = real;
         workspace.ImagOutput[i] = imag;
 
-        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+        if constexpr (SharkFloatParams::EnableFeatureFinder) {
             uint64_t derivativeReal = zeroMont;
             uint64_t derivativeImag = zeroMont;
             if (!dzdcP1Term.IsZero || !dzdcP2Term.IsZero || !dzdcP3Term.IsZero) {
@@ -2096,7 +2096,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
     }
     StoreReferenceDebugState(debugHostCombo, DebugStatePurpose::Z2_Perm1, workspace.RealOutput, activeN);
     StoreReferenceDebugState(debugHostCombo, DebugStatePurpose::Z2_Perm2, workspace.ImagOutput, activeN);
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         StoreReferenceDebugState(
             debugHostCombo, DebugStatePurpose::Z2_PermW0, workspace.DzdcRealOutput, activeN);
         StoreReferenceDebugState(
@@ -2133,7 +2133,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
                                         DebugStatePurpose::Invalid,
                                         DebugStatePurpose::UnpackYY,
                                         verboseMode);
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         const uint32_t derivativeCoefficientCount =
             dzdcP1Term.IsZero && dzdcP2Term.IsZero && dzdcP3Term.IsZero ? 0u : activeN;
         InverseAlignedSpectrumToSignedLimbs(debugHostCombo,
@@ -2184,7 +2184,7 @@ FusedReferenceOrbitStep(const HpSharkFloat<SharkFloatParams> &zReal,
                          verboseMode);
     StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::Result_Add1, *outReal);
     StoreReferenceDebugValue(debugHostCombo, DebugStatePurpose::Result_Add2, *outImag);
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         FinalizeSignedStream({workspace.DzdcRealLimbs, limbCount, dzdcRealExponent, outDzdcReal},
                              workspace.MagnitudeDigits,
                              workspace.Magnitude,
@@ -2236,7 +2236,7 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
 {
     if (IsDebugTraceEnabled(verboseMode)) {
         std::cout << "ReferenceOrbit2Helper begin maxIters=" << maxIters
-                  << " EnableNewtonRaphson=" << SharkFloatParams::EnableNewtonRaphson
+                  << " EnableNewtonRaphson=" << SharkFloatParams::EnableFeatureFinder
                   << " EnablePeriodicity=" << SharkFloatParams::EnablePeriodicity << '\n';
     }
     PrintHpValue("input cReal", *cReal, verboseMode);
@@ -2263,7 +2263,7 @@ ReferenceOrbit2Helper(const HpSharkFloat<SharkFloatParams> *cReal,
     FusedWorkspace workspace = GetGlobalFusedWorkspace<SharkFloatParams>();
     auto &global = GetGlobalFusedWorkspaceStorage<SharkFloatParams>();
 
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         HpSharkFloat<SharkFloatParams> *outZReal = global.OutputZReal.get();
         HpSharkFloat<SharkFloatParams> *outZImag = global.OutputZImag.get();
         HpSharkFloat<SharkFloatParams> *outDzdcReal = global.OutputDzdcReal.get();
@@ -2485,7 +2485,7 @@ EvaluateOrbitAndDerivative2Impl(const HpSharkFloat<SharkFloatParams> *cReal,
     typename SharkFloatParams::Float localD2Real{};
     typename SharkFloatParams::Float localD2Imag{};
 
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         SetZero(dzdcReal);
         SetZero(dzdcImag);
         one->template FromHDRFloat<typename SharkFloatParams::SubType>(
@@ -2500,7 +2500,7 @@ EvaluateOrbitAndDerivative2Impl(const HpSharkFloat<SharkFloatParams> *cReal,
             std::cout << "EvaluateOrbitAndDerivative2 iteration " << i << " begin\n";
         PrintHpValue("derivative zReal", *zReal, verboseMode);
         PrintHpValue("derivative zImag", *zImag, verboseMode);
-        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+        if constexpr (SharkFloatParams::EnableFeatureFinder) {
             typename SharkFloatParams::Float zr =
                 zReal->template ToHDRFloat<typename SharkFloatParams::SubType>(0);
             typename SharkFloatParams::Float zi =
@@ -2563,7 +2563,7 @@ EvaluateOrbitAndDerivative2Impl(const HpSharkFloat<SharkFloatParams> *cReal,
 
         *zReal = *newZReal;
         *zImag = *newZImag;
-        if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+        if constexpr (SharkFloatParams::EnableFeatureFinder) {
             *dzdcReal = *newDzdcReal;
             *dzdcImag = *newDzdcImag;
             PrintHpValue("derivative next dzdcReal", *dzdcReal, verboseMode);
@@ -2575,7 +2575,7 @@ EvaluateOrbitAndDerivative2Impl(const HpSharkFloat<SharkFloatParams> *cReal,
 
     *outZReal = *zReal;
     *outZImag = *zImag;
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         *outDzdcReal = *dzdcReal;
         *outDzdcImag = *dzdcImag;
         *outD2Real = localD2Real;
@@ -2645,7 +2645,7 @@ EvaluateOrbitAndDerivative2(const HpSharkFloat<SharkFloatParams> *cReal,
                                             HpShark::TestParams::VerboseMode);
 
 ExplicitInstantiateAll();
-ExplicitlyInstantiate(SharkParamsNR1);
+ExplicitlyInstantiate(SharkParamsFeatureFinder1);
 
 ExplicitlyInstantiate(SharkParams1);
 ExplicitlyInstantiate(SharkParams2);
@@ -2677,17 +2677,17 @@ ExplicitlyInstantiate(SharkParams12);
 #undef ExplicitlyInstantiate
 #define ExplicitlyInstantiate(SharkFloatParams) ExplicitlyInstantiateDerivative(SharkFloatParams)
 ExplicitInstantiateAll();
-ExplicitlyInstantiate(SharkParamsNR1);
-ExplicitlyInstantiate(SharkParamsNR7);
-ExplicitlyInstantiate(SharkParamsNR9);
-ExplicitlyInstantiateDerivative(SharkParamsNR2);
-ExplicitlyInstantiateDerivative(SharkParamsNR3);
-ExplicitlyInstantiateDerivative(SharkParamsNR4);
-ExplicitlyInstantiateDerivative(SharkParamsNR5);
-ExplicitlyInstantiateDerivative(SharkParamsNR6);
-ExplicitlyInstantiateDerivative(SharkParamsNR8);
-ExplicitlyInstantiateDerivative(SharkParamsNR10);
-ExplicitlyInstantiateDerivative(SharkParamsNR11);
-ExplicitlyInstantiateDerivative(SharkParamsNR12);
+ExplicitlyInstantiate(SharkParamsFeatureFinder1);
+ExplicitlyInstantiate(SharkParamsFeatureFinder7);
+ExplicitlyInstantiate(SharkParamsFeatureFinder9);
+ExplicitlyInstantiateDerivative(SharkParamsFeatureFinder2);
+ExplicitlyInstantiateDerivative(SharkParamsFeatureFinder3);
+ExplicitlyInstantiateDerivative(SharkParamsFeatureFinder4);
+ExplicitlyInstantiateDerivative(SharkParamsFeatureFinder5);
+ExplicitlyInstantiateDerivative(SharkParamsFeatureFinder6);
+ExplicitlyInstantiateDerivative(SharkParamsFeatureFinder8);
+ExplicitlyInstantiateDerivative(SharkParamsFeatureFinder10);
+ExplicitlyInstantiateDerivative(SharkParamsFeatureFinder11);
+ExplicitlyInstantiateDerivative(SharkParamsFeatureFinder12);
 
 } // namespace HpShark::Tests

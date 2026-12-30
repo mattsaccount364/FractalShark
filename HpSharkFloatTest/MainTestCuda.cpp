@@ -36,7 +36,7 @@
 // option applicability together so the menu cannot drift from dispatch.
 namespace HpShark::Tests {
 
-enum class ModeKind { Exit, Correctness, Sweep, View, Newton, Random };
+enum class ModeKind { Exit, Correctness, Sweep, View, FeatureFinder, Random };
 struct ModeDescription {
     BasicCorrectnessMode mode;
     const char *label;
@@ -46,14 +46,23 @@ struct ModeDescription {
 constexpr ModeDescription Modes[] = {
     {BasicCorrectnessMode::Error, "Error", ModeKind::Exit, 0},
     {BasicCorrectnessMode::Correctness_P1, "Correctness (Params1)", ModeKind::Correctness, 0},
-    {BasicCorrectnessMode::Correctness_NR, "Correctness NR", ModeKind::Correctness, 0},
+    {BasicCorrectnessMode::CorrectnessFeatureFinder, "Correctness NR", ModeKind::Correctness, 0},
     {BasicCorrectnessMode::PerfSweep, "Performance Sweep", ModeKind::Sweep, 0},
     {BasicCorrectnessMode::PerfSingleView5, "Performance Single View5", ModeKind::View, 5},
     {BasicCorrectnessMode::PerfSingleView30, "Performance Single View30", ModeKind::View, 30},
     {BasicCorrectnessMode::PerfSingleView32, "Performance Single View32", ModeKind::View, 32},
-    {BasicCorrectnessMode::PerfSingleNRView5, "Performance Single NR View5", ModeKind::Newton, 5},
-    {BasicCorrectnessMode::PerfSingleNRView30, "Performance Single NR View30", ModeKind::Newton, 30},
-    {BasicCorrectnessMode::PerfSingleNRView32, "Performance Single NR View32", ModeKind::Newton, 32},
+    {BasicCorrectnessMode::PerfSingleFeatureFinderView5,
+     "Performance Single NR View5",
+     ModeKind::FeatureFinder,
+     5},
+    {BasicCorrectnessMode::PerfSingleFeatureFinderView30,
+     "Performance Single NR View30",
+     ModeKind::FeatureFinder,
+     30},
+    {BasicCorrectnessMode::PerfSingleFeatureFinderView32,
+     "Performance Single NR View32",
+     ModeKind::FeatureFinder,
+     32},
     {BasicCorrectnessMode::Correctness_P1_to_P5, "Correctness (Params1..5)", ModeKind::Correctness, 0},
     {BasicCorrectnessMode::PerfSingleRef, "Performance Single Reference Orbit", ModeKind::Random, 0},
     {BasicCorrectnessMode::PerfSingleViewAny, "Performance Single View (any)", ModeKind::View, 0},
@@ -331,7 +340,7 @@ static bool
 IsRunPerfModesMode(BasicCorrectnessMode mode)
 {
     const auto kind = DescribeMode(mode).kind;
-    return kind == ModeKind::Sweep || kind == ModeKind::View || kind == ModeKind::Newton;
+    return kind == ModeKind::Sweep || kind == ModeKind::View || kind == ModeKind::FeatureFinder;
 }
 
 static bool
@@ -385,10 +394,10 @@ ValidateCommandLineApplicability(const CommandLineOptions &options, BasicCorrect
         return false;
     }
 
-    const bool isNrView5 = mode == BasicCorrectnessMode::PerfSingleNRView5;
+    const bool isFeatureFinderView5 = mode == BasicCorrectnessMode::PerfSingleFeatureFinderView5;
     if ((IsCommandLineSupplied(options.m_StorageLimbs) ||
          IsCommandLineSupplied(options.m_EffectiveLimbs)) &&
-        !isViewMode && !isNrView5) {
+        !isViewMode && !isFeatureFinderView5) {
         std::cerr
             << "Limb options require a full-reference view mode, NR view 5, or the performance sweep.\n";
         return false;
@@ -663,7 +672,7 @@ RunCorrectnessTest(BasicCorrectnessMode mode, const HpShark::TestParams &testPar
 {
     // Only run for correctness modes.
     // (Assumes these enum values exist elsewhere)
-    if (!IsCorrectnessMode(mode) || mode == BasicCorrectnessMode::Correctness_NR) {
+    if (!IsCorrectnessMode(mode) || mode == BasicCorrectnessMode::CorrectnessFeatureFinder) {
         return false;
     }
 
@@ -781,7 +790,7 @@ RunPerfModes(BasicCorrectnessMode mode,
     }
 
     bool allPassed = true;
-    const bool isNRMode = DescribeMode(mode).kind == ModeKind::Newton;
+    const bool isFeatureFinderMode = DescribeMode(mode).kind == ModeKind::FeatureFinder;
     const int internalTestLoopCount =
         ResolveIntOption(options.m_CudaIterations,
                          "CUDA iteration count? Default 1000 (NR: 0=convergence)",
@@ -791,7 +800,7 @@ RunPerfModes(BasicCorrectnessMode mode,
 
     // NumIters: skip for NR convergence mode (internalTestLoopCount == 0)
     int numIters = 1;
-    if (!(isNRMode && internalTestLoopCount == 0)) {
+    if (!(isFeatureFinderMode && internalTestLoopCount == 0)) {
         numIters = ResolveIntOption(
             options.m_NumIters, "NumIters? Default 5", 5, timeoutInSec, interactiveMode);
     }
@@ -840,7 +849,7 @@ RunPerfModes(BasicCorrectnessMode mode,
                 options, selectedView, timeoutInSec, interactiveMode, selectedLimbSelection)) {
             return false;
         }
-    } else if (mode == BasicCorrectnessMode::PerfSingleNRView5) {
+    } else if (mode == BasicCorrectnessMode::PerfSingleFeatureFinderView5) {
         selectedView = 5;
         if (!ResolveSingleViewLimbSelection<referenceOperator>(
                 options, selectedView, timeoutInSec, interactiveMode, selectedLimbSelection)) {
@@ -872,11 +881,11 @@ RunPerfModes(BasicCorrectnessMode mode,
             return false;
     }
 
-    if (mode == BasicCorrectnessMode::PerfSingleNRView5) {
+    if (mode == BasicCorrectnessMode::PerfSingleFeatureFinderView5) {
         TestTracker Tests(testParams);
         bool res = true;
-        auto runNrView5 = [&]<class SharkFloatParams>() {
-            res = TestNewtonRaphsonView5<SharkFloatParams, referenceOperator>(
+        auto runFeatureFinderView5 = [&]<class SharkFloatParams>() {
+            res = TestFeatureFinderView5<SharkFloatParams, referenceOperator>(
                 Tests,
                 0,
                 launchParams,
@@ -884,25 +893,25 @@ RunPerfModes(BasicCorrectnessMode mode,
                 selectedLimbSelection.m_EffectiveLimbs,
                 numIters);
         };
-        HpShark::DispatchByLimbCount<HpShark::SharkParamsNRFamily>(selectedLimbSelection.m_StorageLimbs,
-                                                                   runNrView5);
+        HpShark::DispatchByLimbCount<HpShark::SharkParamsFeatureFinderFamily>(
+            selectedLimbSelection.m_StorageLimbs, runFeatureFinderView5);
         allPassed &= res;
         if (!ContinueAfterFailure(res))
             return false;
     }
 
-    if (mode == BasicCorrectnessMode::PerfSingleNRView30) {
+    if (mode == BasicCorrectnessMode::PerfSingleFeatureFinderView30) {
         TestTracker Tests(testParams);
-        auto res = TestNewtonRaphsonView30<SharkParamsNR7, referenceOperator>(
+        auto res = TestFeatureFinderView30<SharkParamsFeatureFinder7, referenceOperator>(
             Tests, 0, launchParams, static_cast<uint64_t>(internalTestLoopCount), numIters);
         allPassed &= res;
         if (!ContinueAfterFailure(res))
             return false;
     }
 
-    if (mode == BasicCorrectnessMode::PerfSingleNRView32) {
+    if (mode == BasicCorrectnessMode::PerfSingleFeatureFinderView32) {
         TestTracker Tests(testParams);
-        auto res = TestNewtonRaphsonView32<SharkParamsNR9, referenceOperator>(
+        auto res = TestFeatureFinderView32<SharkParamsFeatureFinder9, referenceOperator>(
             Tests, 0, launchParams, static_cast<uint64_t>(internalTestLoopCount), numIters);
         allPassed &= res;
         if (!ContinueAfterFailure(res))
@@ -1063,10 +1072,10 @@ RunApplication(int argc, char **argv)
             runSucceeded = RunCorrectnessTest(mode, testParams);
             break;
 
-        case BasicCorrectnessMode::Correctness_NR: {
+        case BasicCorrectnessMode::CorrectnessFeatureFinder: {
             bool allPassed = true;
             do {
-                if (!CorrectnessTests<SharkParamsNR1>(testParams, allPassed)) {
+                if (!CorrectnessTests<SharkParamsFeatureFinder1>(testParams, allPassed)) {
                     runSucceeded = false;
                     break;
                 }
@@ -1079,9 +1088,9 @@ RunApplication(int argc, char **argv)
         case BasicCorrectnessMode::PerfSingleView30:
         case BasicCorrectnessMode::PerfSingleView32:
         case BasicCorrectnessMode::PerfSingleView5:
-        case BasicCorrectnessMode::PerfSingleNRView5:
-        case BasicCorrectnessMode::PerfSingleNRView30:
-        case BasicCorrectnessMode::PerfSingleNRView32:
+        case BasicCorrectnessMode::PerfSingleFeatureFinderView5:
+        case BasicCorrectnessMode::PerfSingleFeatureFinderView30:
+        case BasicCorrectnessMode::PerfSingleFeatureFinderView32:
         case BasicCorrectnessMode::PerfSingleViewAny:
             runSucceeded = RunPerfModes<Operator::ReferenceOrbit2>(
                 mode, kTimeoutInSec, interactiveMode, options, testParams);

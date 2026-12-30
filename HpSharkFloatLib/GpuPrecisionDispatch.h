@@ -127,19 +127,19 @@ struct SharkParamsDbfFamily {
 };
 
 // Newton-Raphson family: NR derivative tracking, no periodicity.
-struct SharkParamsNRFamily {
-    using P1 = SharkParamsNR1;
-    using P2 = SharkParamsNR2;
-    using P3 = SharkParamsNR3;
-    using P4 = SharkParamsNR4;
-    using P5 = SharkParamsNR5;
-    using P6 = SharkParamsNR6;
-    using P7 = SharkParamsNR7;
-    using P8 = SharkParamsNR8;
-    using P9 = SharkParamsNR9;
-    using P10 = SharkParamsNR10;
-    using P11 = SharkParamsNR11;
-    using P12 = SharkParamsNR12;
+struct SharkParamsFeatureFinderFamily {
+    using P1 = SharkParamsFeatureFinder1;
+    using P2 = SharkParamsFeatureFinder2;
+    using P3 = SharkParamsFeatureFinder3;
+    using P4 = SharkParamsFeatureFinder4;
+    using P5 = SharkParamsFeatureFinder5;
+    using P6 = SharkParamsFeatureFinder6;
+    using P7 = SharkParamsFeatureFinder7;
+    using P8 = SharkParamsFeatureFinder8;
+    using P9 = SharkParamsFeatureFinder9;
+    using P10 = SharkParamsFeatureFinder10;
+    using P11 = SharkParamsFeatureFinder11;
+    using P12 = SharkParamsFeatureFinder12;
 };
 
 // Dispatch a callback f.template operator()<ParamsType>() based on limb count.

@@ -3,7 +3,7 @@
 // Return true if we should continue iterating, false if we should stop (period found).
 //
 
-namespace HpShark::OrbitArithmetic {
+namespace HpShark::RefOrbitArithmetic {
 
 template <class SharkFloatParams>
 static __device__ void
@@ -98,4 +98,4 @@ PeriodicityChecker(cooperative_groups::grid_group &grid,
     return;
 }
 
-} // namespace HpShark::OrbitArithmetic
+} // namespace HpShark::RefOrbitArithmetic

@@ -1,5 +1,5 @@
 #pragma once
-#include "RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitCalc.h"
 namespace FractalShark {
 
 class Fractal;

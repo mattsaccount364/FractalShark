@@ -2,7 +2,7 @@
 #include "Exceptions.h"
 #include "HpSharkFloat.h"
 #include "KernelInvoke.h"
-#include "KernelInvokeNewton.h"
+#include "KernelInvokeFeatureFinder.h"
 #include "KernelInvokeReferenceSetup.h"
 
 #include <cuda_runtime.h>
@@ -33,8 +33,8 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
     // The single-step harness seeds a nonzero z with a zero slope, in
     // contrast to a fresh endpoint solve. Keep the legacy test result layout.
     auto session = [&]() {
-        if constexpr (SharkFloatParams::EnableNewtonRaphson)
-            return GpuNewtonSession<SharkFloatParams>{
+        if constexpr (SharkFloatParams::EnableFeatureFinder)
+            return GpuFeatureFinderSession<SharkFloatParams>{
                 launchParams, results.CReal, results.CImag, preparedTables};
         else
             return GpuOrbitSession<SharkFloatParams>{launchParams,
@@ -64,13 +64,13 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
 
     results.ZReal = sessionResults.ZReal;
     results.ZImag = sessionResults.ZImag;
-    if constexpr (SharkFloatParams::EnableNewtonRaphson) {
+    if constexpr (SharkFloatParams::EnableFeatureFinder) {
         results.PeriodicityStatus = PeriodicityResult::Continue;
         if (debugResults) {
             if constexpr (HpShark::DebugChecksums) {
                 constexpr size_t count = static_cast<size_t>(DebugStatePurpose::NumPurposes);
                 debugResults->States.resize(count);
-                HpShark::OrbitArithmetic::CheckCuda(
+                HpShark::RefOrbitArithmetic::CheckCuda(
                     cudaMemcpy(debugResults->States.data(),
                                &sessionResults.DeviceDebugStorage[HpShark::AdditionalChecksumsOffset],
                                count * sizeof(DebugStateRaw),
@@ -79,7 +79,7 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
             }
             if constexpr (HpShark::DebugGlobalState) {
                 debugResults->MultiplyCounts.resize(SharkFloatParams::NumDebugMultiplyCounts);
-                HpShark::OrbitArithmetic::CheckCuda(
+                HpShark::RefOrbitArithmetic::CheckCuda(
                     cudaMemcpy(debugResults->MultiplyCounts.data(),
                                &sessionResults.DeviceDebugStorage[HpShark::AdditionalDebugCountsOffset],
                                SharkFloatParams::NumDebugMultiplyCounts * sizeof(DebugGlobalCountRaw),
@@ -107,7 +107,7 @@ InvokeHpSharkReferenceKernelCorrectness(const HpShark::LaunchParams &launchParam
         ReferencePreparedTables<SharkFloatParams> &);
 
 ExplicitInstantiateAll();
-ExplicitlyInstantiate(SharkParamsNR1);
+ExplicitlyInstantiate(SharkParamsFeatureFinder1);
 
 #undef ExplicitlyInstantiate
 

@@ -1,12 +1,71 @@
 add_library(FractalSharkLib STATIC)
 
 target_sources(FractalSharkLib PRIVATE
-    ReferenceOrbitView.h
-    ReferenceOrbitView.cpp
-    OrbitDrawing.h
-    OrbitDrawing.cpp
-    OrbitProgress.h
-    OrbitProgress.cpp
+    FeatureFinder/Detail/FeatureFinderAdaptiveMaps.h
+    FeatureFinder/Detail/FeatureFinderAdaptiveState.h
+    FeatureFinder/Detail/FeatureFinderAdaptiveTrajectory.h
+    FeatureFinder/Detail/FeatureFinderDerivativeMath.h
+    FeatureFinder/FeatureFinder.cpp
+    FeatureFinder/FeatureFinder.h
+    FeatureFinder/FeatureFinderCheckpoint.h
+    FeatureFinder/FeatureFinderAdaptive.cpp
+    FeatureFinder/FeatureFinderAdaptive.h
+    FeatureFinder/FeatureFinderAdaptiveCheckpoint.cpp
+    FeatureFinder/FeatureFinderAdaptiveMaps.cpp
+    FeatureFinder/FeatureFinderAdaptiveTrajectory.cpp
+    FeatureFinder/FeatureFinderMode.h
+    FeatureFinder/FeatureFinderOrchestrator.cpp
+    FeatureFinder/FeatureFinderOrchestrator.h
+    FeatureFinder/FeatureSummary.cpp
+    FeatureFinder/FeatureSummary.h
+    FeatureFinder/RefOrbitEndpointEvaluator.cpp
+    FeatureFinder/RefOrbitEndpointEvaluator.h
+
+    RefOrbit/RefOrbitAdaptiveCapture.h
+    RefOrbit/RefOrbitAdaptiveGenerator.cpp
+    RefOrbit/RefOrbitAdaptiveGenerator.h
+    RefOrbit/RefOrbitAdaptiveInterpolation.cpp
+    RefOrbit/RefOrbitAdaptiveInterpolation.h
+    RefOrbit/RefOrbitAdaptivePolynomial.h
+    RefOrbit/RefOrbitAdaptiveTrajectory.h
+    RefOrbit/RefOrbitBackendPolicy.cpp
+    RefOrbit/RefOrbitBackendPolicy.h
+    RefOrbit/RefOrbitBlockCursor.h
+    RefOrbit/RefOrbitBlockPredictor.h
+    RefOrbit/RefOrbitBlockStore.cpp
+    RefOrbit/RefOrbitBlockStore.h
+    RefOrbit/RefOrbitBlockWords.h
+    RefOrbit/RefOrbitCalc.cpp
+    RefOrbit/RefOrbitCalc.h
+    RefOrbit/RefOrbitCalcTemplates.h
+    RefOrbit/RefOrbitDetails.h
+    RefOrbit/RefOrbitDisplay.cpp
+    RefOrbit/RefOrbitDisplay.h
+    RefOrbit/RefOrbitDrawing.cpp
+    RefOrbit/RefOrbitDrawing.h
+    RefOrbit/RefOrbitKaratsuba.cpp
+    RefOrbit/RefOrbitKaratsuba.h
+    RefOrbit/RefOrbitParameterPack.cpp
+    RefOrbit/RefOrbitParameterPack.h
+    RefOrbit/RefOrbitPrecision.cpp
+    RefOrbit/RefOrbitPrecision.h
+    RefOrbit/RefOrbitPrecisionStats.h
+    RefOrbit/RefOrbitProgress.cpp
+    RefOrbit/RefOrbitProgress.h
+    RefOrbit/RefOrbitPublication.h
+    RefOrbit/RefOrbitStorage.h
+    RefOrbit/RefOrbitStorageBuilder.h
+    RefOrbit/RefOrbitStorageCommands.h
+    RefOrbit/RefOrbitStorageLayout.h
+    RefOrbit/RefOrbitStorageReader.h
+    RefOrbit/RefOrbitUpload.h
+    RefOrbit/RefOrbitVectorCursor.h
+
+    ReturnMap/ReturnMapArithmetic.h
+    ReturnMap/ReturnMapErrorBound.cpp
+    ReturnMap/ReturnMapErrorBound.h
+    ReturnMap/ReturnMapStorage.h
+
     AutoZoomer.cpp
     FeatureAutoZoomPlayback.cpp
     FeatureAutoZoomPlayback.h
@@ -21,9 +80,6 @@ target_sources(FractalSharkLib PRIVATE
     PortableCommandHandlers.cpp
     SavedLocation.cpp
     RenderBenchmark.cpp
-    FeatureFinder.cpp
-    FeatureFinderOrchestrator.cpp
-    FeatureSummary.cpp
     Fractal.cpp
     CustomFormula.cpp
     CustomFormulaEditor.cpp
@@ -42,62 +98,21 @@ target_sources(FractalSharkLib PRIVATE
     CpuRenderTrace.h
     MenuState.cpp
     OpenGLContext.cpp
-    NewtonAdaptive.cpp
-    NewtonAdaptiveCheckpoint.cpp
-    NewtonAdaptiveMaps.cpp
-    NewtonAdaptiveTrajectory.cpp
-    NewtonAdaptive.h
-    NewtonAdaptiveMaps.h
-    NewtonAdaptiveMath.h
-    NewtonAdaptiveState.h
-    NewtonAdaptiveTrajectory.h
-    NewtonTemporaries.h
-    OrbitEndpointEvaluator.cpp
-    OrbitParameterPack.cpp
     Crc64Ecma.h
     ExactImagina.h
     ExactImagina.cpp
-    OrbitStorage.h
-    OrbitStorageCommands.h
-    OrbitStorageLayout.h
-    OrbitStorageReader.h
-    OrbitStorageUncompressed.h
-    OrbitStorageLossyRC.h
-    OrbitStorageWords.h
-    OrbitStorageLosslessFma.h
-    OrbitStorageLosslessFmaBitmap.h
-    OrbitStorageLosslessFixedBitmap.h
-    OrbitStorageLosslessBlocks.h
-    RefOrbitUpload.h
-    OrbitStorageBlockBuilder.h
-    OrbitStorageBuilder.h
-    OrbitStorageBlockBuilder.cpp
     PerturbationResults.cpp
     PngParallelSave.cpp
-    SaveFileTransaction.cpp
     RecommendedSettings.cpp
-    RefOrbitBackendPolicy.cpp
-    RefOrbitBackendPolicy.h
-    RefOrbitCalc.cpp
-    RefOrbitKaratsuba.cpp
-    RefOrbitPrecision.cpp
-    AdaptiveReturnMap.cpp
-    HybridInterpolation.cpp
-    HybridInterpolation.h
-    RefOrbitPublication.h
-    ReturnMapDriver.h
-    HybridTrajectory.h
-    HybridPolynomial.h
-    HybridCapture.h
-    ReturnMapArithmetic.h
-    AdaptiveReturnMap.h
-    ReturnMapStorage.h
     RenderAlgorithm.cpp
     RenderThreadPool.cpp
     RenderOverlaySnapshot.h
     RenderToPng.cpp
     RenderToConsole.cpp
     ScopedMpir.cpp
+    ScopedMpir.h
+    TransactionalFileSave.cpp
+    TransactionalFileSave.h
     Utilities.cpp
 
     WPngImage/lodepng.cpp
@@ -123,8 +138,14 @@ find_package(OpenGL REQUIRED COMPONENTS OpenGL)
 target_link_libraries(FractalSharkLib PUBLIC OpenGL::GL OpenGL::GLU)
 
 # Outward error bounds require binary64 operation ordering without fast-math rewrites.
+set(return_map_sources
+    RefOrbit/RefOrbitPrecision.cpp
+    RefOrbit/RefOrbitAdaptiveGenerator.cpp
+    RefOrbit/RefOrbitAdaptiveInterpolation.cpp
+    ReturnMap/ReturnMapErrorBound.cpp
+)
 if(MSVC)
-    set_source_files_properties(RefOrbitPrecision.cpp AdaptiveReturnMap.cpp HybridInterpolation.cpp PROPERTIES COMPILE_OPTIONS "/fp:strict")
+    set_source_files_properties(${return_map_sources} PROPERTIES COMPILE_OPTIONS "/fp:strict")
 else()
-    set_source_files_properties(RefOrbitPrecision.cpp AdaptiveReturnMap.cpp HybridInterpolation.cpp PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
+    set_source_files_properties(${return_map_sources} PROPERTIES COMPILE_OPTIONS "-fno-fast-math;-ffp-contract=off")
 endif()

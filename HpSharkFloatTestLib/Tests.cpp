@@ -8,8 +8,8 @@
 #include "TestTracker.h"
 
 #include "DebugChecksumHost.h"
-#include "OrbitAudit.h"
 #include "PerfTimingResult.h"
+#include "RefOrbitAudit.h"
 #include "ReferenceReferenceOrbit2.h"
 #include "Tests.h"
 
@@ -412,7 +412,7 @@ TestPerf(const HpShark::LaunchParams &launchParams,
         std::cout << "Z: " << zNum->ToString() << std::endl;
     }
 
-    OrbitAudit audit("render", SharkFloatParams::GlobalNumUint32, actualPrecisionLimbs, numIters);
+    RefOrbitAudit audit("render", SharkFloatParams::GlobalNumUint32, actualPrecisionLimbs, numIters);
     audit.Pair("hostInput", 0, mpfX, mpfY);
     audit.Pair("gpuInput", 0, *xNum, *yNum);
 
@@ -3198,7 +3198,7 @@ TestAllBinaryOp(int testBase, const HpShark::TestParams &testParams)
 #define ExplicitlyInstantiate(SharkFloatParams) REFERENCE_KERNEL(SharkFloatParams)
 
 ExplicitInstantiateAll();
-ExplicitlyInstantiate(SharkParamsNR1);
+ExplicitlyInstantiate(SharkParamsFeatureFinder1);
 
 OPERATOR_ONLY_INSTANTIATIONS();
 

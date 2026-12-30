@@ -18,7 +18,8 @@ behavior.
 The index includes the results queried by \code{\#print axioms}.
 Names are relative to
 \code{FractalSharkProofs.ReferenceOrbit}, except for \code{MPIR}
-results, modules marked \code{FractalSharkProofs}, and the
+results, \cref{subsec:proof-index-variable},
+modules marked \code{FractalSharkProofs}, and the
 executable entry points.
 
 \begingroup
@@ -989,6 +990,16 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   Results \code{divisor}, \code{halley\_\allowbreak margin}, \code{Delivered.\allowbreak sound},
   \code{allowance}, \code{bridge}, \code{advance}.
 
+\item[Adaptive rate tests.] Applying the scalar Newton and Halley budgets to
+  the three endpoint disks and the stored correction, with a period-one
+  counterexample and a period-two example for each method.
+  See \cref{subsec:proof-variable-newton,subsec:proof-variable-budget}.
+
+  Modules \code{NewtonAdaptiveRates}, \code{NewtonAdaptiveRatesChecks}.
+
+  Results \code{remainder}, \code{linear}, \code{stored}, \code{center},
+  \code{newton}, \code{halley}.
+
 \item[Guarded numerical acceptance.] Positive restart, coverage of every proper divisor and conditions for turning a measured residual into a mathematical bound.
   See \cref{subsec:proof-newton-adaptive}.
 
@@ -1221,6 +1232,96 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{accurate\_\allowbreak ok}, \code{validates\_\allowbreak ok}, \code{gap\_\allowbreak le},
   \code{lattice}, \code{tight\_\allowbreak ok}, \code{resolution},
   \code{stored\_\allowbreak jump}.
+\end{description}
+
+\subsection{Variable-precision scalar root finding}
+\label{subsec:proof-index-variable}
+
+The following entries use the namespace
+\code{FractalSharkProofs.\allowbreak VariablePrecision}.
+The module \code{Checks} instantiates both fields, the clipped
+precision rules, an exact target threshold and two curvature
+counterexamples. The orbit specialization is listed under
+\code{NewtonAdaptiveRates} in the preceding subsection.
+
+\begin{description}
+\item[Sharp Newton accuracy.] Segment remainders, the stored displacement,
+  simultaneous attainment, uniform quadratic order and limits of a fixed
+  tolerance. See \cref{subsec:proof-variable-newton}.
+
+  Modules \code{Taylor}, \code{Newton}, \code{Sharp}.
+
+  Results \code{linear\_\allowbreak error}, \code{quadratic\_\allowbreak error},
+  \code{Trial.\allowbreak forward}, \code{Newton.\allowbreak forward},
+  \code{Newton.\allowbreak Sample.\allowbreak separated},
+  \code{Newton.\allowbreak Sample.\allowbreak accuracy},
+  \code{Newton.\allowbreak defect\_\allowbreak gap}, \code{Newton.\allowbreak attained},
+  \code{Newton.\allowbreak target\_\allowbreak iff},
+  \code{Newton.\allowbreak uniform\_\allowbreak iff},
+  \code{Newton.\allowbreak fixed\_\allowbreak slope},
+  \code{Newton.\allowbreak relative\_\allowbreak allowance},
+  \code{Newton.\allowbreak allowance\_\allowbreak not\_\allowbreak quadratic}.
+
+\item[Accuracy schedules.] The Halley numerator identity, component error
+  budgets and mixed finite and convergent schedules. See
+  \cref{subsec:proof-variable-budget,subsec:proof-variable-newton}.
+
+  Modules \code{Halley}, \code{Budget}, \code{Schedule}.
+
+  Results \code{Halley.\allowbreak cancellation}, \code{Halley.\allowbreak perturb},
+  \code{Halley.\allowbreak forward}, \code{Halley.\allowbreak accuracy},
+  \code{dyadic\_\allowbreak pos}, \code{dyadic\_\allowbreak anti}, \code{dyadic\_\allowbreak add},
+  \code{AtBits.\allowbreak radius}, \code{AtBits.\allowbreak weaken},
+  \code{AtBits.\allowbreak plus}, \code{AtBits.\allowbreak times}, \code{AtBits.\allowbreak power},
+  \code{AtBits.\allowbreak weight}, \code{AtBits.\allowbreak divide},
+  \code{AtBits.\allowbreak fits}, \code{newton\_\allowbreak budget},
+  \code{halley\_\allowbreak budget}, \code{curvature\_\allowbreak iff},
+  \code{Gain.\allowbreak newton}, \code{Gain.\allowbreak halley}, \code{chain}, \code{converges},
+  \code{quadratic\_\allowbreak iff}.
+
+\item[Quadratic root coordinates.] Pole conditions, exact perturbation map,
+  worst-case disk estimate and inverse target test. See
+  \cref{subsec:proof-variable-curvature}.
+
+  Modules \code{Quadratic}, \code{QuadraticStep}. Results in this entry
+  and the next are relative to \code{Quadratic}.
+
+  Results \code{radius\_\allowbreak iff}, \code{Safe.\allowbreak margin},
+  \code{Safe.\allowbreak small}, \code{denominator}, \code{advance\_\allowbreak bound},
+  \code{phi\_\allowbreak nonneg}, \code{target\_\allowbreak iff},
+  \code{factor\_\allowbreak nonneg}, \code{factor\_\allowbreak lt}, \code{phi\_\allowbreak eq},
+  \code{phi\_\allowbreak contract}, \code{norm\_\allowbreak axis},
+  \code{axis\_\allowbreak ne\_\allowbreak one}, \code{advance\_\allowbreak neg},
+  \code{axis\_\allowbreak step}, \code{robust\_\allowbreak iff}, \code{derivatives},
+  \code{point\_\allowbreak diff}, \code{point\_\allowbreak ne}, \code{coord\_\allowbreak point},
+  \code{point\_\allowbreak coord}, \code{step}, \code{conjugacy}.
+
+\item[Varying curvature errors.] Comparison and attainment for every prefix,
+  the convergence disk and its boundary cycle. See
+  \cref{subsec:proof-variable-curvature}.
+
+  Modules \code{Radii}, \code{Stability}.
+
+  Results \code{Envelope.\allowbreak invariant}, \code{Envelope.\allowbreak margin},
+  \code{Envelope.\allowbreak comparison}, \code{Envelope.\allowbreak geometric},
+  \code{Envelope.\allowbreak converges}, \code{alternating\_\allowbreak norm},
+  \code{alternating\_\allowbreak orbit}, \code{Envelope.\allowbreak attained}, \code{boundary},
+  \code{valid}, \code{Envelope.\allowbreak valid},
+  \code{Envelope.\allowbreak path\_\allowbreak converges}, \code{boundary\_\allowbreak cycle},
+  \code{guaranteed\_\allowbreak iff}.
+
+\item[Loss of cubic order.] A dyadic example within one bit of the exponent
+  cap and a convergent real sequence that violates every cubic bound.
+  See \cref{subsec:proof-variable-curvature}.
+
+  Modules \code{Curvature}, \code{FixedCurvature}.
+
+  Results \code{dyadic\_\allowbreak target},
+  \code{Quadratic.\allowbreak positive\_\allowbreak cast},
+  \code{Quadratic.\allowbreak positive\_\allowbreak bounds},
+  \code{Quadratic.\allowbreak within\_\allowbreak one\_\allowbreak bit},
+  \code{FixedCurvature.\allowbreak data}, \code{FixedCurvature.\allowbreak step},
+  \code{FixedCurvature.\allowbreak bounds}, \code{FixedCurvature.\allowbreak rate}.
 \end{description}
 
 \subsection{Rendering and precision witnesses}

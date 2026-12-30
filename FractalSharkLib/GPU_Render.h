@@ -7,7 +7,7 @@
 #define GPGPU_RENDER_GPU_HPP
 
 #include "GPU_Types.h"
-#include "RefOrbitUpload.h"
+#include "RefOrbit/RefOrbitUpload.h"
 namespace FractalShark {
 
 template <typename I, class T, PerturbExtras Extras> class BLAS;
@@ -144,7 +144,7 @@ public:
     template <class I, class Target, class TargetSub, class Source, class SourceSub>
     uint32_t InitializeOrbitBlocks(
         size_t generation,
-        const OrbitStorage::Blocks::View &view,
+        const RefOrbitBlockView &view,
         I period,
         const LAReference<I, Source, SourceSub, PerturbExtras::Disable> *table);
 

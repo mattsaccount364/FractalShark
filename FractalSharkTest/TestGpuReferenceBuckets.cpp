@@ -3,8 +3,8 @@
 #include "HighPrecision.h"
 #include "KernelInvoke.h"
 #include "KernelInvokeReferenceSetup.h"
-#include "RefOrbitCalc.h"
-#include "RefOrbitPublication.h"
+#include "RefOrbit/RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitPublication.h"
 #include "RenderTestSupport.h"
 #include "TestFramework.h"
 
@@ -50,10 +50,10 @@ TEST(GpuPrecision_StorageAndEffectiveLimits)
         HpShark::DispatchByLimbCount<HpShark::SharkParamsBaseFamily>(storage, regular);
         HpShark::DispatchByLimbCount<HpShark::SharkParamsDblFamily>(storage, regular);
         HpShark::DispatchByLimbCount<HpShark::SharkParamsDbfFamily>(storage, regular);
-        HpShark::DispatchByLimbCount<HpShark::SharkParamsNRFamily>(storage, []<class P> {
-            static_assert(P::EnableNewtonRaphson);
-            static_assert(sizeof(HpShark::NTT::HpSharkNewtonWorkspace<P>::Iteration) ==
-                          sizeof(HpShark::NTT::HpSharkNewtonIterationPlan));
+        HpShark::DispatchByLimbCount<HpShark::SharkParamsFeatureFinderFamily>(storage, []<class P> {
+            static_assert(P::EnableFeatureFinder);
+            static_assert(sizeof(HpShark::NTT::HpSharkFeatureFinderWorkspace<P>::Iteration) ==
+                          sizeof(HpShark::NTT::HpSharkFeatureFinderIterationPlan));
         });
         ASSERT_TRUE(HpShark::IsSupportedLimbCount(storage));
         ASSERT_FALSE(HpShark::IsSupportedLimbCount(storage + 1));
@@ -326,7 +326,8 @@ CheckDyadicSamples(const HpShark::HpSharkReferenceResults<P> &results,
     HighPrecision x{HighPrecision::SetPrecision::True, bits};
     HighPrecision y{HighPrecision::SetPrecision::True, bits};
     const auto project = [](const HighPrecision &coordinate) {
-        const auto projected = FractalShark::ProjectOrbitSample<HDRFloat<double>>(coordinate.backend());
+        const auto projected =
+            FractalShark::ProjectRefOrbitSample<HDRFloat<double>>(coordinate.backend());
         return typename P::Float{projected.Published};
     };
     for (uint64_t i = 0; i < ReferenceBucketSteps; ++i) {

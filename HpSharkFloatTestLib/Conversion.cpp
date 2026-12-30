@@ -474,8 +474,8 @@ TestConversion(int testBase, const HpShark::TestParams &testParams)
     template bool TestConversion<SharkFloatParams>(int testBase, const HpShark::TestParams &testParams);
 
 ExplicitInstantiateAll();
-ExplicitlyInstantiate(SharkParamsNR1);
-ExplicitlyInstantiate(SharkParamsNR7);
-ExplicitlyInstantiate(SharkParamsNR9);
+ExplicitlyInstantiate(SharkParamsFeatureFinder1);
+ExplicitlyInstantiate(SharkParamsFeatureFinder7);
+ExplicitlyInstantiate(SharkParamsFeatureFinder9);
 
 } // namespace HpShark::Tests

@@ -220,30 +220,37 @@ theorem split_rates {u : Radii} {width slope h g i j b k : ℤ}
 /-- CoefficientBits on a 64-bit-limb host, after counting any
 leading power already paid for by the entrance-only planner. The
 working grid is rounded up, capped by its allocation. -/
-def coefficientBits (width powers : ℕ) : ℕ :=
+def coefficientBits (width k powers : ℕ) : ℕ :=
   if (width-128) / 6 < 128 then width
-  else min width (((width - powers * (width-128) / 6 + 63) / 64) * 64)
+  else min width (((width - powers * (width-128) / (max k 5+1) + 63) / 64) * 64)
 
-theorem coefficient_grid {width powers h : ℕ}
-    (pos : 0 < width) (degreeBound : powers ≤ 5) (reserve : width-128 ≤ 6*h) :
-    0 < coefficientBits width powers ∧ coefficientBits width powers ≤ width ∧
-    width ≤ coefficientBits width powers + h*powers := by
-  have small := Nat.mul_le_mul degreeBound (Nat.sub_le width 128)
-  have enough := Nat.mul_le_mul_left powers reserve
-  rw [show powers * (6*h) = 6 * (h*powers) by ring] at enough
+theorem coefficient_grid {width k powers h : ℕ}
+    (pos : 0 < width) (degreeBound : powers ≤ k) (reserve : width-128 ≤ (max k 5+1)*h) :
+    0 < coefficientBits width k powers ∧ coefficientBits width k powers ≤ width ∧
+    width ≤ coefficientBits width k powers + h*powers := by
+  have lt := Nat.lt_succ_of_le (degreeBound.trans (le_max_left k 5))
+  have n : 0 < max k 5+1 := by omega
+  have small : powers*(width-128)/(max k 5+1) < width := by
+    rw [Nat.div_lt_iff_lt_mul n]
+    exact (Nat.mul_le_mul_left _ (Nat.sub_le width 128)).trans_lt
+      ((Nat.mul_lt_mul_of_pos_right lt pos).trans_eq (Nat.mul_comm _ _))
+  have enough : powers*(width-128)/(max k 5+1) ≤ h*powers := by
+    exact (Nat.div_le_div_right (Nat.mul_le_mul_left _ reserve)).trans
+      (by rw [show powers*((max k 5+1)*h) = h*powers*(max k 5+1) by ring,
+        Nat.mul_div_cancel _ n])
   unfold coefficientBits
   split <;> omega
 
 /-- Sufficient attenuation for a normalized homogeneous error on
 one diagonal. The premise on E must include the operations that
 produced it. A degree alone gives no such bound. -/
-theorem coefficient_price {width powers h : ℕ} {a : ℤ} {E ρ : ℝ}
-    (pos : 0 < width) (degreeBound : powers ≤ 5) (reserve : width-128 ≤ 6*h)
+theorem coefficient_price {width k powers h : ℕ} {a : ℤ} {E ρ : ℝ}
+    (pos : 0 < width) (degreeBound : powers ≤ k) (reserve : width-128 ≤ (max k 5+1)*h)
     (ratio : 0 ≤ ρ ∧ ρ ≤ (2:ℝ)^(-(h:ℤ)))
-    (charge : E ≤ (2:ℝ)^(a-(coefficientBits width powers:ℤ))) :
+    (charge : E ≤ (2:ℝ)^(a-(coefficientBits width k powers:ℤ))) :
     E * ρ^powers ≤ (2:ℝ)^(a-(width:ℤ)) := by
   have paid := (coefficient_grid pos degreeBound reserve).2.2
-  have exactPaid : (width:ℤ) ≤ (coefficientBits width powers:ℤ) + (h:ℤ)*powers := by
+  have exactPaid : (width:ℤ) ≤ (coefficientBits width k powers:ℤ) + (h:ℤ)*powers := by
     exact_mod_cast paid
   refine (mul_le_mul charge (pow_le_pow_left₀ ratio.1 ratio.2 powers)
     (pow_nonneg ratio.1 _) (by positivity)).trans ?_
@@ -268,6 +275,105 @@ theorem degree {M ρ : ℝ} {A h b : ℤ} {d : ℕ} (bound : M ≤ (2:ℝ)^A)
   apply zpow_le_zpow_right₀ (by norm_num)
   push_cast
   linarith only [enough]
+
+
+/-- Dual cost of splitting one analytic remainder across the value,
+first derivative and true second derivative. The weights include the
+response of any witnessed ordinary suffix. -/
+def tailGain (r : ℝ) (v : Radii) := v.z + v.d/r + 2*v.q/r^2
+
+theorem split_price (v base : Radii) (r t : ℝ) :
+    dot v (base.merge (split r t)) = dot v base + tailGain r v * t := by
+  unfold dot Radii.merge split tailGain
+  ring
+
+/-- The first power is included in the leading response. Each of the
+remaining powers buys at least h additional bits. Amplification and
+the split across channels count *before* pricing the degree. -/
+theorem tail_price {M ρ : ℝ} {A h b : ℤ} {m : ℕ} (base : Radii)
+    (leading : tailGain r v * M * ρ ≤ (2:ℝ)^A)
+    (ratio : 0 ≤ ρ ∧ ρ ≤ (2:ℝ)^(-h)) (enough : A+b ≤ h*↑m) :
+    dot v (base.merge (split r (M * ρ^(m+1)))) ≤ dot v base + (2:ℝ)^(-b) := by
+  rw [split_price,pow_succ',← mul_assoc,← mul_assoc]
+  refine add_le_add le_rfl ?_
+  refine (mul_le_mul leading (pow_le_pow_left₀ ratio.1 ratio.2 m)
+    (pow_nonneg ratio.1 _) (by positivity)).trans ?_
+  rw [← zpow_natCast,← zpow_mul,← zpow_add₀ (by norm_num)]
+  apply zpow_le_zpow_right₀ (by norm_num)
+  linarith only [enough]
+
+/-- A sufficient degree for a jump *and its continuation*. The base
+must pay for coefficient and input uncertainty, omitted mixed terms and
+outward rounding slack. A local endpoint match supplies none of these
+hypotheses. The remainder estimate applies equally to a shorter prefix
+recovered from a longer fit. -/
+theorem jump_horizon {start d l m : ℕ} {target M ρ : ℝ} {base : Radii} {A h b : ℤ}
+    (trail : Stretch c α n x e v y f w)
+    (prefixPath : Path c start s d l x e)
+    (out : Nonneg w) (nonneg : 0 ≤ α) (slots : (n:ℝ) ≤ 2^k)
+    (cost : e.Dom (base.merge (split r (M * ρ^(m+1)))))
+    (leading : tailGain r v * M * ρ ≤ (2:ℝ)^A)
+    (ratio : 0 ≤ ρ ∧ ρ ≤ (2:ℝ)^(-h)) (enough : A+b ≤ h*↑m)
+    (reserve : dot v base + (2:ℝ)^(-b) + 2^k*α ≤ target) :
+    dot w (errorAt c (s+n) y) ≤ target := by
+  obtain ⟨z,d',q⟩ := trail.input.1
+  refine continuation trail prefixPath out nonneg slots ?_
+  refine (add_le_add (le_trans ?_ (tail_price base leading ratio enough)) le_rfl).trans reserve
+  exact add_le_add (add_le_add (mul_le_mul_of_nonneg_left cost.1 z)
+    (mul_le_mul_of_nonneg_left cost.2.1 d')) (mul_le_mul_of_nonneg_left cost.2.2 q)
+
+/-- For a positive leading bill the integer ceiling is the smallest
+degree certified by the dyadic test. The converse concerns the test,
+not failure of the underlying orbit. -/
+theorem affordable_iff {q h d : ℕ} (pos : 0 < h) :
+    (q + h - 1) / h ≤ d ↔ q ≤ h*d := by
+  rw [← Nat.lt_succ_iff,Nat.div_lt_iff_lt_mul pos,Nat.succ_mul,Nat.mul_comm d h]
+  omega
+
+
+/-- Within the admitted scalar entrance disk, the same envelope that
+prices input uncertainty bounds the entire response to the squared
+return. This needs no estimate of the phase of the critical orbit. -/
+theorem entrance_response (inside : 0 ≤ t ∧ t ≤ R)
+    (known : ∀ j, 1 ≤ j → j ≤ k → ‖orbit c j‖ ≤ U j) :
+    0 ≤ variation U t k ∧ variation U t k ≤ magnitude R U k ∧
+    variation U t k ≤ envelopeGain U (magnitude R U) k * t := by
+  induction k with
+  | zero =>
+    simp only [variation,magnitude,envelopeGain,one_mul]
+    exact ⟨inside.1, by linarith [inside.1,inside.2],le_rfl⟩
+  | succ k ih =>
+    obtain ⟨pos,small,linear⟩ := ih fun j p q => known j p (by omega)
+    have hz := (norm_nonneg _).trans (known (k+1) (by omega) le_rfl)
+    have hm := pos.trans small
+    have hr := inside.1.trans inside.2
+    rw [variation,magnitude,envelopeGain,mul_assoc]
+    refine ⟨by positivity, ?_, ?_⟩
+    · exact (mul_le_mul (add_le_add le_rfl small) small pos (by positivity)).trans
+        (le_add_of_nonneg_right hr)
+    · exact mul_le_mul (by linarith) linear pos (by positivity)
+
+/-- The forecast only follows repeated blocks of the same length at
+the same parameter. It stops before an unverified input radius. The
+hypotheses permit all three bounds to be rounded outwards. A different
+block, a parameter shift, or a derivative bid still needs a new check. -/
+theorem predict_chain {T : ℕ → ℝ} {S B : ℝ}
+    (known : ∀ j, 1 ≤ j → j ≤ k → ‖orbit c j‖ ≤ U j)
+    (base : ‖orbit c (k+1)‖ ≤ B) (gainBound : envelopeGain U (magnitude R U) k ≤ S)
+    (initial : ‖orbit c s‖^2 ≤ T 0)
+    (stages : ∀ i, i < n → T i ≤ R ∧ (B+S*T i)^2 ≤ T (i+1)) :
+    ‖orbit c (s+n*(k+1))‖^2 ≤ T n := by
+  induction n with
+  | zero => simpa using initial
+  | succ n ih =>
+    have incoming := ih fun i h => stages i (by omega)
+    have pos := (sq_nonneg _).trans incoming
+    obtain ⟨inside,paid⟩ := stages n (by omega)
+    have response := (entrance_response ⟨pos,inside⟩ known).2.2
+    have next := actual base ((difference incoming known).trans
+      (response.trans (mul_le_mul_of_nonneg_right gainBound pos)))
+    rw [Nat.succ_mul,← Nat.add_assoc]
+    exact (pow_le_pow_left₀ (norm_nonneg _) next 2).trans paid
 
 end
 end FractalSharkProofs.ReferenceOrbit.NewtonAdaptivePrecision

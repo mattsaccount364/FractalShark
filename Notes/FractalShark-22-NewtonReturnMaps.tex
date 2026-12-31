@@ -56,16 +56,23 @@ therefore spoil a correction even when the two values agree.
 \paragraph{Blocks at several lengths.}
 An observation can introduce a block of length \(m\) if
 \(32\le m\le\lfloor p/2\rfloor\) and its nonzero upper magnitude
-is below \(2^{-53}\). The solver examines at most one new length
-per binary interval \([2^j,2^{j+1})\) for a given family of maps.
-The magnitude filter limits discovery work. The error tests below
-determine whether a block can be used. A poor first length can
-exclude a better one in the same interval.
+is below \(2^{-53}\). A shallow return can be a poor predictor
+of the next passage. For \(B=2^j\) the solver retains separate
+slots for \([B,3B/2)\) and \([3B/2,2B)\). For instance, the
+lengths \(1{,}058\) and \(1{,}901\) both lie between \(1{,}024\)
+and \(2{,}048\), but straddle the midpoint. The smaller map
+may admit a lower degree, since the displacement has fewer
+steps in which to grow. Each slot holds at most one live length.
+A deeper visit can replace an unused one that could not
+schedule its own return. A trained map, scheduled pair or
+pending prefix prevents that replacement.
 
-At a small entrance the solver tries the longest available block
-that fits in the remaining interval, then shorter lengths. A jump
-advances exactly \(m\) indices. Its endpoint can immediately start
-another jump of any available length. If no block qualifies,
+On a shifted pass, with pending intervals or past the halfway
+point, the solver first tries eligible fitted polynomials in
+decreasing order of length. It then considers the full set of
+available lengths, longest first, without moving the entrance
+after a rejection. A jump advances exactly \(m\) indices.
+Its endpoint can start another jump of any length. If none qualifies,
 ordinary updates resume from the current triple. The process ends
 at index \(p\), including any final interval too short for a jump.
 For instance, View~15 has a candidate
@@ -130,13 +137,18 @@ at fixed parameter. The implementation estimates \(R\) from
 prefix growth and the sizes of earlier returns, then checks this
 recurrence. It rejects unusable bounds.
 
-The prefix stores upper magnitudes in a file-backed vector.
-A skipped interval can also supply such magnitudes for a longer
-block. At the training parameter, \(v_1\ge |u^2|\) and
-\(v_{j+1}=(2U_j+v_j)v_j\) give the bound \(U_j+v_j\) for the
-corresponding interior point. These scalar updates cost work but
-require no wide derivative traversal. They supply no interpolation
-observations. A changed parameter cannot extend the old prefix.
+The file-backed prefix stores \(U_j\) and, when available, a
+positive lower bound \(L_j\le |Z_j|\). Only the original parameter
+can extend it. A jump records its length, squared entrance bound
+and endpoint. The solver expands the skipped interior in order
+only when a longer map needs the prefix. With \(v_1\ge |u^2|\),
+the recurrence \(v_{j+1}=(2U_j+v_j)v_j\) gives an upper bound
+\(U_j+v_j\) on the new magnitude. If \(v_j<L_j/2\), the new
+row also inherits the lower bound \(L_j/2\). An unavailable
+lower bound can prevent early validation while leaving a useful
+map. Each source row precedes its consumer, even when a previous
+jump supplied the source. These scalar bounds provide no new
+wide interpolation samples.
 
 \paragraph{Fitting only the required terms.}
 Write \(\rho=\max(W_r(t),W_r(b))/R\). The solver requires
@@ -144,8 +156,21 @@ Write \(\rho=\max(W_r(t),W_r(b))/R\). The solver requires
 has at least \(d+1\) powers of the inputs. The norm of the
 discarded sum is therefore at most \(M_m\rho^{d+1}\). Comparing
 this bound with the current absolute target scaled by an estimated
-slope proposes a degree through five. The solver checks the
-resulting error disks again using the actual endpoint.
+slope proposes the smallest satisfactory degree. With at most
+\(1{,}024\) guarded bits the solver considers degrees through seven.
+Wider problems stop at five. Each additional power reduces the
+tail bound by \(-\log_2\rho\) bits for \(0<\rho<1/2\).
+A shorter length can therefore succeed after a longer one fails.
+The actual endpoint must still pass the error tests.
+
+Repeated shallow returns can make even the choice of \(d\)
+expensive. All components of \(W_r\) are nonnegative. The solver
+therefore compares the larger constant bound of the two inputs
+with \(R/2\) before computing either derivative weight. A value
+at or above the threshold rules out the length at every \(r\)
+for these disks. The parameter disk is common to a whole pass.
+Testing its bound together with the squared entrance avoids
+repeated work while retaining the visit for other lengths.
 
 An unchanged parameter also permits a cheaper fit in \(t\) alone.
 The original wide endpoint triple already contains the pure
@@ -160,34 +185,37 @@ powers of \(t\). A change of parameter requires a translated model.
 \begin{table}[!htbp]
 \centering
 \caption[Training products for adaptive refinement]{Complex
-products per scalar training iteration. Each count includes one
+products per serial training iteration. Each count includes one
 base square, multiplication of the active coefficients by \(2Z_j\),
 and one product for each distinct unordered pair in \(P_j^2\).
-A fit of length \(m\) takes \(m-1\) such iterations.}
+A fresh serial fit of length \(m\) takes \(m-1\) such iterations.
+The counts exclude composition and device digit operations.}
 \label{tab:newton-return-orders}
 \smallskip
 \renewcommand{\arraystretch}{1.15}
-\begin{tabular}{@{}lrrrrr@{}}
+\begin{tabular}{@{}lrrrrrrr@{}}
 \hline
-Total degree \(d\) & 1 & 2 & 3 & 4 & 5\\
+Total degree \(d\) & 1 & 2 & 3 & 4 & 5 & 6 & 7\\
 \hline
-Entrance only & 2 & 4 & 6 & 9 & 12\\
-Entrance and parameter & 3 & 9 & 19 & 38 & 66\\
+Entrance only & 2 & 4 & 6 & 9 & 12 & 16 & 20\\
+Entrance and parameter & 3 & 9 & 19 & 38 & 66 & 110 & 170\\
 \hline
 \end{tabular}
 \end{table}
 
-The CPU streams a scalar prefix at the fitting width, updating
-the coefficients in descending total degree to retain the old
-factors of each product. The two-variable fit starts at degree
-two so that the pure quadratic response is available. It is
-preferred when the full working width fits the CPU policy and
-mixed terms matter at the requested tolerance. Above that policy's
-width limit the solver can still try reduced-width coefficients.
-A fit that needs too many significant response bits is declined.
-Coefficient rounding and the analytic remainder enter separately.
-A failed degree cannot trigger repeated training at that degree
-on the same family and choice of variables.
+The two-variable fit begins at degree two to include the pure
+quadratic parameter response. Its scalar width is the lesser of
+the guarded width and \(12{,}288\) bits. An entrance-only fit
+prices the leading response \(M_m\rho\) relative to the tolerance,
+reserves \(\max(0,-\log_2 R)\) further bits for the scalar prefix,
+and adds two guard limbs and the bit length of \(m\). If this
+request exceeds the usual limit, an eligible CUDA fit can use
+up to \(36{,}864\) bits when at least \(d+1\) applications fit
+in the remaining interval. The actual width never exceeds the
+guarded width. The solver declines an excessive leading precision
+request. Any clipping of the proposed reserve is subject to the
+same endpoint tests. A failed degree cannot cause repeated
+training at that degree for the same family and variables.
 
 \paragraph{Precision of an individual diagonal.}
 Powers of a small input attenuate errors in high-order coefficients.
@@ -201,12 +229,12 @@ The proposed diagonal width is
 \begin{equation}
  \label{eq:newton-diagonal-grid}
  w_k=\min\left(W,\ L\left\lceil
-       \frac{W-\lfloor aU/6\rfloor}{L}\right\rceil\right).
+       \frac{W-\lfloor aU/(\max(5,k)+1)\rfloor}{L}\right\rceil\right).
 \end{equation}
-The divisor six is the first omitted degree at the highest
-supported order. When \(U<12L\) the possible saving per power
-is less than two limbs. The solver then keeps the common width
-to avoid extra clipping work on short operands.
+For \(k\le5\), the first omitted power of the wide model sets
+the divisor six. The two extra diagonals of short fits use
+divisors seven and eight. When \(U<12L\) the solver keeps
+the common width to avoid clipping work on short operands.
 
 For example, a two-variable fit at \(W=5{,}184\) and \(L=64\)
 uses widths \(4{,}352\), \(3{,}520\), \(2{,}688\) and \(1{,}856\)
@@ -225,8 +253,8 @@ triangles for every shorter length. If a shorter return of length
 after \(\ell-1\) updates. The snapshot includes the error radius
 of every coefficient. It has its own storage, so the remaining
 \(m-\ell\) updates cannot overwrite it. A request can use the
-snapshot only in the same family, with the same variables and
-fitting width, at or below its available degree. Each active
+snapshot only in the same family, with the same variables,
+sufficient fitting width and enough retained degrees. Each active
 length retains its own constant endpoint, analytic domain,
 coefficient mass and sensitivity. No high-precision history of
 all the intermediate triangles is required.
@@ -240,46 +268,148 @@ An order-three request can use the first three diagonals of
 either triangle. The analytic remainder then starts at order
 four, even though the stored triangle contains one more row.
 Once a request actually uses the fourth diagonal, the solver
-retains that accuracy on later visits to the same fit. Dropping
-it again could add another correction and full validation scan.
-All products contributing to a coefficient of degree \(k\)
-use input degrees at most \(k\). A failed speculative row can
-therefore be discarded without replaying the required rows.
+retains that accuracy on later visits to the same fit. Each
+coefficient of degree \(k\) depends only on degrees through \(k\).
 
-\paragraph{Parallel coefficient updates.}
-Successive iterations in \eqref{eq:newton-shifted-map} depend
-on each other. Within one iteration every coefficient depends
-only on the preceding triangle and \(2Z_j\). The serial path
-updates the triangle in decreasing total degree, so lower
-degrees still hold the old values when a product reads them.
-Fits with fewer than 512 updates or at most two computed
-degrees use that path. Longer fits can borrow the Newton
-worker group for the duration of training. The group contains
-at most eight threads including the caller.
+Sharing also works in the other direction. A compatible fit
+through \(s\) can advance to \(m>s\) in \(m-s\) training updates.
+The stored polynomial must contain every required degree. Its
+variables, scalar grid and parameter disk must match, and the
+first required new snapshot must be beyond \(s\). A slightly
+wider old grid with \(w\) limbs can replace a proposed \(v\)-limb
+grid if \((m-s)w^2\le(m-1)v^2\). The fit retains the old disks
+and starts a noncritical suffix. A compatible sequence that
+reaches \(1{,}901\) via \(1{,}058\) thus trains \(1{,}057+843\)
+rows. Independent passes would train \(1{,}057+1{,}900\).
+The calculation counts updates. It assumes that both fits
+are requested and says nothing about the number of accepted jumps.
 
-Each thread computes complete coefficients in a separate
-destination triangle. The caller publishes the old triangle
-and \(2Z_j\), handles its own coefficients and advances the
-scalar \(Z_j\). Each sum uses the same order of products and
-rounded additions as the serial path. Only after all threads
-finish can the caller swap the triangles, take a snapshot or
-discard a spare diagonal. Each thread has private scratch.
-The two triangles and scratch require storage independent
-of the block length.
+\paragraph{Splitting an ordered fit into pieces.}
+\label{par:newton-fit-pieces}
+Only the first piece begins at the critical point. On entering
+a later piece, the displacement \(x\) from the old prefix is
+already known as a polynomial of the original inputs.
+Suppose adjacent intervals have responses \(A\) and \(B\).
+Their composition in orbit order is
+\begin{equation}
+ \label{eq:newton-composition}
+ C(t,b)=\bigl[B(A(t,b),b)\bigr]_{\le d},
+\end{equation}
+where brackets retain total degrees through \(d\). The critical
+piece starts with \(t+b\) in \eqref{eq:newton-shifted-map}.
+Subsequent pieces begin with \(x\). Adding the initial \(b\)
+again at each split would give an incorrect derivative.
+Every substituted polynomial has zero constant coefficient,
+so a discarded degree cannot return to a retained one.
+Adjacent pieces can train independently and compose in a tree.
+Rounding depends on the tree. The solver carries the resulting
+errors and preserves each requested prefix boundary during a join.
 
-For \(t^i b^{k-i}\), there are
-\(q=(i+1)(k-i+1)-2\) ordered decompositions into two
-nonconstant factors. Exchanging factors makes a pair,
-except for a possible square. Including the product with
-\(2Z_j\), the job costs \(3+3\lfloor q/2\rfloor+2(q\bmod 2)\)
-real multiplications. For load balancing the solver multiplies
-that count by the square of the destination limb count from
-\eqref{eq:newton-diagonal-grid}. It charges the caller for the
-base square first, then assigns jobs in decreasing weight to
-the thread with the smallest accumulated weight. The work
-bound in \cref{subsec:proof-newton-adaptive-work} concerns those
-weights. Actual time also depends on MPIR's choice of
-multiplication method and the wait for each new triangle.
+A file-backed scalar history supplies \(Z_j\) to every piece.
+The solver extends this history only on demand. A batch endpoint
+can serve as an anchor, with its own coordinate radius, for a
+parallel replay of the missing suffix. Captures are at least
+128 indices apart. Batches normally span at most \(1{,}024\)
+updates, falling to 256 for anchor collection at guarded widths
+of at least \(8{,}192\) bits. Each worker owns a disjoint interval.
+The next fit can reuse both the scalar history and the allocated
+storage. Starting a new family invalidates the old entries.
+A new grid requires a new scalar history. Fit workers finish
+before any workspace changes ownership.
+
+Forced CPU ST and small fits stream the scalar prefix and
+update coefficients in descending degree. Otherwise a length
+above 512 qualifies for pieces if the degree exceeds two or
+the length exceeds \(1{,}024\). Host work is distributed across
+at most 16 lanes including the caller. A batch targets at most
+32 host pieces or 256 device pieces, with extra splits for
+snapshots. A batch contains at most \(65{,}536\) rows, reduced
+to \(16{,}384\) for device widths of at least \(4{,}096\) bits.
+A failed piece plan can use serial fitting. Cancellation stops
+the fit. A speculative extra diagonal can be dropped on retry.
+
+\paragraph{Paying for rounding by degree.}
+A mixed polynomial of degree seven can have 35 live
+coefficients. Computing a separate error disk at every partial
+product can cost more than the center arithmetic. Instead both
+fitters keep the sum of the coefficient magnitudes and the sum
+of their error radii on each degree \(k\). The product of two
+such magnitude sums bounds every product of a coefficient
+from the first degree with one from the second, counted together.
+The CPU still executes the same MPIR operations for each center.
+
+For a base center of magnitude at most \(U\), let \(A_k\)
+bound the degree-\(k\) magnitude sum before an update and let
+\(I_k=1\) when \(k=1\) and the independent parameter term is
+present, with \(I_k=0\) otherwise. The new mass before local
+rounding is at most
+\[
+ T_k=2U A_k+I_k+\sum_{a=1}^{k-1} A_a A_{k-a}.
+\]
+At the \(w_k\)-bit destination of \eqref{eq:newton-diagonal-grid}
+the CPU adds \(2^{12-w_k}T_k\) to the magnitude and error
+budgets. That term covers local rounding, including clipping
+of wider operands. The inherited uncertainty of the coefficients
+and the scalar orbit is charged separately. Subsequent rows
+use the collective bounds once. When exporting a coefficient,
+the solver conservatively assigns it the full error of its
+degree. Composition and endpoint evaluation still use individual
+disks. \Cref{par:proof-newton-host-fit} derives the factor
+\(2^{12}\) and explains the degree limit.
+
+\paragraph{Cooperative CUDA coefficient fitting.}
+\label{par:newton-fit-device}
+Automatic and GPU recurrence selections can send an eligible
+fit to the GPU even when the current automatic recurrence runs
+on the CPU. Both forced CPU choices keep fitting on the host.
+For \(q=d\) entrance powers or \(q=d(d+3)/2\) mixed terms
+and \(w=\lfloor W/22\rfloor\) digits, a device fit requires
+\(m\ge768\) and \(m q w^2>12{,}000{,}000\), in addition to the
+piece and width conditions. The count estimates the arithmetic
+available to amortize a transfer and launch.
+
+The CPU plans signed digit grids and upper error bounds by
+degree. The CUDA kernel uses integer columns in radix \(2^{22}\).
+One thread block owns a piece. Warps exchange the low guard
+columns for adjacent outputs. A block barrier at each row
+publishes the base digits and preceding triangle. Alternating
+banks keep inputs intact while the next row is formed.
+The base and coefficient widths are independent of the
+per-pixel renderer. The reference generator uses a different
+column budget (\cref{subsec:proof-device-fit}).
+
+On a device supporting cooperative launch, the grid can compose
+neighboring intervals in the same kernel. The driver caps the
+grid at the number of blocks that can be simultaneously resident.
+Resident blocks take further jobs at a stride equal to the grid
+size. One grid barrier precedes each merge round, including for
+blocks with no surviving job. A block evaluates \eqref{eq:newton-composition}
+by Horner's rule in the entrance variable. The degree limit
+shrinks at the inner stages. A block barrier separates stages,
+and the completed result occupies the left child's slot.
+Without a cooperative launch the CPU receives all the pieces.
+The host planner uses one base disk per worker and creates
+coefficient arrays only for intervals returned by the device.
+The result for each surviving interval occupies its first slot.
+Reading intervals from left to right lets the CPU compact the
+list in place without overwriting an unread entry. Workers that
+fit on the CPU instead build their own coefficient arrays.
+The ordinary MPIR heap permits the calling thread to take
+ownership of the resulting disks after the workers join.
+
+To avoid losing useful precision on a shared grid, the planner
+bounds the local contribution of coefficient errors on the
+largest required domain. With \(E_k\) the error allowance per
+coefficient of degree \(k\), it requires
+\[
+ \sum_{k=1}^d 2^{1+\lfloor\log_2 k\rfloor} E_k R^k < 2^{-W/2}.
+\]
+The factor covers all \(k+1\) monomials. The planner drops
+an unaffordable round as a unit. It leaves the small top of
+the tree, normally eight or fewer surviving pieces, to the CPU.
+Host composition uses individual coefficient disks. The local
+test helps schedule work. The final endpoint and correction
+checks still include all propagated errors.
 
 \paragraph{Deciding when to train.}
 The time spent fitting a block can exceed the cost of the
@@ -294,31 +424,51 @@ corresponding price per training update is
  C_d=3T_d-1-\sum_{j=1}^{\lfloor d/2\rfloor}(j+1).
 \end{equation}
 The subtractions account for the base square and each
-coefficient that multiplies itself. Degrees two through five
-therefore cost \(24,54,108,192\) real products per row.
+coefficient that multiplies itself. Degrees two through seven
+therefore cost \(24,54,108,192,320,500\) real products per row.
 
-Let \(N\) be the number of ordinary iterations remaining,
-including the proposed jump, and let \(h\) count the current
-request and previous cost deferrals at this length since the
-last fit. A two-variable request can proceed when
+Let \(N\) count the remaining iterations including the proposed
+jump and \(h\) count the current request plus cost deferrals
+since the last fit at this length. For a new two-variable fit,
+the scheduling condition is
 \[
- (m-1) C_d \le 7\max(N,hm).
+ (m-1) C_d \le 7\max(\lambda N,hm).
 \]
-Otherwise the solver defers construction and continues trying
-shorter blocks or ordinary arithmetic. The next request can
-reconsider the decision. An entrance-only fit can run at a
-substantially smaller width and uses its separate precision
-policy. For a two-variable fit below degree five, the solver
-may compute one extra diagonal. With \(\ell\) the longest
-eligible shorter length awaiting a snapshot, the condition is
+Normally \(\lambda=1\). A parallel fit with an untrained
+shorter snapshot opportunity can use \(\lambda=2\). At the
+critical entrance of a later correction a device fit with
+such a snapshot can use \(\lambda=4\) if
+\(\lvert b\rvert^2\ge2^{-G}\) according to its upper bound.
+Here \(b\) is the parameter displacement from the original
+family. That test forecasts a further correction in which
+both the prefix and its snapshots might be useful. An eligible
+device fit at up to \(1{,}024\) training bits with at least four
+whole applications left can use \(\lambda=8\). The discounts
+are alternatives. They reflect parallelism and potential reuse.
+They impose no promise about timing. A failed price check
+defers the fit and leaves shorter lengths available.
+
+The solver can buy one spare mixed diagonal when its incremental
+price fits both a separate higher-order fit at a shorter prefix
+and the remaining ordinary work after the jump. If the current
+goal leaves more refinement to do, a well amortized mixed fit
+may instead train through the degree limit using credit for one
+further traversal. An entrance fit prices a spare diagonal from
+the number of products per row and the number of whole blocks
+remaining. If the spare fits, a scalar forecast can buy further
+degrees for later visits to the same length. Starting at
+\(T_0\ge|u|^2\), the forecast uses
 \[
- (m-1)(C_{d+1}-C_d)
- \le \min\bigl((\ell-1)C_{d+1},\,7(N-m)\bigr).
+ T_{i+1}=(U_m+K_m T_i)^2 .
 \]
-The estimate bounds the extra arithmetic relative to two
-possible uses. Neither use is certain. Multiplication widths,
-device costs, error propagation and realized reuse determine
-elapsed time. Only the numerical checks authorize a jump.
+Here \(K_m\) bounds sensitivity on the fitted disk in
+\eqref{eq:newton-map-mass}. The solver predicts at most the
+bit length of the guarded width in visits, stopping when the
+predicted ratio reaches \(1/2\) or no available degree suffices.
+It charges extra degrees against the predicted remaining
+interval. The estimate concerns a repeated length and scalar
+values at the same parameter. The actual entrance triple,
+parameter shift and all numerical tests still govern each jump.
 
 \paragraph{Starting a new parameter.}
 At \(s=0\) the solver first tries the shift obtained directly
@@ -383,8 +533,30 @@ The factor two replaces the denominator \(R-W_r(x_i)\) by a
 lower bound. A small product can make a useful jump even when
 a low-degree expansion at zero fails. The arithmetic errors
 of the table still count. Closely spaced nodes can make those
-errors large. The solver tries interpolation before training
-new coefficients. \Cref{subsec:proof-newton-table,subsec:proof-newton-adaptive}
+errors large. Before paying for divisions the solver estimates
+the analytic remainder with the helpful factors only. It also
+estimates amplification of the ordinate and label errors from
+the exponents in the Lagrange products. An unfavorable estimate
+can defer a table. A favorable one only admits the attempt.
+The solver builds and checks the full table before accepting
+an interpolated endpoint.
+
+Two inexpensive tests can rule out even the optimistic product.
+Write \(R=2^d\). If a component of the input slope has magnitude
+at least \(2^{a+1}\) and all label slopes have magnitude at most
+\(2^a\), their differences have weighted magnitude at least
+\(r2^a\). A cached maximum over the labels makes the test
+independent of the number of wide coordinates. If the slope
+test is inconclusive, the solver reads just the two value
+components of each label. The leading bit of the larger
+component of the computed difference gives a lower bound on
+the distance charged by the full estimate. For either lower
+bound \(2^e\), a factor in \eqref{eq:newton-interpolation-remainder}
+can save at most \(\max(0,d-1-e)\) bits. If even the sum over
+all scheduled pairs with known endpoints cannot make the
+product small enough, the solver skips the divisions.
+A zero or indistinguishable difference takes the longer path.
+\Cref{subsec:proof-newton-table,subsec:proof-newton-adaptive}
 give the analytic and arithmetic arguments.
 
 \subsection{Choosing precision and an engine}
@@ -402,16 +574,32 @@ throughout the trajectory, including every ordinary tail.
 \paragraph{Width proposal.}
 Let \(P_c\) be the requested coordinate bits, \(B\) the width
 \(P_c+128\) rounded up to a host limb, and \(G\le P_c\) the
-current accuracy goal in parameter bits. The first goal uses
-the estimated local scale from \cref{subsec:ff-mixed-prec}
-with one spare limb. A seed already about halfway to the target
-uses the full goal. Later corrections predict the remaining
-displacement from their error and local curvature. The goal
-never decreases during refinement.
+current accuracy goal in parameter bits. Write \(f\) for the
+nonnegative depth in bits estimated from the feature scale.
+The initial bid is \(f\) plus one limb, doubling \(f\) first
+when \(f>12{,}288\). Reaching half the requested precision
+in the original estimate proposes the full goal. Every bid
+is capped at \(P_c\).
 
-For a training pass at the seed or a fresh retry, the width
-proposal starts at \(B\). For other mapped passes it starts at
-\(G\) plus one limb. The solver adds the bit length of \(p\)
+The search also supplies a squared residual. Near a center
+the inverse feature scale can grow like \(|D|^2\).
+If \(|D|\) is about \(2^s\) and \(|z|\) about \(2^{-r}\),
+the next step has size about \(2^{-s-r}\) and a quadratic
+correction can leave a displacement of order \(2^{-s-2r}\).
+For \(B\le1{,}024\) or \(B>12{,}288\), a positive scale depth
+and a finite positive residual allow a lower bid. It uses
+\(s=\lceil f/2\rceil\), the nonnegative depth of the squared
+residual for \(2r\), and one spare limb. At intermediate
+widths, retaining the larger goal can make the first fit useful
+at more parameters. Later corrections predict the remaining
+displacement from their error and local curvature. The goal
+never decreases after the initial bid. Search estimates affect
+scheduling only.
+
+The width proposal begins at \(G\) plus one limb. On the initial
+training pass and on a fresh family retry the solver first raises
+that starting value to at least \(\min(B,12{,}288)\).
+It adds the bit length of \(p\)
 and subtracts the nonnegative leading exponent of
 \[
   \min\bigl(A_D,\,1+2 A_z A_D\bigr),
@@ -421,10 +609,18 @@ The second term anticipates the sudden loss of slope near the
 critical point. For a zero gain the saving is zero. The proposal
 rounds to whole limbs with a floor of 256 bits subject to the
 cap \(B\). A request for additional bits takes effect at the
-boundary. A decrease must save more than one limb and more than
-one eighth of the current width to justify a session change.
-The slope is a forecast of useful precision. It cannot predict
-all later cancellations.
+boundary. For CPU and Direct, a decrease must save more than
+one limb and more than one eighth of the current width.
+For NTT, a lower active width can still require the same
+transform. With more than two full batches left the solver
+can halve the width or take a still smaller proposal directly.
+Otherwise, for a proposed decrease of less than half with
+that much work remaining, it can fill the next smaller supported
+power of two if the proposal leaves at least one eighth of
+that width in reserve. For example, a change from \(24{,}576\)
+to a bid of \(14{,}336\) can start a \(16{,}384\)-bit session.
+Local errors are charged at the width actually used. The slope
+forecast cannot predict all later cancellations.
 
 \paragraph{Ordinary stretches.}
 An explicit \emph{CPU ST -- Adaptive}, \emph{CPU MT -- Adaptive},
@@ -448,8 +644,9 @@ a session. It observes batches of at most 1,024 updates, stopping
 early at a possible near return or a scheduled boundary. Each
 observation supplies leading words and exponents for the value
 and slope and an HDR curvature. The CPU processes the bounds
-and evaluates all maps. A transfer of the full triple is needed
-at a jump, a width change, a checkpoint or the end of the pass.
+and evaluates candidate jumps. A full state transfer occurs at
+a jump, a width change, a checkpoint, a requested anchor or
+the end of the pass.
 
 Auto -- Adaptive can enlist the existing seven multiplication workers
 earlier than Auto on a CPU stage. Three products update \(Z\)
@@ -464,6 +661,15 @@ scan counts only the steps to the next divisor check. The
 thresholds govern scheduling and leave the arithmetic widths
 and the GPU choice unchanged. The fit and the ordinary recurrence
 borrow the same workers at separate times.
+When Auto -- Adaptive selects a serial CPU recurrence, a second
+logical processor can consume the error bounds concurrently
+for batches of at least 256 steps. The producer publishes
+immutable groups of 32 observations with a release store.
+A worker reads the published length with acquire ordering
+and advances the bounds and prefix in index order. After
+joining that worker, the caller finishes any unread suffix
+before consulting the maps. Forced CPU ST runs serially and
+CPU MT already uses the product team.
 
 \paragraph{Comparing the two automatic choices.}
 For the same seed, the target \(P_c\) is the same. Ordinary Auto
@@ -508,8 +714,35 @@ value and \(2^{12-w_D}(1+A_D)\) for the slope. The curvature allowance is
 \(2^{8-h}(A_zA_Q+A_D^2)\) for an HDR significand of \(h\) bits
 (53 on the CPU, 24 in the device budget). Stage transfers have
 separate allowances. These local allowances are assumptions of
-the model in \cref{subsec:proof-newton-adaptive}. An increase
-in width does not erase earlier errors.
+the model in \cref{subsec:proof-newton-adaptive}, with the
+refinement below for CPU products. An increase in width does
+not erase earlier errors.
+
+A small return can contract the slope sharply. For example,
+\(Z=2^{-300}\) and \(D=2^{300}\) give \(2ZD+1=3\).
+The roundoff in the products has unit scale even though the
+incoming slope spans hundreds of bits. For host products the
+solver uses exponents \(i,j\) with \(A_z<2^{i+1}\) and
+\(2^j\le A_D\). When \(i<-2\) and \(j>1\), it sets
+\begin{equation}
+ \label{eq:newton-host-slope-scale}
+ f=2^{\max(i+2,1-j)}, \qquad
+ \delta_D=2^{12-w_D} f (1+A_D).
+\end{equation}
+The first exponent covers the small factor \(2Z\), and the
+second preserves the allowance for adding one. A zero value
+may use any sufficiently small upper exponent. Other cases,
+including device arithmetic, use \(f=1\). Only the new
+roundoff term changes. All previous errors and the initial
+transfer still enter at their original scale. The derivation
+and host arithmetic assumptions appear in
+\cref{subsec:proof-newton-device}.
+
+For common exponent ranges, native binary64 operations
+with outward rounding can transport the same bounds without
+a separate exponent at each operation. Outside the guarded
+range the solver uses the extended-exponent arithmetic.
+The range argument is given in \cref{subsec:proof-newton-device}.
 
 A candidate jump must have finite disks and pass the magnitude
 test. With \(S=\max(1,|D|)\) using the computed upper magnitude
@@ -552,16 +785,89 @@ saved triple and its errors and recompute the suffix at \(B\)
 without jumps. A failed translation or a low provisional goal
 can also trigger one fresh family at the current parameter and
 full goal. A remaining failure permits an ordinary guarded
-Newton evaluation from index zero at that parameter. An ordinary
-correction is a numerical proposal subject to the same final
-scan. Failure there can terminate the search. The solver permits
-at most 32 parameter updates.
+Newton evaluation from index zero at that parameter. The
+ordinary path retains its numerical check. Failure there can
+terminate the search. The solver permits at most 32 parameter
+updates.
+
+\paragraph{Checking the stored point using the last traversal.}
+\label{par:newton-bounded}
+A step already below one target unit \(u=2^{-P_c}\) triggers
+a final check at the unchanged point. After applying a mapped
+correction, the solver forecasts the next residual in parameter
+units by adding the bound on the applied step defect from
+\eqref{eq:newton-stored-step} to an estimate
+\(|v|^2 |Q_p|/L_D\) using upper magnitudes. Both costs together
+must fit below \(u\) before the solver requests the final check.
+Otherwise it can use the maps again at the updated parameter.
+The forecast determines only when to check. It cannot establish
+convergence or authorize publication.
+
+Often a second traversal would repeat information already known.
+To check the stored \(y\), the solver keeps two
+upper bounds at \(c\), initialized by \(g_1=1\), \(s_1=0\).
+For positive gaps \(L_j\le |z_j(c)|\le U_j\) at every
+\(1\le j<p\), it advances
+\begin{equation}
+ \label{eq:newton-validation-budget}
+ g_{j+1}=2U_jg_j+1,\qquad
+ s_{j+1}=s_j+\frac{g_j}{2L_j}.
+\end{equation}
+The first quantity bounds the slope. The second measures how
+much a parameter change can amplify the nonlinear remainder
+relative to the slope. A nonzero observed component supplies a
+leading power of two. Half that power supplies a gap if the
+coordinate error is smaller than the other half. The final
+row \(p\) may vanish and needs no gap.
+
+A block can contribute all its interior rows at constant cost
+per visit. Since every monomial has positive degree, the
+displacement of interior row \(j\) is at most \(\rho M_j\).
+When \(\rho<1/2\) and \(\rho\max_j(2M_j/L_j)<1\), the block
+can use \(L_j/2\) and \(U_j+M_j/2\) from the old prefix.
+If the squared entrance at discovery already lies inside the
+open half-domain, the solver accumulates the validation bound
+alongside \eqref{eq:newton-map-mass}. Otherwise it defers that
+work until the first accepted jump that needs it. Replaying the
+scalar mass recurrence from the immutable prefix brackets then
+costs an extra read of the interior, once for that retained
+length. No high-precision orbit steps are repeated.
+In both cases the solver composes the affine updates in \eqref{eq:newton-validation-budget} into
+four coefficients taking
+\((g,s)\) to \((Ag+B,s+Cg+D)\). Each visit checks the maximum,
+applies the summary, then accounts for the endpoint separately.
+A missing earlier row makes the bound unavailable.
+
+Let \(u=2^{-P_c}\), \(h\ge|c-y|\), \(g=g_p\), \(s=s_p\) and
+\(E\ge|z_p(c)-D_p(c)(c-y)|\). The solver recomputes this
+linear residual from the actual stored displacement, even
+for a Halley correction. To locate a center within \(u\) of
+\(y\), every parameter in that closed disk must be covered.
+Its distance from \(c\) is at most \(h+u\).
+The two strict tests are
+\begin{equation}
+ \label{eq:newton-bounded}
+ 8s(h+u)<1,\qquad E+4gs(h+u)^2<uL_D .
+\end{equation}
+The first test keeps earlier returns away from zero throughout
+the disk. The second pays for the Taylor remainder at \(y\)
+and the change of slope across the disk. Even an unchanged
+parameter must pay for the width \(u\). Under the arithmetic
+assumptions of \cref{subsec:proof-newton-bounded}, the disk
+contains exactly one zero of \(z_p\), of least period \(p\).
+At the stored \(y\), the slope is nonzero,
+\(|z_p(y)|<u|D_p(y)|\) and the strict reverse comparison
+holds at every earlier positive index. A continuous mapped
+pass or fresh rebuild can use this result. An incomplete
+traversal, unavailable gap, failed bound or restored suffix
+still requires an independent check.
 
 \paragraph{Independent final scan.}
-A small step or a favorable curvature forecast requests a new
-ordinary traversal at the stored \(y\) with both value and slope
-at \(B\) bits. The initial state is zero. No fit, saved speculative
-endpoint or interpolation value supplies part of that traversal.
+The numerical fallback traverses the orbit at the stored \(y\)
+with both value and slope at \(B\) bits. CPU validation can
+omit curvature since neither the recurrence for \(z,D\) nor
+the divisor test uses it. A fresh scan begins at zero and
+uses no speculative endpoints.
 All the positive divisors of \(p\) are visited in increasing order
 on this one orbit. At each proper divisor a zero value or a
 nonzero slope with a small numerical residual rejects the
@@ -578,16 +884,18 @@ for jumping, such as \(8{,}861\) for \(p=35{,}452\), need not be
 a divisor. The half-period \(17{,}726\) must be tested.
 
 If the scan corrects the parameter, the next scan starts at
-zero at the new stored coordinate. Publication requires a
-successful scan and a final search-radius check. The result is
-a numerical center. The comparison alone establishes neither
-a bound on the distance to an exact zero nor uniqueness or
-least period in a neighborhood. Independent integer tests on
-selected examples establish stronger local conclusions under
-the conditions of \cref{subsec:proof-return-newton}.
+zero at the new stored coordinate. Publication requires either
+the continuous bound or a successful scan, followed by a final
+search-radius check. Both routes deliver a numerical center.
+The finite scan establishes the numerical comparisons it
+performs. Local uniqueness on the bounded route comes from
+the variation estimates over the disk. A larger search region
+may still contain other centers. Independent integer tests can
+also compare the roots obtained by two different engines
+under the conditions of \cref{subsec:proof-return-newton}.
 
-The scan validates the stored coordinate for Feature Finder.
-It produces no per-pixel reference array. A regular zoom to
+Both checks concern the stored coordinate for Feature Finder.
+Neither produces a per-pixel reference array. A regular zoom to
 the accepted feature follows the renderer's normal reference
 selection and cache rules. A valid cached render orbit may
 therefore remain in use after a fresh numerical check.
@@ -623,21 +931,22 @@ suppresses writes. Cancellation or rejection prevents navigation
 to a newly proposed coordinate.
 
 \paragraph{Reading the work counts.}
-Render Details lists the requested target, engine counts and
-precision range. Validation and replayed updates already appear
-in the CPU, Direct and NTT totals. Multithreaded CPU work is a
-subset of the CPU total. A block contributes skips only
-when its enclosing pass is retained. Shifted jumps can also be
-polynomial jumps. Coefficient training, scalar bounds and table
-evaluation cost additional work. A shared fit counts a snapshot
-adopted for evaluation. A promotion computes a spare diagonal,
-an upgrade requests higher degree, and a deferral postpones a
-fit on cost grounds. The peak fit thread count includes the
-caller and is zero when no fit ran. During a long fit the console
-reports the team size and progress in coefficient updates.
-The orbit index stays at the
-entrance until a jump succeeds. For View~28, a length of
-\(16{,}045\) fits 56 times in the period, but even a successful
-run still pays for its final ordinary scan. The accounting in
-\cref{subsec:proof-newton-adaptive-work} separates these costs
-from the updates that a jump actually avoids.
+Render Details identifies the final check and the split between
+ST, MT, Direct and NTT work. Validation and replay steps already
+appear in those totals. A zero count for validation steps can
+mean that \eqref{eq:newton-bounded} succeeded. A block contributes
+skips only when its enclosing pass is retained. Shifted jumps
+can also be polynomial jumps. Counts accumulate over all
+corrections, so the number of skips can exceed the period.
+
+Preparation time includes scalar reconstruction and the CPU
+joins shown separately. A shared snapshot saves a fit at a
+shorter length. Reused coefficient rows save the beginning
+of a longer one. A reused scalar row saves the base recurrence
+even if a different degree requires new coefficients. Device
+joins count pairs and rounds, while CPU joins count products.
+Deferred interiors charge expansion only when another map
+needs them. Counts of deferred tables, fit fallbacks, retries
+and width changes help explain the remaining cost. A high
+skip fraction alone gives no time guarantee
+(\cref{subsec:proof-newton-adaptive-work}).

@@ -160,6 +160,7 @@
     <ClCompile Include="FeatureFinder\FeatureFinderAdaptive.cpp" />
     <ClCompile Include="FeatureFinder\FeatureFinderAdaptiveCheckpoint.cpp" />
     <ClCompile Include="FeatureFinder\FeatureFinderAdaptiveMaps.cpp" />
+    <ClCompile Include="FeatureFinder\FeatureFinderAdaptivePolynomial.cpp" />
     <ClCompile Include="FeatureFinder\FeatureFinderAdaptiveTrajectory.cpp" />
     <ClCompile Include="FeatureFinder\RefOrbitEndpointEvaluator.cpp" />
     <ClCompile Include="RefOrbit\RefOrbitParameterPack.cpp" />

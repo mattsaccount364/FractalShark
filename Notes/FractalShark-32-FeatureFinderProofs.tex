@@ -1187,22 +1187,19 @@ Application to MPIR requires the same initial state, arithmetic
 order, widths, and independent copies at each snapshot.
 The proof does not verify the native allocation or MPIR routines.
 
-Parallel fitting in \cref{subsec:newton-return-shift} adds a second
-question. A worker may finish any coefficient first. Does that
-order change the result seen by the next iteration?
-\code{scatter\_hit} models a completed set of writes into a
-separate triangle. Each covered destination has the result of
-its own computation, independently of the old scratch contents.
-\code{parallel\_rows} applies the result inductively at each
-iteration. Given a common seed and the same deterministic cell
-operation on the immutable previous triangle, every covered
-coefficient through the requested degree equals its serial
-counterpart at every snapshot. The spare diagonal can disappear
-between iterations. The row widths can represent either one
-entrance coefficient or all \(k+1\) coefficients of degree \(k\).
-The runtime must assign one writer per output, cover the retained
-triangle, keep inputs immutable and wait for each generation.
-Lean does not verify C++ synchronization or thread-local allocation.
+Two schedules can use the triangular dependence of the recurrence.
+For a single iteration, \code{scatter\_hit} models writes into a
+separate triangle. Theorem \code{parallel\_rows} gives the serial
+result for every retained cell provided each worker reads the
+same immutable input and follows the same arithmetic order.
+Every generation must finish before use. In particular the row
+type can include the stored words and their radii. The spare
+diagonal can disappear between iterations. This result concerns
+parallelism within a row. Splitting a long sequence into intervals
+also changes the grouping of products. Equality of rounded words
+then need no longer hold. The additional argument for independent
+pieces and their composition appears in
+\cref{subsec:proof-newton-device}.
 
 The cheaper cases need separate reasoning.
 In \code{NewtonAdaptiveAxes}, \code{shift} identifies the
@@ -1315,11 +1312,16 @@ worker reads the same old state, writes its own slot and finishes
 before consumption. It also requires identical scalar rounding
 and value-preserving copies of the represented results on the
 two paths. It makes no equality claim between CPU and GPU results.
+In \code{NewtonAdaptiveValidation}, \code{omit\_curvature}
+proves that the value and slope are unchanged over an arbitrary
+number of serial steps if curvature is replaced by zero.
+\code{same\_scan} transfers this equality to each divisor test
+when the readout depends only on the first two components.
 
 \code{Published.numerical} establishes the measured radius
 test, nonzero final slope, \eqref{eq:newton-guard} on the
 represented squared magnitudes and rejection of the small-return
-predicate at every proper divisor. For the entire solver,
+predicate at every proper divisor. For solves ending in a scan,
 \code{NewtonAdaptiveSolver.end\_to\_end} connects these facts
 at the \emph{last} stored parameter with the displacement bounds
 for all retained adaptive corrections. An ordinary correction
@@ -1346,6 +1348,439 @@ rounding of native bounds, integrity of restored state, and
 coherent delivery of CPU or GPU observations remain assumptions.
 The model does not verify machine instructions, file I/O or
 the event that the solver converges.
+
+\subsection{From an ordered fit to a bounded jump}
+\label{subsec:proof-newton-device}
+
+A parallel fit changes which operations are rounded first.
+The proof separates the exact polynomial, the arithmetic of
+each coefficient and the use of an approximate polynomial.
+The three questions have different answers even if the jump
+length is fixed. The notation \(t,b,r,R,M_j\) is that of
+\cref{subsec:newton-return-shift}.
+
+\paragraph{Which polynomial does a worker compute?}
+Let \(X\) be an indeterminate over the ring of triples.
+In \code{NewtonAdaptivePieces}, agreement through
+degree \(d\) means divisibility of the difference by \(X^{d+1}\).
+Supplying \(Xt\) and \(Xb\) records the total input degree.
+In particular, substituting a series divisible by \(X\) into
+another cannot expose a discarded power. Theorems
+\code{Model.join} and \code{Pieces.model} prove
+\eqref{eq:newton-composition} for any ordered tree of adjacent
+segments. Theorems \code{regroup}, \code{projection} and
+\code{same\_train} identify the retained coefficients with
+the one-pass expansion, including the initial parameter impulse.
+\code{Checkpoint.extend} carries the result from a shorter
+prefix to a longer one when every requested degree survives.
+\code{Checkpoint.trained} and \code{Checkpoint.entrance}
+give the endpoint bounds for the mixed and single-variable
+models with their own remainder charges. The equality concerns
+exact series. Two orderings can round differently.
+
+The host and device can evaluate the substitution one entrance
+power at a time. Each remaining outer multiplication raises
+the degree by at least one. Consequently a stage with \(i\)
+outer multiplications left needs only degrees through \(d-i\).
+In \code{NewtonAdaptiveFitExecution}, \code{Stages.valid} and
+\code{horner\_join} prove this shrinking Horner rule.
+\code{protected\_join} in \code{NewtonAdaptiveReduction}
+requires each requested boundary to lie outside the open
+merged interval. Induction preserves an ordered map at every
+snapshot, regardless of how the other pieces are paired.
+
+\paragraph{Scalar history and deferred intervals.}
+\code{NewtonAdaptiveReplay.anchor} pays for the incoming disk
+of a retained sample and its copy onto the chosen grid.
+\code{replay} bounds each subsequent scalar update with the
+local rounding error and a separate parameter error. With
+represented value \(H\) and radius \(e\), the input contribution
+is at most \((2|H|+e)e\). Theorems \code{tape} and \code{split}
+allow adjacent ranges to have independent anchors. A replay
+need not reproduce the words of a serial traversal. Theorem
+\code{floor\_safe} allows a positive error radius to be enlarged
+before squaring it repeatedly.
+
+For a jump after index \(s\), the journal borrows upper bounds
+for rows \(1,\ldots,m-1\) only if they are already available.
+The constant displacement starts at \(|z_s|^2\). Applying the
+same square bound to it supplies a bound for each missing
+interior at the training parameter. Each endpoint has its own
+bound. Theorem \code{Journal.envelope} proves coverage of
+every row through the last record even when a source itself
+came from a jump. \code{Journal.domain} allows a later shift
+only after the weighted domain tests. Theorem \code{translated}
+in \code{NewtonAdaptiveFitExecution} combines this evidence with
+a trained polynomial, a bound on evaluation and the charged tail.
+It advances an engine trace by \(m\) logical indices and adds
+\(m\) skips without recording an ordinary hardware step.
+
+\paragraph{Integer columns for the two variable sets.}
+\label{par:newton-device-digits}
+The shared reduction of \cref{subsec:proof-device-fit} is
+parameterized by radix, maximum overlap and number of signed
+real products. The reference fit has parameters
+\((2^{24},240,10)\). The Feature Finder uses
+\((2^{22},559,42)\) for mixed columns and can use
+\((2^{22},1{,}676,14)\) for a wide entrance column through
+degree five. The last two shapes buy different tradeoffs
+between significant digits and terms per column.
+
+At degree \(k\le7\), the term \(t^i b^{k-i}\) admits
+\((i+1)(k-i+1)-2\le18\) ordered nonlinear products.
+\code{NewtonAdaptiveDevice} checks this count, the triangular
+addresses and selection of a representative of each symmetric
+pair. Doubling a cross product charges both orders. The doubled
+linear term costs four signed real products per component.
+The parameter impulse can use two more, for at most
+\(4+2\cdot18+2=42\). An entrance column through degree five
+has at most four nonlinear pairs. With radix \(B\), overlap
+\(w\) and charge \(q\), each shape checks \(qw(3B)^2<2^{63}\)
+under the signed digit hypotheses. Theorem \code{row} includes
+the real unit injection, both guard columns and clipping.
+For a low output position \(l\), the resulting complex error
+is at most \(8B^l\) provided the top magnitude fits.
+Theorems \code{quotient}, \code{writer} and \code{disjoint}
+check the integer index computation and output ownership.
+\code{sign\_magnitude}, \code{unpack\_folds} and
+\code{unpack\_error} relate signed digits to the integer read
+back by the host.
+
+\paragraph{Error through a training row and a join.}
+The import of a scalar disk, truncation to device digits and
+last-column clipping are separate charges. In
+\code{NewtonAdaptiveMajorant}, a paid diagonal bounds a sum
+of absolute coefficient values. If \(P\) is the stored
+polynomial and \(E\) bounds coefficient errors, the error in
+its square is bounded coefficientwise by the convolution of
+\(2|P|+E\) with \(E\). Theorems \code{square\_error} and
+\code{row\_paid} include cross terms. If the represented base
+has upper magnitude \(U\), radius \(e\) and upload loss \(v\),
+the linear term contributes at most
+\(2(U+e)E+2(e+v)|P|\) on each diagonal.
+\code{advance} and \code{piece} propagate these charges through
+a piece given the planned bounds for every row.
+
+During composition the exact left polynomial is multiplied by
+the exact partial result. Theorem \code{plan\_diagonal}
+accounts for the two input errors, the newly copied right
+coefficient and the rounded column. Theorems \code{stage}
+and \code{reduction} carry the enclosures to the last Horner
+stage. With \(k+1\le 2^{1+\lfloor\log_2 k\rfloor}\),
+\code{useful\_merge} bounds the error of the retained triangle
+on the proposed input domain by the local budget of
+\cref{par:newton-fit-device}. Further amplification and the
+discarded tail still require the tests at the jump and correction.
+
+\paragraph{MPIR rounding on a homogeneous diagonal.}
+\label{par:proof-newton-host-fit}
+The host processes the coefficients in decreasing order of
+total degree (\code{FeatureFinderAdaptive\allowbreak Polynomial.cpp}). Each output
+therefore uses the preceding row even though the update
+overwrites its inputs. A single charge per degree is safe
+only if it pays for every operation in every occupied slot.
+The module \code{NewtonAdaptiveHostFit} derives that charge.
+
+Let \(w\ge64\) be the number of destination bits in
+\eqref{eq:newton-diagonal-grid} and put \(\epsilon=2^{-w}\).
+Theorems \code{grid}, \code{plus}, \code{minus} and \code{times}
+connect the MPIR limb model to a scalar sum error of at most
+\(2\epsilon(|x|+|y|)\) and a product error of at most
+\(3\epsilon |xy|\), including clipping before multiplication.
+The bound applies when wider inputs are rounded to the common
+destination grid. The preliminary doubling of the scalar
+orbit uses at least that width.
+
+For complex operands \(a,b\), \code{gauss} and \code{square}
+apply the product identities of the reference orbit to those
+scalar bounds. The error is at most
+\(96\epsilon |a|\,|b|\), counting the shared product twice.
+Theorems \code{bilinear} and \code{leading} allow
+\(256\epsilon\) times the input product magnitude, including
+a rounded doubling in the leading term. Theorem
+\code{complex\_sum} charges a complex addition at
+\(4\epsilon\) times the sum of its operand magnitudes.
+
+Suppose the absolute sum of the first \(n\) unrounded
+contributions to a slot is \(V\). Theorem \code{Fold.price}
+bounds the error by \((256+8n)\epsilon V\). Indeed, for
+\(n\le20\) the computed partial sum has magnitude at most
+\(2V\). Each next addition therefore costs at most
+\(8\epsilon\) times the enlarged sum. A symmetric product
+used twice counts twice. For \(t^i b^{k-i}\) the possible
+ordered splits number \((i+1)(k-i+1)\), including the two
+splits with a constant factor. Replacing those two by the
+linear term and a possible unit impulse leaves at most 20
+terms for \(k\le7\) by \code{term\_count}.
+
+Theorems \code{absolute} and \code{terms\_le} bound \(V\) by
+\(T_k\), the full unrounded diagonal mass. With at most eight
+slots, \code{diagonal} bounds the entire local error by
+\(8(256+8\cdot20)\epsilon T_k \le 2^{12}\epsilon T_k\).
+Theorem \code{host\_row} supplies this charge to
+\code{row\_paid} together with the input errors, without
+the upload loss. The result assumes the stated MPIR operation
+contracts, the loop's enumeration of the monomials and outward
+implementation of the scalar bounds. A higher degree or a new
+product formula requires checking those charges again.
+
+\paragraph{Ordering and arithmetic outside the kernel.}
+Within each merge round the stride assigns one owner per job.
+\code{owner}, \code{phase} and \code{uniform} show that
+disjoint pairs commute and every resident block encounters
+the same barrier sequence even when it owns no pair in a round.
+After the launch, \code{gather\_eq} proves that decoding the
+remaining intervals into consecutive slots in place gives the
+same results as decoding from a separate copy. For disjoint
+intervals in increasing order, the first slot of interval \(i\)
+is at least \(i\) with zero-based indexing. No earlier write
+or move can affect either endpoint of that interval. The proof
+assumes that the host supplies these intervals and reads the
+corresponding immutable digit and error arrays correctly.
+On a host batch, \code{Received.prefix}, \code{Received.drain}
+and \code{Received.failed} in \code{NewtonAdaptiveReplay}
+establish sequential consumption of published prefixes,
+including an unfinished suffix and a rejected row. The proofs
+assume release and acquire visibility, a completed worker join,
+legal residency and CUDA synchronization. They do not model the
+runtime scheduler or guarantee deadlock freedom of compiled code.
+
+\code{NewtonAdaptiveRounds.transport} verifies each intermediate
+range of the native binary64 error update. The model assumes
+a positive argument in \([2^{-1022},2^{1022}]\) rounds outward
+to at most twice that argument. Inputs for the represented
+magnitudes and curvature noise lie between \(2^{-128}\) and
+\(2^{241}\). The remaining positive errors and noise terms may
+reach down to \(2^{-880}\). The proof checks the regrouped
+products and sums against the extended-exponent recurrence.
+\code{norm} covers the aligned sum of squares for a component
+exponent gap at most 511 under the stated square-root bound.
+The implementation retains the extended-exponent path for
+other inputs. Native rounding, faithful digit transfer and
+the correspondence of the supplied row receipts with the
+executing program remain trusted.
+
+\paragraph{Local slope rounding at a return.}
+The two host engines form \(2ZD+1\) from four products at
+their own exponents. On a near return, \(D\) can be large even
+when \(ZD\) is small. Charging all four products on the scale
+of \(D\) alone can then dominate the final residual check.
+\code{HostProduct.price} and \code{HostAxis.price} model the
+coordinate copy, doubling, product, signed sum and final store.
+Let \(w_D\) be the slope precision in bits and
+\(\epsilon=2^{3-w_D}\le 1/16\). The model assumes an error
+at most \(\epsilon\) times the magnitude of the exact result of each
+copy, scale and product. For addition or subtraction the
+reference magnitude is the sum of the two operand magnitudes.
+Theorems \code{of\_product} and \code{SlopeRow.charged}
+derive these primitive bounds from the shared 64-bit MPIR
+model. A row specifies the same two coordinate copies and
+doubled values for all four products. Each product may trim
+both inputs and its result. The relative error from these
+three truncations is at most \(3\cdot 2^{-w_D}\). Signed
+sums use the aligned-addition bound with coefficient
+\(2\cdot 2^{-w_D}\) on the sum of absolute input values.
+Both bounds fit \(\epsilon\). The final addition of one must
+meet the same aligned sum contract. The conclusion applies
+to both CPU schedules provided the worker products and
+intermediate stores realize that row. It does not certify
+the linked MPIR implementation or CUDA arithmetic.
+
+For \(z\ge\lvert Z\rvert\) and \(d\ge\lvert D\rvert\),
+one product including conversion and doubling has error at most
+\(9\epsilon z d\), and its magnitude is at most \(3zd\). Combining
+two such products gives error at most \(31\epsilon z d\) including their input errors, with
+magnitude at most \(8zd\). Adding one to the real component
+and summing both component errors gives
+\[
+  \left\lvert\widehat D^+-(2ZD+1)\right\rvert
+    \le 128\epsilon(1+zd)
+\]
+by \code{host\_slope}. Here \(Z,D\) are the incoming stored
+values. The propagation of their existing errors is separate
+in \eqref{eq:newton-adaptive-errors}.
+
+Theorem \code{host\_scale} checks the powers of two used in
+\eqref{eq:newton-host-slope-scale}. The inequalities
+\(2z\le f\) and \(2\le fd\) give \(1+zd\le f(1+d)\).
+For the uniform choice \(f=1\) the disk \(z\le4\) instead
+gives \(1+zd\le4(1+d)\). Thus \code{slope\_bill} and
+\code{host\_charge} pay for either branch with
+\(512\epsilon f(1+d)=2^{12-w_D} f(1+d)\).
+The range test for native transport applies to the scaled
+noise, so an exponent outside its limits selects the
+extended-exponent implementation.
+
+\subsection{When can a traversal discharge the final check?}
+\label{subsec:proof-newton-bounded}
+
+An uncertain entrance can produce an accurate endpoint and
+still hide a shorter return. The question for
+\cref{par:newton-bounded} is whether the last traversal at
+\(c\) proves the relevant inequalities at the rounded point
+\(y\), even if some of its earlier rows were never calculated
+individually. The following results are in
+\code{NewtonAdaptiveValidation}. They concern the critical
+orbit at the represented complex parameters.
+
+\paragraph{Coverage before the last index.}
+The predicate \code{Budget} at index \(i\) consumes exactly
+the rows \(1,\ldots,i-1\) using
+\eqref{eq:newton-validation-budget}. Both updates may round
+up. The theorem \code{head\_gap} derives the lower bound from
+a nonzero component with sufficient separation.
+For a skipped interior, \code{interior} starts from the
+squared entrance and parameter shift and proves that the
+movement satisfies \(|\Delta z_j|\le\rho M_j\). It uses
+\(\rho^2\le\rho\) to transport the quadratic term.
+\code{translated\_gap} gives \(L_j/2\le |z_{s+j}(c)|
+\le U_j+M_j/2\) under the maximum-ratio test.
+
+Each record of type \code{Enclosure} describes the old prefix,
+its radii, the maximum ratio and the construction of the
+affine summary. Theorems \code{append\_block} and
+\code{Enclosure.transfer} prove that the summary advances
+any valid incoming budget. They require bounds on the old
+prefix and the new inputs, without assuming the actual values
+at the new interior indices. The predicate \code{Covered}
+starts with zero consumed rows and permits single observed
+rows or complete interiors. A jump of length \(m\) supplies
+\(m-1\) interior rows. A nonterminal endpoint must supply
+its own observation. \code{Covered.budget} gives the budget
+at \(p\) from coverage through \(p-1\). No gap at \(p\) is
+necessary. The construction has no rule for accepting an
+unobserved prefix after resume.
+
+\paragraph{Changing lengths.}
+The same envelopes give a sufficient forecasting rule for
+a sequence of different lengths. At an entrance \(s\), suppose
+\(X\ge |z_s(c)|^2\) and the validation budget accounts for
+the first \(s\) rows. For a block of length \(m\) trained at
+\(a\), require \(X, |a-c|\le R\rho\) and the previous interior
+tests. The endpoint lies within \(M_m\rho\) of \(z_m(a)\).
+If \(0<L\le |z_m(a)|\le U\) and \(M_m\rho<L/2\), the new
+endpoint supplies a gap \(L/2\) and a squared entrance bound
+\[
+ X'=(U+M_m\rho)^2 .
+\]
+\code{Entrance.follow} combines the interior summary with
+this endpoint and returns the same premises at \(s+m\).
+Consequently the next block may have a different length,
+domain or original parameter. At the last block,
+\code{Entrance.last} needs no endpoint gap.
+These are sufficient conditions for carrying the budget.
+The implementation measures the new endpoint directly,
+which can give a tighter bound. Neither forecast authorizes
+an untested derivative or a change of the current parameter.
+
+\paragraph{Transport to the stored coordinate.}
+Write \(u=2^{-P_c}\), \(h\ge|y-c|\) and let \(g,s\) denote
+the final gain and sum. Under \(8s(h+u)<1\),
+\code{Budget.response} proves
+\begin{align*}
+ |D_p(c)|&\le g,\\
+ |z_p(y)-z_p(c)-D_p(c)(y-c)|&\le2gsh^2,\\
+ |D_p(y)-D_p(c)|&\le4gsh,\\
+ u|D_j(y)|&<|z_j(y)|\qquad(1\le j<p).
+\end{align*}
+For the value remainder, subtracting the linear response
+from the next square leaves the old remainder multiplied
+by \(2z_j(c)\) plus \((z_j(y)-z_j(c))^2\).
+The additional \(g_j/(2L_j)\) in the sum pays for the
+square and keeps the earlier index separated from zero.
+The slope bound follows by expanding the difference of
+the two derivative products. The same reserve applies at
+every earlier index because the sum never decreases.
+In detail, suppose the remainder and slope bounds hold
+at \(j\). Since \(s_jh<1/8\), \code{Response.shift} gives
+\[
+ |z_j(y)-z_j(c)|\le \tfrac54g_j h,\qquad
+ |D_j(y)|\le \tfrac32g_j .
+\]
+The constants close the induction because
+\((5/4)^2\le2\) for the square and
+\(2(5/4)(3/2)\le4\) for the derivative product.
+The initial step has zero remainder and unchanged slope.
+
+Theorem \code{rounded\_end} charges the displacement copy,
+the product with the slope and the subtraction forming the
+linear residual. For a represented displacement \(\delta\)
+with copy error \(e_\delta\), a slope center \(d\) with radius
+\(e_D\) contributes at most
+\((|d|+e_D)e_\delta+|\delta|e_D\) before product rounding.
+The argument covers a zero applied displacement and a stored
+Halley proposal. Neither the formula that proposed the step
+nor an exact subtraction of two stored values is required.
+
+\paragraph{Isolation within one target unit.}
+An accurately computed residual alone need not locate a root.
+Consider every \(w\) with \(|w-y|\le u\) and put \(R=h+u\).
+The distance \(|w-c|\) is at most \(R\). Applying the response
+bound with that radius and zero remaining displacement shows
+that no earlier positive return can vanish in the disk and
+that \(|D_p(w)-D_p(c)|\le V=4gsR\). The theorem
+\code{Budget.disk} supplies both statements. Since
+\(2gsh^2+Vu\le VR\), the second inequality of
+\eqref{eq:newton-bounded} implies
+\[
+ |z_p(y)|\le E+2gsh^2 < \bigl(|D_p(c)|-V\bigr)u.
+\]
+Hence \(V<|D_p(c)|\), the slope at \(y\) is nonzero and
+\(|z_p(y)|<u|D_p(y)|\). The map
+\(w\mapsto w-z_p(w)/D_p(c)\) contracts the disk into itself
+with Lipschitz constant at most \(V/|D_p(c)|\).
+By \code{NewtonHybridIsolation.isolate\_disk} from
+\cref{subsec:proof-newton-solve}, a unique zero of \(z_p\)
+lies in the disk. Excluding the earlier returns gives least
+period \(p\). The frozen denominator belongs to the proof.
+The solver performs no further iteration of this map.
+
+Theorem \code{Budget.accept} also extracts a tighter distance
+from the same inputs. The denominator in
+\[
+ r_*=\frac{E+2gsh^2}{L_D-V}
+\]
+is positive, and \eqref{eq:newton-bounded} gives \(r_*<u\).
+The same contraction maps the smaller closed disk into itself
+because its center residual is at most \((L_D-V)r_*\).
+Uniqueness in the larger disk identifies the two fixed points.
+The predicate \code{Located} records the smaller distance and
+the larger isolation radius separately. \code{Located.isolated}
+retains the target guarantee when the tighter distance is
+discarded. The solver need not evaluate the quotient.
+
+For example, suppose two choices of engine and precision
+give \(y_1,y_2\) for the same period, with corresponding
+radii \(r_{*,1}\) and \(u_2\). If
+\(|y_1-y_2|+r_{*,1}\le u_2\), the root enclosed by the first
+disk belongs to the second isolation disk.
+\code{Located.common} then identifies a single root in
+their union. Overlap alone would not justify the conclusion.
+Theorems \code{stored} and \code{Covered.publish} connect
+the arithmetic and the observed sequence of jumps to the
+guarantee. The result assumes valid outward bounds on the
+actual arithmetic. The stored point need not itself be an
+exact zero.
+
+\paragraph{Agreement with an independent scan.}
+For an index \(j\) tested by the ordinary scan, define
+\[
+ H_j=2^{2P_c}|z_j(y)|^2-|D_j(y)|^2 .
+\]
+\code{Validated.sign} shows \(H_p<0\) and \(H_j>0\) at
+every proper divisor. If the finite scan obtains
+\(\widehat H_j\) with
+\(|\widehat H_j-H_j|<|H_j|\) at each tested index,
+\code{Validated.scan} proves that its tests agree. The
+readout must use nonnegative squared magnitudes and read
+zero components of the pair as zero magnitudes. No identity
+of CPU and GPU rounding is required. The solver does not
+have those margins for a hypothetical second traversal.
+The theorem allows finite comparisons to differ close to
+a threshold. The isolation result concerns the disk of radius
+\(u\) at \(y\). It does not imply uniqueness throughout the
+original search disk.
+
 
 \subsection{How accurate must a Newton step be?}
 \label{subsec:proof-variable-newton}
@@ -1808,18 +2243,37 @@ evaluation through each divisor, using the serial operation order
 for a CPU team and retaining the actual GPU grids. The specialized
 \code{Guarded.pinned} fixes the same engine at every row.
 
-Finally \code{Solve.erase} supplies the solver proof of
+On the scan route, \code{Solve.erase} supplies the solver proof of
 \cref{subsec:proof-newton-adaptive} with an error-checked path for
-each accepted mapped correction. \code{end\_to\_end} and its
-specializations \code{auto}, \code{st}, \code{mt}, \code{direct}
-and \code{ntt} establish the radius and divisor checks, the
-displacement bounds of retained mapped corrections, matching
-checkpoint slot and full guarded width on the successful scan.
-The model retains the limits of 32 corrections and 198 controller
-transitions. It assumes faithful scheduling inputs, coherent saved
-prefixes, numerical enclosures and the stated acceptance checks.
-The result is conditional on a successful solve and makes no
-claim of convergence or equality between different engines.
+each accepted mapped correction. \code{NewtonAdaptiveOptions.end\_to\_end}
+establishes the radius and divisor checks, the displacement
+bounds of retained mapped corrections, the matching checkpoint
+slot and full guarded width on the successful scan.
+
+The solver can also use the final traversal to justify publication
+(\cref{subsec:proof-newton-bounded}). In the
+\code{NewtonAdaptiveValidation.\allowbreak Bounded} model, the
+last pass must begin at index zero at the current parameter.
+It must cover the earlier indices and supply the linear residual
+at the actual stored point. The theorem \code{Bounded.sound}
+allows a zero displacement or charges the final correction against
+the correction budget. Discarded attempts still contribute
+engine selections, even if they supply no numerical evidence.
+\code{Finished} permits either route. The combined theorem
+\code{NewtonAdaptiveValidation.end\_to\_end} and the specializations
+\code{auto}, \code{st}, \code{mt}, \code{direct} and \code{ntt}
+give the measured radius test, reliable reported displacements,
+at most 32 corrections and 198 controller transitions, and the
+manual engine constraint when applicable. The final result
+carries either the mathematical residual comparisons and
+local root isolation, or the guarded numerical scan contract.
+The comparison margins in \cref{subsec:proof-newton-bounded}
+suffice for a separate scan to agree with the bounded route.
+A successful finite scan alone need not establish isolation. These results assume faithful
+scheduling inputs, coherent saved prefixes, numerical enclosures
+and the stated acceptance checks. All are conditional on success.
+They establish neither convergence nor identical rounding across
+different choices.
 
 \subsection{How much precision must survive a jump?}
 \label{subsec:proof-newton-adaptive-precision}
@@ -1920,9 +2374,10 @@ must be included separately whenever they increase the charge.
 \paragraph{The discount for a small input.}
 For the training grid of \eqref{eq:newton-diagonal-grid},
 \code{coefficient\_grid} checks the integer rounding rule with
-64-bit limbs. For a positive training width \(W\), at most
-five discounted powers \(a\) and a nonnegative integer \(s\)
-with \(6s\ge\max(0,W-128)\), it gives \(0<w_k\le W\) and
+64-bit limbs. For a positive training width \(W\),
+\(0\le a\le k\) discounted powers and a nonnegative integer \(s\)
+with \((\max(5,k)+1)s\ge\max(0,W-128)\), it gives
+\(0<w_k\le W\) and
 \(W-w_k\le as\). Suppose the normalized input ratio obeys
 \(0\le\rho\le 2^{-s}\) and an accumulated diagonal error
 before weighting satisfies \(E\le 2^{A-w_k}\).
@@ -1943,6 +2398,114 @@ of the future weights. It proposes widths from the observed
 slope, checks the forward disks and can reject a suffix when
 the estimate proves inadequate.
 
+\paragraph{Pricing a remainder beyond the endpoint.}
+A predictor can choose between lengths cheaply if it estimates
+the accuracy gained per retained degree. Let \(v=(v_z,v_D,v_Q)\)
+be nonnegative weights pulled back from a subsequent goal.
+For the triple norm of \cref{subsec:newton-return-shift} at
+radius \(r>0\), a scalar remainder \(E\) contributes
+\[
+  E\,T,\qquad T=v_z+v_D/r+2v_Q/r^2 .
+\]
+Theorem \code{split\_price} in \code{NewtonAdaptivePrecision}
+checks the conversion. When the outgoing curvature weight
+is zero, \code{no\_curvature} gives zero incoming curvature
+weight through an ordinary update. This property explains why
+an independent Newton scan can omit that channel.
+
+Take a mass bound \(M\) for a block and suppose
+\(0\le\rho\le 2^{-h}\) and \(TM\rho\le2^A\).
+At degree \(d\) the weighted tail costs at most
+\(2^{A-hd}\). Thus \(hd\ge A+b\) buys a bound of \(2^{-b}\).
+For positive integer \(h,q\) with \(q=A+b\),
+\code{affordable\_iff} identifies \(\lceil q/h\rceil\) as
+the smallest degree meeting that sufficient test.
+\code{degree} treats the scalar tail, and \code{tail\_price}
+adds the weighted tail to an already charged base error.
+A short block with greater suppression \(h\) can meet the
+same target at a lower degree.
+
+To see what the estimate buys, suppose the base radius vector
+\(e_0\) pays for input uncertainty, coefficient errors,
+the mixed terms omitted on an axis and outward rounding.
+For a witnessed continuation of at most \(2^k\) ordinary
+updates, each with weighted local charge at most \(\alpha\),
+\code{jump\_horizon} bounds the final weighted error by
+\[
+   v\cdot e_0+2^{-b}+2^k\alpha .
+\]
+The hypotheses include a path to the block endpoint and the
+actual continuation bounds. A matching projected endpoint alone
+supplies neither. A scalar forecast can extend beyond a single
+block under more restrictive hypotheses. For a fixed parameter
+and length \(m\), let \(B_0\ge |z_m|\), let \(S\) bound
+the sensitivity in \eqref{eq:newton-map-mass} and let
+\(T_0\ge|z_s|^2\). Theorems \code{entrance\_response} and
+\code{predict\_chain} give
+\[
+ |z_{s+im}|^2\le T_i
+ \quad\text{if}\quad T_{j+1}\ge(B_0+S T_j)^2,\quad T_j\le R
+ \quad(0\le j<i).
+\]
+The bound follows by induction from the squared entrance.
+A different length, a shifted parameter or a derivative target
+requires its own evidence. The forecast is a sufficient test,
+not a claim that the implementation predicts every later visit.
+
+\paragraph{Limits of the scheduling estimates.}
+In \code{NewtonAdaptiveReplay}, \code{first\_bid} gives the
+power-of-two estimate for a quadratic correction error assuming
+bounds on the starting step and curvature ratio. The initial
+search supplies estimates only. \code{firstGoal\_bounds},
+\code{training\_floor} and \code{training\_bounds} limit the
+effect of that proposal and retain the nominal goal over the
+middle training range. Theorems \code{forecast} and
+\code{capped} describe the next proposal and its clipping.
+\code{constant\_screen} proves a necessary test for a polynomial
+whose constant radius already consumes part of the value budget.
+The extra factor two accounts for the permitted slope error.
+For the open half-domain in \cref{subsec:newton-visit-interpolation},
+\code{outside\_half} proves that an exponent of at least
+\(\log_2 R-1\) for either nonzero constant bound excludes the
+visit at every nonnegative derivative weight. It uses
+\(W_r\ge |z|\) for each triple of magnitude bounds. The test
+assumes normalized binary exponents and upward rounding of
+both weighted bounds. A tighter enclosure at a later visit
+can still succeed.
+
+The interpolation filter uses the optimistic product from
+\cref{subsec:newton-visit-interpolation}. Set \(R=2^d\), and
+write \(f_i=\min(1,2w_i/R)\) where \(w_i\) is the distance
+charged by the full estimate. A certified lower bound
+\(2^{e_i}\le w_i\) implies
+\[
+ f_i\ge 2^{-b_i},\qquad b_i=\max(0,d-1-e_i).
+\]
+For \(r=2^k\), \code{node\_factor} derives the common exponent
+\(e_i=a+k\) by the reverse triangle inequality when the
+input slope has magnitude at least \(2^{a+1}\) and all
+label slopes have magnitude at most \(2^a\).
+Theorem \code{value\_factor} instead uses the exponent of
+a nonzero value component of the computed difference.
+Its lower bound concerns the center charged in the estimate.
+The implementation must reproduce that subtraction on the
+same grid and bound its magnitude from below.
+
+Let \(M_m\ge 2^A\) and let the planning tolerance be less
+than \(2^{B+1}\). Then \(\sum_i b_i\le A-B-1\) forces
+\(M_m\prod_i f_i\ge 2^{B+1}\).
+Theorems \code{table\_screen} and \code{value\_screen} prove
+that an outward estimate cannot meet the tolerance, using
+respectively a uniform price times the node count and the sum
+of individual prices. Counting extra possible nodes is
+conservative since the clipped factors are at most one.
+The test bounds the proposed estimate only. A different
+interpolant or a tighter arithmetic bound might succeed.
+
+Theorems \code{no\_underbid} and \code{transform\_drop} give
+the width floor and the condition for moving to a smaller NTT
+grid. None of these decisions authorizes a jump or publication.
+
 \subsection{Retained work, retries and the cost of training}
 \label{subsec:proof-newton-adaptive-work}
 
@@ -1961,9 +2524,11 @@ zero. If \(n\) corrections remain, \code{decreases} shows that
 \(6n+\mathrm{rank}\) decreases strictly on each modeled
 transition. Repeating validation after a correction consumes
 one correction. \code{bounded} permits at most 198 transitions
-from a fresh invocation. \code{publication\_gate} requires the
-last transition to come from validation. The bound excludes
-interruption followed by a new invocation, and gives no time
+from a fresh invocation. The theorem \code{publication\_gate}
+concerns the controller with the independent scan. A direct
+finish from an eligible traversal uses the separate rule in
+\code{Bounded.sound}, with the same limit. These bounds exclude
+interruption followed by a new invocation and give no time
 limit on one pass.
 
 \paragraph{Accounting for rollback.}
@@ -1987,66 +2552,150 @@ after any saved prefix. If each ordinary step has equal cost
   N_{\rm discarded}F + X < N_{\rm skipped}F
 \]
 for a saving, where \(X\) includes training, bounds, transfers
-and map evaluations. Varying engine prices require a separate
-cost model.
+and map evaluations. The theorem \code{measured\_break\_even}
+allows a separate ordinary price \(F_i\) for each pass \(i\).
+The comparison uses the same starting indices, prices the
+actual retained work and includes both final checks. At equal
+retained prices, if the continuous bound removes a scan costing
+\(S\), \code{bounded\_break\_even} reduces the condition to
+\[
+ C_{\rm discarded}+X < S+\sum_i F_i\ell_i ,
+\]
+where \(\ell_i\) counts retained skips. The cost of maintaining
+the evidence belongs in \(X\). Thus the bound can pay even
+when no jump succeeds, and many successful jumps can still
+lose if their preparation is expensive.
 
 \paragraph{A geometric bound on training.}
-Let \(L\) be the longest selected block in one family. At most
-one length belongs to each binary interval, so the sum of the
-shorter lengths is below \(2L\). Since \(L\le p/2\),
-\code{Levels.total} bounds the sum of all lengths by \(3p/2\).
-The theorem \code{archive} counts at most one shared zero and
-sixteen wide observations per active length. The scalar prefix
-can still occupy storage proportional to \(p\).
+Consider first a set with at most one length per binary
+interval. The sum of lengths shorter than its maximum \(L\)
+is less than \(2L\). Since \(L\le p/2\), \code{Levels.total}
+bounds the sum by \(3p/2\). Two such lists give \(3p\)
+by \code{Families.total}. The two slots of
+\cref{subsec:newton-moving-entrance} permit a tighter count.
+At a binary boundary \(B=2^j\), every earlier pair of slots
+with base \(b<B\) contributes less than \(3b/2+2b\).
+The total before \(B\) is therefore below \(7B/2\).
+Before the second slot at \(3B/2\) the total is below \(5B\).
+In either case the earlier sum is at most \(7L/2\).
+Adding \(L\) gives
+\[
+  \sum_{\text{live lengths }m}m \le 9L/2 \le 9p/4 .
+\]
+Theorems \code{slot\_price}, \code{Packed.before} and
+\code{Packed.total} check the bit-based slot function and the
+sum, including gaps. \code{distinct\_slots} places the two
+lengths \(1{,}058\) and \(1{,}901\) in slots 20 and 21.
+Both lengths can therefore coexist. Their usefulness depends
+on the orbit and available precision.
 
-Each training attempt raises its degree limit for that family
-and choice of variables. Theorem \code{cheaper} checks the
-product counts of \cref{tab:newton-return-orders} through
-degree five. Even attempting every entrance degree and every
-two-variable degree from two through five without promotion costs at most
-\(33+132=165\) scalar complex products per training index
-(\code{Fits.limit}). Thus \code{Levels.training} bounds the
-total number of such products by \(495p/2\) for a family,
-including unsuccessful attempts under the same limits.
-With a spare diagonal, \code{Fits.promoted\_limit} charges
-\(33+19+38+66+66=222\) complex products per index even if
-every eligible request tries a higher degree. Under the same
-one-attempt limit per requested degree,
-\code{Levels.promoted\_training} therefore bounds the cost by
-\(333p\) complex products. New families pay again.
-The bound is linear in the period and says nothing about the
-bit cost of one product.
+The validation summary of \cref{subsec:proof-newton-adaptive}
+can be deferred until a jump needs it. With a single replay of
+the \(m-1\) immutable interior brackets for each such length,
+\code{Packed.replay} bounds the additional reads by \(9p/4\)
+per retained family. Replacing a level or changing families
+must be charged separately. For equal per-row costs
+\code{deferred\_summary} proves the precise break-even condition.
+The cost of replaying the used rows must be less than the
+cost of summarizing the unused rows. The inequality predicts
+work under those costs and makes no claim about cache latency.
 
-For the scheduling rule in \eqref{eq:newton-fit-price},
-\code{row\_prices} checks the four real product counts and
-\code{fitsWork\_iff} proves that comparing integer quotients
-and then cross-multiplying their small remainders implements
-the exact product comparison. Theorem \code{promotion} bounds
-the promoted cost by the two independent fits when both would
-be needed. If the larger order was required anyway,
-\code{shared\_saves} gives a strict saving for any nonempty
-avoided fit. Since \(28\cdot7\ge192\), \code{demand} ensures
-that the cost rule alone cannot defer a continuously requested
-two-variable fit for more than 27 consecutive requests. The
-degree, domain and numerical tests remain independent.
+The theorem \code{archive} counts one shared zero and at most
+sixteen wide observations per active length. A scalar history
+can still occupy space proportional to \(p\).
 
-For parallel fitting, \code{job\_prices} checks that the sum of
-the individual job prices and the base square agrees with the
-training loop for either variable set at every supported order.
-Let \(B\) bound the largest job weight and the initial scalar
-charge, and let \(W\) denote their total. Assigning each job to
-a least-loaded thread keeps the difference between any two
-loads at most \(B\) by \code{Assigned.gap}. Indeed, the chosen
-load starts at the minimum and rises by at most \(B\).
-Summing the inequalities against the other \(n-1\) threads
-gives \(nL\le W+(n-1)B\) for every thread load \(L\)
-by \code{Assigned.peak}. The bound concerns planned weights
-before any spare diagonal is dropped. It excludes stalls,
-memory traffic and scheduling delays.
+\paragraph{Training prices.}
+Each admitted request increases the requested degree for that
+length, family and choice of variables. For the prices in
+\cref{tab:newton-return-orders}, \code{cheaper} compares the
+two variable sets through degree seven. For all entrance degrees
+and all mixed degrees from two through seven,
+\code{Fits.limit} charges at most \(69+412=481\) complex
+products per training index without promotion. Even if all
+thirteen requests train at degree seven, \code{Fits.promoted}
+bounds their cost per index by \(7\cdot20+6\cdot170=1{,}160\).
+\code{Levels.training} and \code{Levels.promoted\_training}
+apply these bounds to each geometrically spaced list. The
+bounds price one sweep per request. Replacement entries,
+retries within a request and fresh families pay separately.
+
+For \eqref{eq:newton-fit-price}, \code{row\_prices} checks
+the six real product counts. \code{fitsWork\_iff} verifies
+the overflow-avoiding quotient and remainder comparison in
+unbounded arithmetic. The small products must fit the native
+integer type. Theorem \code{promotion} compares a spare
+diagonal with two independent fits. \code{shared\_saves}
+gives a strict saving for avoiding a nonempty fit at positive
+price. Since \(72\cdot7\ge500\), \code{demand} ensures that
+the cost gate alone cannot keep deferring a continuously
+requested mixed fit beyond 71 deferrals. \code{two\_pass}
+and \code{translated\_budget} account for a doubled and a
+quadrupled allowance. The second covers one more possible use
+of a shared prefix on a later correction.
+\code{parallel\_budget} bounds the larger device discount
+with its four-application condition. The discounts estimate possible
+reuse. The numerical tests apply independently.
+
+\paragraph{Sharing and merging.}
+For a compatible extension from length \(s\) to \(m>s>1\),
+\code{extend\_grid} proves that \((s-1)+(m-s)=m-1\)
+and verifies the price comparison in squared limb counts.
+\code{Extensions.single\_pass} applies the telescoping
+identity to any increasing sequence of compatible lengths.
+\code{anchor\_saving} accounts for the base rows supplied by
+earlier observations. None of these results requires disjoint
+or divisible return periods.
+
+An extension can retain a wider grid than a fresh fit would
+request. To compare the two costs, \code{GridCharges.account}
+prices a row as its scalar product count times the square of
+its limb count. Let \(w\) be the retained width in limbs,
+\(R\) an upper bound on the number of products per row, and
+\(m\) the longest fitted length. Suppose each compatible
+extension from \(s\) to \(m'\) requests \(v\) limbs and
+uses \(r\le R\) products per row. The credit for that
+extension is
+\[
+ r\bigl((m'-1)v^2-(m'-s)w^2\bigr).
+\]
+The width gate makes every credit nonnegative. A requested
+snapshot contributes the entire independent price of its
+rows. By induction the charged work is at most
+\((m-1)w^2R\), and adding the accumulated credit recovers
+the exact independent price. By \code{GridCharges.break\_even}
+the shared plan still costs less precisely when the extra
+expenses, expressed in the same units, fall below that credit.
+
+For example, a mixed degree-four extension from \(1{,}058\)
+to \(1{,}901\) at twelve limbs costs
+\(843\cdot12^2\cdot108\) units. A fresh ten-limb request costs
+\(1{,}900\cdot10^2\cdot108\). The difference leaves
+\(7{,}409{,}664\) units for additional work. The comparison
+holds for a compatible chain of successful fits with the
+same requested degrees on both sides. Extra diagonals, merges,
+copies and failed attempts need their own charges. Squared
+limb counts are a scheduling estimate and give no guarantee
+about elapsed time.
+
+For a tree over \(n>0\) coefficient rows, every join consumes
+two pieces and produces one. By \code{Partition.work} there
+are at most \(n-1\) joins. \code{join\_prices} counts at most
+672 complex products in a Horner join through degree seven,
+so \code{Partition.linear} bounds training and joining by
+\((170+672)n\) complex products for a single such fit.
+The comparison concerns logical products. Additional
+attempts, the bit cost of wide products, transfers and
+synchronization affect the actual time. At the finer scale
+of individual coefficient jobs, \code{job\_prices} checks the
+row total. \code{Assigned.gap} and \code{Assigned.peak}
+give load bounds for greedy assignment to a least-loaded
+worker. That comparison applies to the indicated schedule
+and does not assert balanced execution of the device grid.
 
 The examples in \code{NewtonAdaptiveChecks} replay the integer
-work totals of the native View~15, 28 and 31 regressions and
-the \(35{,}452\)-step prefix of View~32. They check a restart
+work totals of the native View~5, 15, 28 and 31 regressions and
+the \(35{,}452\)-step prefix of View~32. The cases distinguish
+clicks from controlled centers and include both terminal checks. They check a restart
 exactly at a proper divisor and distinguish a jump length from
 a divisor. The counts do not constitute a proof of the floating
 point contents of those runs.

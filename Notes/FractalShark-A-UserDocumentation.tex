@@ -258,15 +258,22 @@ A red star identifies a separate calculation such as a high-resolution export.
         the selected engine through retries and validation. They can
         still vary precision and skip steps. Direct refinement supports
         up to \(130{,}944\) requested bits, allowing four more guard
-        words in storage. The outer correction and fitting run on
-        the CPU. Short fits and forced CPU ST fits use one thread.
-        Larger fits can use up to eight. The console shows progress
-        while the orbit index waits for a checked jump.
-        The initial feature search is unchanged. A final ordinary pass
-        checks the stored coordinate and looks for shorter periods.
-        The check is numerical. Several centers may lie in the
-        search region. Render Details shows the actual CPU, Direct
-        and NTT work, accepted skips, shared fits, training and retries.
+        words in storage. The CPU handles the outer correction.
+        Forced CPU choices keep fitting on the CPU. CPU ST fits use
+        one thread. Larger CPU MT fits can use up to 16 threads.
+        The other Adaptive choices can train coefficients and combine
+        pieces on the GPU, even when Auto -- Adaptive chooses the CPU
+        for an ordinary stretch.
+        The initial feature search stays the same. The solver checks
+        the rounded coordinate against the requested period.
+        When the last pass provides tight enough bounds, a
+        \(P_c\)-bit target places one center of that least period
+        within \(2^{-P_c}\) of the result and excludes a second
+        one there. Otherwise an independent full-width scan
+        checks the numerical residuals. The larger search
+        region may contain several centers.
+        Render Details reports the final check, CPU, Direct and NTT
+        steps, accepted skips, shared fits, training and retries.
         A large skip count can still mean a costly search if many
         fits are needed. See \cref{sec:newton-return-maps}.
     \end{itemize}

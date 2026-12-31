@@ -97,6 +97,84 @@ cubic passes through that index. The independent exact-parameter
 calculation in \cref{subsec:proof-return-replay} explains why
 so many earlier matching samples leave the result undecided.
 
+\subsection{Adaptive Feature Finder checks}
+\label{subsec:testing-adaptive-finder}
+
+A small initial residual can make an endpoint fixture much easier
+than an interactive search. The \code{AdaptiveNewton\_} tests in
+\code{TestFeatureFinderAdaptive.cpp} therefore use both prescribed
+candidates and screen coordinates. \cref{sec:newton-return-maps}
+describes the two acceptance paths. To check an acceptance by
+bounds, the fixture reopens a completed checkpoint in a fresh
+destination. It requires an independent full-width scan of the
+same stored point, with every proper divisor tested, no new
+correction and no change to either stored coordinate.
+\code{ValidationEvidence} also exercises missing rows and
+the strict threshold for isolating a root even when the
+stored parameter has not moved.
+The scan comparison tests the arithmetic implementation on
+the examples. The theorem in \cref{subsec:proof-newton-bounded}
+specifies when agreement follows from error margins.
+
+The CPU cases include scalar replay, shifted maps, collision
+handling, cancellation, team changes and checkpoint recovery.
+\code{HostSlopeContraction} checks a single step of both MPIR
+engines at a small return with a large incoming derivative,
+including exact slope cancellation and a zero coordinate.
+\code{HostDiagonalRounding} checks a mixed fit through
+degree seven. After three squarings its missing term is exactly
+\((t+b)^8\). Adding that term back allows a direct check of the
+value and both derivatives at three training widths.
+\code{View5} uses the short period \(16{,}045\).
+\code{View28} revisits the same length on a longer orbit.
+\code{View5Search} uses both PT and LA to find a candidate
+of period \(108{,}635\) in a rendered window. The GPU cases
+require \code{--use-gpu}. They include comparisons of piece
+boundaries with serial training, both ordinary device products,
+and a \(35{,}452\)-step prefix of View~32. The wider prefix test
+retains the same dyadic seed. It exercises a different arithmetic
+width without searching the entire preset.
+
+\paragraph{Reproducing a search.}
+The opt-in \code{AdaptiveNewton\_RefinementStudy} case reads
+\code{FS\_NEWTON\_BENCHMARK} as \code{auto} or \code{adaptive}.
+With \code{FS\_NEWTON\_CLICK} set to \code{PT} or \code{LA}
+and \code{FS\_NEWTON\_VIEW} set to a supported preset, the
+case prepares a \(1{,}080\times1{,}080\) image at one sample
+per pixel using HDR \(2\times32\), LA~v3 and an uncompressed
+ordinary reference. The optional variables
+\code{FS\_NEWTON\_X} and \code{FS\_NEWTON\_Y} set the click.
+The run needs a discoverable candidate there.
+The search and refinement intervals include any additional
+search preparation and the actual publication check. They
+exclude the source render, saving its PNG and drawing the
+destination. For example, select View~28 and pixel \((617,565)\)
+to target a smaller bulb beside the central component.
+
+Omit the click to use a prescribed candidate on View~5, 15,
+28 or the prefix of View~32. For that prefix,
+\code{FS\_NEWTON\_WIDE} raises the working precision to
+\(98{,}304\) bits after reading the same dyadic seed.
+Alternatively, \code{FS\_NEWTON\_SEED} names an \emph{Auto -- Adaptive}
+checkpoint. The test reads its original seed and search
+parameters from a private copy, discards all refinement
+progress and starts a fresh solve. The variable
+\code{FS\_NEWTON\_ENGINE} can pin \code{st}, \code{mt},
+\code{direct} or \code{ntt}.
+
+With Adaptive selected, setting \code{FS\_NEWTON\_CHECK\_SCAN}
+enables a separate scan comparison after timing. A result
+accepted by the bound must pass one complete guarded scan
+at exactly the stored coordinate. To check root identity as
+well, \code{FS\_NEWTON\_VERIFY\_SEED} repeats refinement from
+the same seed using ordinary CPU Auto and asks the independent
+root verifier to identify a common center. Equal periods
+alone would allow two distinct roots in the search region.
+\code{FS\_NEWTON\_STUDY} enables detailed diagnostics for
+attribution. Use separate processes with the same seed,
+precision and search mode for timing comparisons. The study
+imposes no timing threshold on a correctness test.
+
 \subsection{Render regressions}
 \label{subsec:crummytest}
 

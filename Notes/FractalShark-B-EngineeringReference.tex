@@ -143,17 +143,25 @@ count kernel launches.
 In the \code{FeatureFinder} folder, \code{FeatureFinderAdaptive.h}
 exposes the refinement and checkpoint inspection operations.
 \code{RefineAdaptiveCandidate} coordinates the Newton and Halley corrections
-and the independent validation pass. Both use
+and checks the rounded destination. It accepts a continuous residual
+bound when available and otherwise requests an independent guarded
+scan. The mapped and ordinary passes use
 \code{SelectFeatureFinderAdaptiveBackend} to resolve an automatic
 request or keep a manually selected engine.
 \code{FeatureFinderAdaptiveTrajectory.cpp} advances CPU and GPU stages
 through the observed forms of the endpoint evaluators.
 \code{FeatureFinderDerivativeMath.h} carries three error disks.
-\code{FeatureFinderAdaptive\allowbreak Maps.cpp} fits, checks and chains jumps.
+\code{FeatureFinderAdaptive\allowbreak Maps.cpp} schedules and checks jumps
+and gathers the bounds for validating the destination.
+\code{FeatureFinderAdaptive\allowbreak Polynomial.cpp} trains the coefficients
+and joins consecutive pieces. Its device implementation is
+\code{FeatureFinder\allowbreak PolynomialFit.cu} in \code{HpSharkFloatLib}.
 \code{FeatureFinderAdaptiveCheckpoint.cpp} stores the partial trajectory
-and rollback state. Only the \code{FractalSharkTest} target builds
-\code{FeatureFinderCertificate.cpp}. Its integer enclosures check solver
-outputs independently of the runtime validation pass
+and rollback state.
+
+Only \code{FractalSharkTest} builds \code{FeatureFinder\allowbreak Certificate.cpp}.
+Its integer enclosures check solver
+outputs independently of both runtime acceptance paths
 (\cref{sec:newton-return-maps,subsec:proof-return-newton}).
 
 The \code{ReturnMap} folder supplies both algorithms with bounded

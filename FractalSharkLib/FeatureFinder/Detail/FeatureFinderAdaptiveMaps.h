@@ -7,12 +7,46 @@
 
 namespace FractalShark {
 
+class FeatureFinderDerivativePolynomial;
+
+// One tape per active fitting parameter. A new parameter family or
+// precision invalidates all the MPIR limbs together. The data are
+// read-only from submission until the owner joins every piece.
+struct FeatureFinderFitWorkspace {
+    enum class Execution { Serial, CpuPieces, CudaPieces, Automatic };
+    Execution Policy{Execution::Serial};
+    // Below this width even the seventh diagonal has short operands.
+    static constexpr uint32_t ShortBits = 1024;
+    int64_t Domain{}; // log2 radius covering this model and its protected prefixes
+    bool UseDevice(uint64_t length, size_t degree, uint32_t bits, bool entranceOnly) const;
+    uint32_t HistoryBits{};
+    ReturnMapHistory History;
+    // A single coefficient checkpoint follows the scalar tape. It can
+    // seed a longer fit even when that fit needs fewer diagonals. A fit
+    // remains responsible for its own domain and omitted tail.
+    uint64_t FittedLength{};
+    std::unique_ptr<FeatureFinderDerivativePolynomial> Coefficients;
+    bool CanExtend(uint64_t firstBoundary, size_t degree, bool entranceOnly) const;
+    // Sparse boundaries from the observed trajectory, recorded with their
+    // propagated coordinate disks. These belong to a single parameter.
+    ReturnMapScratchRows<uint64_t> AnchorIndices;
+    ReturnMapHistory Anchors;
+    // These two bounded staging mappings survive between batches.
+    // Their logical contents are overwritten before each submission.
+    ReturnMapScratchBuffer<uint8_t> Grids, Digits;
+    void Record(uint64_t index, const FeatureFinderComplexDisk &sample);
+    void Clear();
+    size_t Bytes() const;
+};
+
 // The input of a critical block is t = J_s^2. The other variable is
 // b = (c-c_base, 1, 0). Evaluating both in the jet algebra differentiates
 // the *entire* translated return, including all mixed terms.
 class FeatureFinderDerivativePolynomial {
 public:
-    static constexpr size_t MaxDegree = 5;
+    // Wider fits are normally limited by work well before this ceiling.
+    // On short operands two extra diagonals can cover the final correction.
+    static constexpr size_t MaxDegree = 7;
 
     enum class Variables { Entrance, EntranceAndParameter };
 
@@ -35,6 +69,14 @@ public:
                std::span<Prefix> prefixes,
                Platform::TaskWorkers *workers,
                FeatureFinderAdaptiveStats &stats);
+    bool TrainPieces(const FeatureFinderComplexDisk &base,
+                     uint64_t length,
+                     size_t degree,
+                     bool reserveNext,
+                     std::span<Prefix> prefixes,
+                     Platform::TaskWorkers &workers,
+                     FeatureFinderFitWorkspace &workspace,
+                     FeatureFinderAdaptiveStats &stats);
     void Evaluate(const FeatureFinderJet &base,
                   const FeatureFinderJet &t,
                   const FeatureFinderJet &b,
@@ -91,10 +133,20 @@ public:
     FeatureFinderAdaptiveMaps(uint32_t bits,
                               uint64_t period,
                               Platform::TaskWorkers &workers,
+                              bool gpuAvailable,
                               FeatureFinderAdaptiveStats &stats);
     ~FeatureFinderAdaptiveMaps();
     void Begin(const FeatureFinderComplexDisk &parameter, bool rebuild);
-    void Observe(uint64_t index, ReturnMapErrorBound upper);
+    void Observe(uint64_t index, ReturnMapErrorBound upper, ReturnMapErrorBound lower);
+    // For the just-completed parameter and the actual stored displacement.
+    // A false result leaves the full independent check mandatory.
+    bool CoversCorrection(uint32_t bits,
+                          ReturnMapErrorBound displacement,
+                          ReturnMapErrorBound linearResidual,
+                          int64_t slopeFloor) const;
+    // A nonzero spacing requests sparse scalar captures for wide fits.
+    uint32_t AnchorSpacing() const;
+    void RecordAnchor(uint64_t index, const FeatureFinderComplexDisk &sample);
     // Stop ordinary arithmetic at requested pair endpoints, even if Z
     // there is large. A return may also terminate the batch earlier.
     bool Shifted() const;

@@ -541,9 +541,11 @@ for $w\geq192$ and $p\geq2{,}048$. Other cases use CPU ST.
 The ordinary choices use the final correction in
 \cref{subsec:ff-mixed-prec}. \emph{Auto -- Adaptive} runs the
 policy again for each stage, with a separate CPU team threshold
-(\cref{subsec:newton-adaptive-width}). All Adaptive choices check
-the final stored coordinate at each positive divisor of \(p\)
-(\cref{subsec:newton-return-acceptance}).
+(\cref{subsec:newton-adaptive-width}). All Adaptive choices
+test the stored parameter against the requested period and
+its proper divisors. The solver can establish the comparisons
+from a complete set of bounds or perform a separate guarded
+scan (\cref{subsec:newton-return-acceptance}).
 
 A forced engine bypasses automatic engine selection. When an
 automatic choice uses the GPU, it applies

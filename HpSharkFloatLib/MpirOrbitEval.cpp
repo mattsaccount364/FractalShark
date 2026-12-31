@@ -383,7 +383,10 @@ RunFeatureFinderMT(Platform::TaskWorkers &team,
 // Same math as MT but all multiplies sequential (no worker threads).
 // ============================================================
 
-template <bool Observe>
+// The independent adaptive scan consumes only Z and D. In particular,
+// none of the HDR projections used to evaluate Q feeds either MPIR
+// recurrence. Keep the ordinary and observed loops fully specialized.
+template <bool Observe, bool Curvature>
 static uint64_t
 RunFeatureFinderST(const mpf_complex &cCoord,
                    uint64_t period,
@@ -396,8 +399,10 @@ RunFeatureFinderST(const mpf_complex &cCoord,
                    uint64_t startIter,
                    void (*onProgress)(uint64_t, void *),
                    void *progressContext,
-                   HpShark::FeatureFinderWindow observation)
+                   HpShark::FeatureFinderWindow observation,
+                   std::atomic<uint32_t> *published)
 {
+    static_assert(!Observe || Curvature);
     // Scratch temporaries
     mpf_complex zDeriv, tmpBDeriv, tmpZCoord;
     mpf_complex_init(zDeriv, derivPrec);
@@ -466,37 +471,39 @@ RunFeatureFinderST(const mpf_complex &cCoord,
         mpf_set(zDeriv.re, zCoord.re);
         mpf_set(zDeriv.im, zCoord.im);
 
-        // d2 update (HDRFloat): d2 <- 2*(dzdc^2 + z*d2)
-        // A bounded orbit can have an enormous derivative. Construct HDR
-        // directly so MPIR extracts the exponent before binary64 rounding.
-        zr = T(zDeriv.re);
-        zi = T(zDeriv.im);
-        dzr = T(dzdcDeriv.re);
-        dzi = T(dzdcDeriv.im);
+        if constexpr (Curvature) {
+            // d2 update (HDRFloat): d2 <- 2*(dzdc^2 + z*d2)
+            // A bounded orbit can have an enormous derivative. Construct HDR
+            // directly so MPIR extracts the exponent before binary64 rounding.
+            zr = T(zDeriv.re);
+            zi = T(zDeriv.im);
+            dzr = T(dzdcDeriv.re);
+            dzi = T(dzdcDeriv.im);
 
-        {
-            const T dzr2 = dzr * dzr;
-            const T dzi2 = dzi * dzi;
-            dz2r = dzr2 - dzi2;
-            HdrReduce(dz2r);
-            dz2i = T{2.0} * (dzr * dzi);
-            HdrReduce(dz2i);
+            {
+                const T dzr2 = dzr * dzr;
+                const T dzi2 = dzi * dzi;
+                dz2r = dzr2 - dzi2;
+                HdrReduce(dz2r);
+                dz2i = T{2.0} * (dzr * dzi);
+                HdrReduce(dz2i);
+            }
+
+            {
+                zd2r = zr * localD2r - zi * localD2i;
+                HdrReduce(zd2r);
+                zd2i = zr * localD2i + zi * localD2r;
+                HdrReduce(zd2i);
+            }
+
+            sumr = dz2r + zd2r;
+            sumi = dz2i + zd2i;
+            HdrReduce(sumr);
+            HdrReduce(sumi);
+
+            localD2r = T{2.0} * sumr;
+            localD2i = T{2.0} * sumi;
         }
-
-        {
-            zd2r = zr * localD2r - zi * localD2i;
-            HdrReduce(zd2r);
-            zd2i = zr * localD2i + zi * localD2r;
-            HdrReduce(zd2i);
-        }
-
-        sumr = dz2r + zd2r;
-        sumi = dz2i + zd2i;
-        HdrReduce(sumr);
-        HdrReduce(sumi);
-
-        localD2r = T{2.0} * sumr;
-        localD2i = T{2.0} * sumi;
 
         // dzdc update (mpf, derivPrec): dzdc <- 2*z*dzdc + 1
         mpf_mul_ui(tmpBDeriv.re, zDeriv.re, 2);
@@ -527,9 +534,15 @@ RunFeatureFinderST(const mpf_complex &cCoord,
 
         itersCompleted = i + 1;
         if constexpr (Observe) {
-            if (ObserveFeatureFinderStep(
-                    observation, itersCompleted - startIter, zCoord, dzdcDeriv, localD2r, localD2i))
+            const auto done = itersCompleted - startIter;
+            if (ObserveFeatureFinderStep(observation, done, zCoord, dzdcDeriv, localD2r, localD2i))
                 break;
+            // Publish small groups of immutable rows, keeping the shared
+            // counter off the cache-coherence path for most iterations.
+            // A short return is always drained by the owner after joining.
+            constexpr uint32_t group = 32;
+            if (published && done % group == 0)
+                published->store(static_cast<uint32_t>(done), std::memory_order_release);
         }
     }
 
@@ -593,18 +606,45 @@ EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
                                  void (*onProgress)(uint64_t, void *),
                                  void *progressContext)
 {
-    return RunFeatureFinderST<false>(cCoord,
-                                     period,
-                                     zCoord,
-                                     dzdcDeriv,
-                                     d2rHdr,
-                                     d2iHdr,
-                                     derivPrec,
-                                     coordPrec,
-                                     startIter,
-                                     onProgress,
-                                     progressContext,
-                                     {});
+    return RunFeatureFinderST<false, true>(cCoord,
+                                           period,
+                                           zCoord,
+                                           dzdcDeriv,
+                                           d2rHdr,
+                                           d2iHdr,
+                                           derivPrec,
+                                           coordPrec,
+                                           startIter,
+                                           onProgress,
+                                           progressContext,
+                                           {},
+                                           nullptr);
+}
+
+uint64_t
+EvaluateFeatureFinderValidationST(const mpf_complex &parameter,
+                                  uint64_t end,
+                                  mpf_complex &z,
+                                  mpf_complex &slope,
+                                  mp_bitcnt_t bits,
+                                  uint64_t start,
+                                  void (*onProgress)(uint64_t, void *),
+                                  void *context)
+{
+    HDRFloat<double> unusedReal{}, unusedImag{};
+    return RunFeatureFinderST<false, false>(parameter,
+                                            end,
+                                            z,
+                                            slope,
+                                            unusedReal,
+                                            unusedImag,
+                                            bits,
+                                            bits,
+                                            start,
+                                            onProgress,
+                                            context,
+                                            {},
+                                            nullptr);
 }
 
 uint64_t
@@ -619,13 +659,14 @@ EvaluateObservedFeatureFinderOrbit(Platform::TaskWorkers &team,
                                    mp_bitcnt_t slopeBits,
                                    mp_bitcnt_t coordBits,
                                    uint64_t start,
-                                   HpShark::FeatureFinderWindow window)
+                                   HpShark::FeatureFinderWindow window,
+                                   std::atomic<uint32_t> *published)
 {
     if (parallel)
         return RunFeatureFinderMT<true>(
             team, c, end, z, d, qx, qy, slopeBits, coordBits, start, nullptr, nullptr, window);
-    return RunFeatureFinderST<true>(
-        c, end, z, d, qx, qy, slopeBits, coordBits, start, nullptr, nullptr, window);
+    return RunFeatureFinderST<true, true>(
+        c, end, z, d, qx, qy, slopeBits, coordBits, start, nullptr, nullptr, window, published);
 }
 
 } // namespace FractalShark

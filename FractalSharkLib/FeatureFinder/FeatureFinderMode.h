@@ -43,15 +43,33 @@ struct FeatureFinderAdaptiveStats {
     uint64_t DirectSteps{};
     uint64_t NttSteps{};
     uint64_t ValidationSteps{};
+    bool BoundedValidation{}; // The stored coordinate and every earlier return were bounded.
     uint64_t TrainingSteps{};
     uint64_t TrainingProducts{};
+    uint64_t ScalarRows{};            // Fresh high-precision base samples.
+    uint64_t SharedScalarRows{};      // Inputs already in the same parameter tape.
+    uint64_t SharedCoefficientRows{}; // Updates avoided by extending an earlier prefix.
+    uint64_t FitAnchors{};            // Checked samples replacing a scalar update at a piece boundary.
+    uint64_t ScalarNanoseconds{};
+    uint64_t JoinNanoseconds{};
+    uint64_t CpuFitPieces{};
+    uint64_t DeviceFitPieces{};
+    uint64_t DeviceFitRows{};
+    uint64_t DeviceFitJoins{};  // Adjacent pairs composed inside the cooperative grid.
+    uint64_t DeviceFitRounds{}; // One grid barrier per reduction round.
+    uint64_t JoinProducts{};    // CPU complex products in ordered composition.
+    uint64_t FitNanoseconds{};
+    uint64_t DeferredInteriors{};
+    uint64_t ExpandedInteriors{};
+    uint64_t FitFallbacks{};
     // A shared fit actually replaced a training pass. A promotion
-    // computes one spare diagonal, whether or not it is later needed.
+    // builds extra diagonals in anticipation of later use.
     uint64_t SharedFits{};
     uint64_t PromotedFits{};
     uint64_t DegreeUpgrades{};
     uint64_t DeferredFits{};
     uint64_t TableDivisions{};
+    uint64_t DeferredTables{}; // Rejected before building the divided differences.
     uint64_t TableTerms{};
     uint64_t EnvelopeSteps{};
     uint64_t ReplayedSteps{};

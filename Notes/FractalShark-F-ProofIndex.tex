@@ -193,7 +193,8 @@ executable entry points.
   Modules \code{AdaptiveDeviceFit}, \code{AdaptiveDeviceColumns},
   \code{AdaptiveReferenceSegments}, \code{AdaptiveEnginesChecks}.
 
-  Results in \code{DeviceFit} include \code{overlap\_iff},
+  Results in \code{DeviceFit} include \code{radix\_pos}, \code{base\_pos},
+  \code{overlap\_iff},
   \code{column\_value}, \code{column\_bound}, \code{column\_limit},
   \code{Products.sound}, \code{Products.safe}, \code{Products.shift},
   \code{Products.decompose}, \code{Products.round}, \code{Pair.exact},
@@ -1009,6 +1010,82 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{mass\_\allowbreak bound}, \code{identity}, \code{skipped},
   \code{shared\_\allowbreak skipped}.
 
+\item[Composing polynomial pieces.] Ordered interval composition,
+  captured prefixes and extension on a common coefficient grid.
+  See \cref{subsec:proof-newton-device}.
+
+  Modules \code{NewtonAdaptivePieces}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{Model.\allowbreak join}, \code{Pieces.\allowbreak model}, \code{regroup},
+  \code{same\_\allowbreak train}, \code{trained}, \code{entrance}, \code{checkpoint},
+  \code{Checkpoint.\allowbreak extend}, \code{Checkpoint.\allowbreak same},
+  \code{Checkpoint.\allowbreak trained}, \code{Checkpoint.\allowbreak entrance}.
+
+\item[Replay and precision scheduling.] Scalar anchors, deferred
+  interiors, ordered observation, width proposals and rejection
+  of unaffordable translations.
+  See \cref{subsec:proof-newton-device,subsec:proof-newton-adaptive-precision}.
+
+  Modules \code{NewtonAdaptiveReplay}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{anchor}, \code{replay}, \code{floor\_\allowbreak safe}, \code{tape}, \code{split},
+  \code{Journal.\allowbreak envelope}, \code{Journal.\allowbreak domain}, \code{forecast},
+  \code{first\_\allowbreak bid}, \code{firstGoal\_\allowbreak bounds},
+  \code{training\_\allowbreak floor}, \code{training\_\allowbreak bounds},
+  \code{half\_\allowbreak slope}, \code{constant\_\allowbreak screen}, \code{outside\_\allowbreak half},
+  \code{node\_\allowbreak factor}, \code{table\_\allowbreak screen},
+  \code{value\_\allowbreak factor}, \code{value\_\allowbreak screen}, \code{capped},
+  \code{no\_\allowbreak underbid}, \code{transform\_\allowbreak drop},
+  \code{Received.\allowbreak prefix}, \code{Received.\allowbreak drain},
+  \code{Received.\allowbreak failed}.
+
+\item[Device training and reduction.] Integer convolution, triangle
+  indexing, error propagation and ordered Horner merges on a
+  cooperative grid. See \cref{subsec:proof-newton-device}.
+
+  Modules \code{NewtonAdaptiveDevice}, \code{NewtonAdaptiveMajorant},
+  \code{NewtonAdaptiveReduction}, \code{NewtonAdaptiveFitExecution},
+  \code{NewtonAdaptiveRounds}, \code{NewtonAdaptiveChecks}.
+
+  Results in \code{NewtonAdaptive.Device} include \code{budget},
+  \code{entrance\_\allowbreak budget}, \code{shape\_\allowbreak budget}, \code{triangle},
+  \code{representative\_\allowbreak exact}, \code{impulse\_\allowbreak value},
+  \code{impulse\_\allowbreak column}, \code{unit\_\allowbreak exact},
+  \code{accumulate\_\allowbreak exact}, \code{row}, \code{quotient}, \code{writer},
+  \code{disjoint}, \code{normalize}, \code{sign\_\allowbreak magnitude},
+  \code{unpack\_\allowbreak folds}, \code{unpack\_\allowbreak error}.
+
+  Results in \code{NewtonAdaptive.Majorant} include \code{Paid.\allowbreak cell},
+  \code{Paid.\allowbreak mul}, \code{folding}, \code{square\_\allowbreak error},
+  \code{row\_\allowbreak paid}, \code{slots}.
+
+  Module \code{NewtonAdaptiveHostFit} uses the same majorant
+  for MPIR training. See \cref{par:proof-newton-host-fit}.
+  Results in \code{NewtonAdaptive.HostFit} include
+  \code{plus}, \code{minus}, \code{times}, \code{grid},
+  \code{gauss}, \code{square}, \code{complex\_\allowbreak sum},
+  \code{bilinear}, \code{leading}, \code{Fold.\allowbreak price},
+  \code{term\_\allowbreak count}, \code{diagonal}, \code{absolute},
+  \code{terms\_\allowbreak le}, \code{host\_\allowbreak row}.
+
+  Results in \code{NewtonAdaptive.Reduction} include \code{read\_\allowbreak column},
+  \code{copied\_\allowbreak exact}, \code{horner\_\allowbreak column}, \code{selected},
+  \code{dot\_\allowbreak paid}, \code{plan\_\allowbreak diagonal}, \code{stage}, \code{reduction},
+  \code{owner}, \code{commute}, \code{phase}, \code{uniform},
+  \code{gather\_\allowbreak eq}, \code{protected\_\allowbreak join},
+  \code{diagonal}, \code{roll\_\allowbreak sum}, \code{useful\_\allowbreak merge}.
+
+  Results in \code{NewtonAdaptive.FitExecution} include \code{start}, \code{advance},
+  \code{piece}, \code{Stages.\allowbreak valid}, \code{horner\_\allowbreak join},
+  \code{translated}.
+
+  Results in \code{NewtonAdaptiveRounds} include
+  \code{transport}, \code{norm}, \code{HostProduct.\allowbreak price},
+  \code{HostAxis.\allowbreak price}, \code{host\_\allowbreak slope},
+  \code{host\_\allowbreak scale}, \code{slope\_\allowbreak bill},
+  \code{host\_\allowbreak charge}, \code{HostProduct.\allowbreak neg},
+  \code{of\_\allowbreak product} and \code{SlopeRow.\allowbreak charged}.
+
 \item[Entrance and parameter terms.] Pure entrance evaluation, omitted mixed derivatives and the quadratic translation at a new parameter.
   See \cref{subsec:proof-newton-adaptive}.
 
@@ -1044,11 +1121,14 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   Modules \code{NewtonAdaptivePrecision}, \code{NewtonAdaptiveChecks}.
 
   Results \code{difference}, \code{extend}, \code{envelope\_\allowbreak ge}, \code{observation},
-  \code{price}, \code{positive}, \code{Stretch.\allowbreak input}, \code{Stretch.\allowbreak attach},
-  \code{sufficient\_\allowbreak width}, \code{continuation}, \code{rates},
-  \code{split\_\allowbreak rates}, \code{coefficient\_\allowbreak grid},
-  \code{coefficient\_\allowbreak price},
-  \code{no\_\allowbreak curvature}, \code{degree}.
+  \code{price}, \code{positive}, \code{Stretch.\allowbreak input},
+  \code{Stretch.\allowbreak attach}, \code{sufficient\_\allowbreak width},
+  \code{continuation},
+  \code{rates}, \code{split\_\allowbreak rates}, \code{coefficient\_\allowbreak grid},
+  \code{coefficient\_\allowbreak price}, \code{no\_\allowbreak curvature}, \code{degree},
+  \code{split\_\allowbreak price}, \code{tail\_\allowbreak price},
+  \code{jump\_\allowbreak horizon}, \code{affordable\_\allowbreak iff},
+  \code{entrance\_\allowbreak response}, \code{predict\_\allowbreak chain}.
 
 \item[Corrections at stored precision.] Newton and Halley divisor margins, displacement errors and the extra conditions required for convergence.
   See \cref{subsec:proof-newton-adaptive}.
@@ -1080,21 +1160,57 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{small\_\allowbreak value}, \code{Published.\allowbreak residual},
   \code{Published.\allowbreak isolated}.
 
+\item[Validation at the rounded coordinate.] Interior coverage,
+  nonlinear change of slope, earlier returns, isolation within
+  one target unit, margins for numerical agreement and both
+  publication routes for all five engines.
+  See \cref{subsec:proof-newton-bounded,subsec:proof-newton-engines}.
+
+  Modules \code{NewtonAdaptiveValidation}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{Budget.\allowbreak positive}, \code{Budget.\allowbreak response},
+  \code{Response.\allowbreak shift}, \code{Budget.\allowbreak disk},
+  \code{Budget.\allowbreak accept}, \code{Located.\allowbreak isolated},
+  \code{Located.\allowbreak common}, \code{rejects\_\allowbreak earlier},
+  \code{head\_\allowbreak gap}, \code{translated\_\allowbreak gap}, \code{interior},
+  \code{Enclosure.\allowbreak transfer},
+  \code{Entrance.\allowbreak follow}, \code{Entrance.last}, \code{Covered.\allowbreak budget},
+  \code{Covered.\allowbreak publish}, \code{Validated.\allowbreak sign},
+  \code{Validated.\allowbreak scan}, \code{begin\_\allowbreak block},
+  \code{append\_\allowbreak block}, \code{use\_\allowbreak block}, \code{stored},
+  \code{rounded\_\allowbreak end}, \code{Bounded.\allowbreak sound},
+  \code{Bounded.\allowbreak manual}, \code{omit\_\allowbreak curvature},
+  \code{same\_\allowbreak scan}, \code{end\_\allowbreak to\_\allowbreak end}, \code{auto},
+  \code{st}, \code{mt}, \code{direct}, \code{ntt}.
+
 \item[Adaptive scheduling and costs.] Bounded retries, charged work, geometric limits on training and the number of archived visits.
   See \cref{subsec:proof-newton-adaptive-work}.
 
   Modules \code{NewtonAdaptiveWork}, \code{NewtonAdaptiveChecks}.
 
-  Results \code{decreases}, \code{attempts}, \code{bounded}, \code{publication\_\allowbreak gate},
-  \code{accounting}, \code{scans}, \code{break\_\allowbreak even}, \code{archive}, \code{cheaper},
-  \code{Levels.\allowbreak sum}, \code{Levels.\allowbreak total}, \code{sub\_\allowbreak cost},
-  \code{Fits.\allowbreak limit}, \code{Levels.\allowbreak training},
-  \code{row\_\allowbreak prices}, \code{job\_\allowbreak prices},
-  \code{Assigned.gap}, \code{Assigned.peak}, \code{fitsWork\_\allowbreak iff}, \code{promotion},
-  \code{shared\_\allowbreak saves}, \code{demand}, \code{Fits.\allowbreak promoted\_\allowbreak limit},
-  \code{Levels.\allowbreak promoted\_\allowbreak training}.
+  Results \code{Families.\allowbreak total}, \code{measured\_\allowbreak break\_\allowbreak even},
+  \code{bounded\_\allowbreak break\_\allowbreak even}, \code{capacity\_\allowbreak mono},
+  \code{slot\_\allowbreak price}, \code{Packed.\allowbreak before},
+  \code{Packed.\allowbreak total}, \code{Packed.\allowbreak replay},
+  \code{deferred\_\allowbreak summary}, \code{distinct\_\allowbreak slots},
+  \code{join\_\allowbreak prices}, \code{Partition.\allowbreak work},
+  \code{Partition.\allowbreak linear}, \code{anchor\_\allowbreak saving},
+  \code{two\_\allowbreak pass}, \code{translated\_\allowbreak budget},
+  \code{parallel\_\allowbreak budget}, \code{decreases},
+  \code{attempts}, \code{bounded}, \code{publication\_\allowbreak gate}, \code{accounting},
+  \code{scans}, \code{break\_\allowbreak even}, \code{archive}, \code{cheaper},
+  \code{row\_\allowbreak prices}, \code{job\_\allowbreak prices}, \code{Assigned.\allowbreak gap},
+  \code{Assigned.\allowbreak peak}, \code{fitsWork\_\allowbreak iff}, \code{promotion},
+  \code{shared\_\allowbreak saves}, \code{demand}, \code{Levels.\allowbreak sum},
+  \code{Levels.\allowbreak total}, \code{sub\_\allowbreak cost}, \code{Fits.\allowbreak limit},
+  \code{Levels.\allowbreak training}, \code{Fits.\allowbreak promoted\_\allowbreak limit},
+  \code{Fits.\allowbreak promoted}, \code{Levels.\allowbreak promoted\_\allowbreak training},
+  \code{extend\_\allowbreak grid}, \code{Extensions.\allowbreak single\_\allowbreak pass},
+  \code{GridCharges.\allowbreak account}, \code{GridCharges.\allowbreak break\_\allowbreak even},
+  \code{promoted\_\allowbreak rows}.
 
-\item[Adaptive refinement from seed to result.] Concrete quotient residuals, accepted corrections and the independent terminal scan of the final coordinate.
+\item[Adaptive refinement ending in a scan.] Concrete quotient residuals,
+  accepted corrections and the independent terminal scan of the final coordinate.
   See \cref{subsec:proof-newton-adaptive}.
 
   Modules \code{NewtonAdaptiveSolver}, \code{NewtonAdaptiveChecks}.

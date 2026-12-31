@@ -176,6 +176,14 @@ public:
         out.Error = ReturnMapErrorBound::Add(round, inherited);
     }
 
+    void
+    MultiplyPolynomialCenter(ScopedMpirComplex &out,
+                             const ScopedMpirComplex &a,
+                             const ScopedMpirComplex &b)
+    {
+        m_Arithmetic.MultiplyPolynomialCenter(out, a, b);
+    }
+
     static void
     Add(FeatureFinderJet &out, const FeatureFinderJet &a, const FeatureFinderJet &b)
     {

@@ -829,6 +829,14 @@ covers it. The Lean modules \code{AdaptiveDeviceColumns} and
 The link to the variable-order fit is in
 \cref{subsec:proof-adaptive-segments}.
 
+The column model also supports the wider triangles of
+\cref{par:newton-device-digits}. A single configuration fixes
+the radix, maximum digit overlap and product budget throughout
+a derivation. Theorems \code{radix\_pos} and \code{base\_pos}
+allow the same decomposition and clipping arguments for each
+configuration. The following constants apply to the reference
+generator.
+
 \paragraph{From digits to columns.}
 In radix \(B=2^{24}\) a digit list \(x\) with offset \(l_x\)
 denotes \(\sum_i x_i B^{l_x+i}\). For the product with \(y\)

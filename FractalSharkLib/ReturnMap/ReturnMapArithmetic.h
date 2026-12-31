@@ -80,8 +80,8 @@ public:
     static ReturnMapErrorBound
     Subtract(ScopedMpirComplex &out, const ScopedMpirComplex &left, const ScopedMpirComplex &right)
     {
-        const auto x = Combine<true>(out.Real(), left.Real(), right.Real());
-        const auto y = Combine<true>(out.Imag(), left.Imag(), right.Imag());
+        const auto x = Combine<true, true>(out.Real(), left.Real(), right.Real());
+        const auto y = Combine<true, true>(out.Imag(), left.Imag(), right.Imag());
         return ReturnMapErrorBound::Add(x, y);
     }
 
@@ -94,41 +94,70 @@ public:
     ReturnMapErrorBound
     Multiply(ScopedMpirComplex &out, const ScopedMpirComplex &left, const ScopedMpirComplex &right)
     {
+        return MultiplyOnGrid<true>(out, left, right);
+    }
+
+    // Polynomial training can account for every rounding on an entire
+    // diagonal at once. Keep the same MPIR operations and destination grid
+    // as Multiply, without also constructing the individual error disks.
+    void
+    MultiplyPolynomialCenter(ScopedMpirComplex &out,
+                             const ScopedMpirComplex &left,
+                             const ScopedMpirComplex &right)
+    {
+        MultiplyOnGrid<false>(out, left, right);
+    }
+
+private:
+    template <bool trackRounding>
+    ReturnMapErrorBound
+    MultiplyOnGrid(ScopedMpirComplex &out, const ScopedMpirComplex &left, const ScopedMpirComplex &right)
+    {
         m_Temp.SetWorkingBits(out.Bits());
         m_Basis.SetWorkingBits(out.Bits());
         if (&left == &right) {
             // (a+b)(a-b) + 2ab i. Charge both approximated factors
             // before using their product as the real component.
-            const auto plus = Combine<false>(m_Basis.Real(), left.Real(), left.Imag());
-            const auto minus = Combine<true>(m_Basis.Imag(), left.Real(), left.Imag());
-            const auto real = Scalar(out.Real(), m_Basis.Real(), m_Basis.Imag(), plus, minus);
-            const auto cross = Scalar(m_Temp.Real(), left.Real(), left.Imag(), {}, {});
-            const auto twice = Combine<false>(out.Imag(), m_Temp.Real(), m_Temp.Real());
+            const auto plus = Combine<false, trackRounding>(m_Basis.Real(), left.Real(), left.Imag());
+            const auto minus = Combine<true, trackRounding>(m_Basis.Imag(), left.Real(), left.Imag());
+            const auto real =
+                Scalar<trackRounding>(out.Real(), m_Basis.Real(), m_Basis.Imag(), plus, minus);
+            const auto cross = Scalar<trackRounding>(m_Temp.Real(), left.Real(), left.Imag(), {}, {});
+            const auto twice = Combine<false, trackRounding>(out.Imag(), m_Temp.Real(), m_Temp.Real());
+            if constexpr (!trackRounding)
+                return {};
             return ReturnMapErrorBound::Add(
                 real, ReturnMapErrorBound::Add(ReturnMapErrorBound::Twice(cross), twice));
         }
 
         // Gauss multiplication. For (a+bi)(c+di), share p=a(c+d)
         // between p-d(a+b) and p+c(b-a). The L1 bound charges p twice.
-        const auto cd = Combine<false>(m_Basis.Real(), right.Real(), right.Imag());
-        const auto p = Scalar(m_Temp.Real(), left.Real(), m_Basis.Real(), {}, cd);
-        const auto ab = Combine<false>(m_Basis.Real(), left.Real(), left.Imag());
-        const auto q = Scalar(m_Temp.Imag(), right.Imag(), m_Basis.Real(), {}, ab);
-        const auto real = Combine<true>(out.Real(), m_Temp.Real(), m_Temp.Imag());
-        const auto ba = Combine<true>(m_Basis.Real(), left.Imag(), left.Real());
-        const auto r = Scalar(m_Temp.Imag(), right.Real(), m_Basis.Real(), {}, ba);
-        const auto imag = Combine<false>(out.Imag(), m_Temp.Real(), m_Temp.Imag());
+        const auto cd = Combine<false, trackRounding>(m_Basis.Real(), right.Real(), right.Imag());
+        const auto p = Scalar<trackRounding>(m_Temp.Real(), left.Real(), m_Basis.Real(), {}, cd);
+        const auto ab = Combine<false, trackRounding>(m_Basis.Real(), left.Real(), left.Imag());
+        const auto q = Scalar<trackRounding>(m_Temp.Imag(), right.Imag(), m_Basis.Real(), {}, ab);
+        const auto real = Combine<true, trackRounding>(out.Real(), m_Temp.Real(), m_Temp.Imag());
+        const auto ba = Combine<true, trackRounding>(m_Basis.Real(), left.Imag(), left.Real());
+        const auto r = Scalar<trackRounding>(m_Temp.Imag(), right.Real(), m_Basis.Real(), {}, ba);
+        const auto imag = Combine<false, trackRounding>(out.Imag(), m_Temp.Real(), m_Temp.Imag());
+        if constexpr (!trackRounding)
+            return {};
         return ReturnMapErrorBound::Add(ReturnMapErrorBound::Twice(p),
                                         ReturnMapErrorBound::Add(ReturnMapErrorBound::Add(q, r),
                                                                  ReturnMapErrorBound::Add(real, imag)));
     }
 
-private:
-    template <bool Subtract>
+    template <bool Subtract, bool trackRounding>
     static ReturnMapErrorBound
     Combine(mpf_ptr out, mpf_srcptr x, mpf_srcptr y)
     {
-        if constexpr (Subtract) {
+        if constexpr (!trackRounding) {
+            if constexpr (Subtract)
+                mpf_sub(out, x, y);
+            else
+                mpf_add(out, x, y);
+            return {};
+        } else if constexpr (Subtract) {
             const auto error = ReturnMapErrorBound::SubtractError(x, y, out);
             mpf_sub(out, x, y);
             return error;
@@ -147,9 +176,14 @@ private:
                    : ReturnMapErrorBound::LimbPower(static_cast<int64_t>(value->_mp_exp) - retained);
     }
 
+    template <bool trackRounding>
     static ReturnMapErrorBound
     Scalar(mpf_ptr out, mpf_srcptr x, mpf_srcptr y, ReturnMapErrorBound dx, ReturnMapErrorBound dy)
     {
+        if constexpr (!trackRounding) {
+            mpf_mul(out, x, y);
+            return {};
+        }
         // First bridge exact factors to the computed sums (+dx*dy).
         // Then clip to the product grid. Clipping moves toward zero, so
         // that second bridge needs no product of the two clip errors.
@@ -185,6 +219,15 @@ struct ReturnMapHistoryRow {
 
 class ReturnMapHistory {
 public:
+    // All logical row handles must be retired before reusing the
+    // two mappings for an independent trajectory.
+    void
+    Clear()
+    {
+        m_Rows.Clear();
+        m_Limbs.Clear();
+    }
+
     size_t
     Size() const
     {
@@ -209,6 +252,47 @@ public:
         std::memcpy(digits + nx, y->_mp_d, ny * sizeof(mp_limb_t));
         m_Rows.Append(
             {offset, x->_mp_exp, y->_mp_exp, x->_mp_size, y->_mp_size, value.Bits(), radius, norm, {}});
+    }
+
+    // A parallel producer cannot grow or compact a mapping while other
+    // lanes are writing. Reserve fixed-size slots before publishing the
+    // batch. Each MPIR component has one extra limb in its precision field
+    // and one more carry limb in the allocation. Normal Append stays packed.
+    void
+    ReserveBatch(size_t count, uint32_t bits)
+    {
+        const size_t stride = BatchStride(bits);
+        if (count > SIZE_MAX / stride)
+            throw FractalSharkSeriousException("Return map batch exceeds the address space");
+        auto offset = m_Limbs.Size();
+        m_Limbs.Extend(count * stride);
+        for (size_t i = 0; i < count; ++i, offset += stride)
+            m_Rows.Append({offset, 0, 0, 0, 0, bits, {}, {}, {}});
+    }
+
+    // Each row has exactly one writer. The owner must discard a partially
+    // filled batch on cancellation before any later history lookup.
+    void
+    StoreReserved(size_t index, const ScopedMpirComplex &value, ReturnMapErrorBound radius)
+    {
+        const auto row = m_Rows.Get(index);
+        const auto x = value.Real(), y = value.Imag();
+        const size_t nx = std::abs(x->_mp_size), ny = std::abs(y->_mp_size);
+        if (value.Bits() != row.Bits || nx + ny > BatchStride(row.Bits))
+            throw FractalSharkSeriousException("Invalid return map batch precision");
+        auto *digits = m_Limbs.Data() + row.Offset;
+        std::memcpy(digits, x->_mp_d, nx * sizeof(mp_limb_t));
+        std::memcpy(digits + nx, y->_mp_d, ny * sizeof(mp_limb_t));
+        m_Rows.Set(index,
+                   {row.Offset,
+                    x->_mp_exp,
+                    y->_mp_exp,
+                    x->_mp_size,
+                    y->_mp_size,
+                    row.Bits,
+                    radius,
+                    ReturnMapMagnitude(value),
+                    {}});
     }
 
     // Read only the compact metadata during the reverse sensitivity
@@ -259,6 +343,12 @@ public:
     }
 
 private:
+    static constexpr size_t
+    BatchStride(uint32_t bits)
+    {
+        return 2 * (size_t(bits) / GMP_NUMB_BITS + 2);
+    }
+
     ReturnMapScratchRows<ReturnMapHistoryRow> m_Rows;
     ReturnMapScratchBuffer<uint64_t> m_Limbs;
 };

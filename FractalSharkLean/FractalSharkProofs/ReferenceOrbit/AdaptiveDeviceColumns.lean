@@ -15,15 +15,21 @@ interval is exactly the intersection used by FitProduct. -/
 namespace FractalSharkProofs.ReferenceOrbit.AdaptiveReference.DeviceFit
 noncomputable section
 
+section Arithmetic
+-- Keep the choice local just as in AdaptiveDeviceFit.lean. Both fitters
+-- use this convolution, with different length and product budgets.
+set_option linter.concreteInstances false
+variable [cfg : Layout]
+
 structure Digits where
   low : ℤ
   count : ℕ
   valueAt : ℤ → ℤ
-  length : count ≤ 240
+  length : count ≤ capacityDigits
   size : ∀ i : ℤ, 0 ≤ i → i < count → |valueAt i| ≤ 3*radix
 
 abbrev base : ℝ := (radix:ℝ)
-theorem base_pos : 0 < base := by norm_num [base,radix]
+theorem base_pos : 0 < base := by cases cfg <;> norm_num [base,radix]
 
 def Digits.value (x : Digits) : ℝ :=
   ∑ i ∈ Finset.Ico (0:ℤ) x.count, (x.valueAt i:ℝ)*base^(x.low+i)
@@ -43,11 +49,11 @@ def column (x y : Digits) (power : ℤ) : ℤ :=
   let d := power-x.low-y.low
   ∑ i ∈ overlap x y d, x.valueAt i*y.valueAt (d-i)
 
-abbrev oneProduct := (240:ℤ)*(3*radix)*(3*radix)
+abbrev oneProduct := (capacityDigits:ℤ)*(3*radix)*(3*radix)
 
 theorem column_bound (x y : Digits) (power : ℤ) : |column x y power| ≤ oneProduct := by
   let d := power-x.low-y.low
-  have count : (overlap x y d).card ≤ 240 := by
+  have count : (overlap x y d).card ≤ capacityDigits := by
     rw [overlap,Int.card_Ico]
     have := x.length
     omega
@@ -59,11 +65,10 @@ theorem column_bound (x y : Digits) (power : ℤ) : |column x y power| ≤ onePr
     rw [abs_mul]
     exact mul_le_mul (x.size i (Finset.mem_Ico.mp hx).1 (Finset.mem_Ico.mp hx).2)
       (y.size _ (Finset.mem_Ico.mp hy).1 (Finset.mem_Ico.mp hy).2)
-      (abs_nonneg _) (by decide)
+      (abs_nonneg _) (by cases cfg <;> decide)
   apply upper.trans
   rw [Finset.sum_const,nsmul_eq_mul]
-  unfold oneProduct radix
-  omega
+  cases cfg <;> norm_num [oneProduct,radix,capacityDigits] at count ⊢ <;> omega
 
 /-- Summing a sufficiently large finite interval recovers the exact
 signed result. The same two outer cuts may be used for several products. -/
@@ -146,11 +151,10 @@ theorem Products.sound {n : ℕ} {x : ℝ} {c : ℤ → ℤ} (s : Products n x c
     exact (abs_add_le _ _).trans (add_le_add (l.2 i) (r.2 i))
   | neg _ h => exact ⟨h.1.neg,fun i => by simpa using h.2 i⟩
 
-theorem Products.safe {n : ℕ} {x : ℝ} {c : ℤ → ℤ} (s : Products n x c) (le : n ≤ 10)
+theorem Products.safe {n : ℕ} {x : ℝ} {c : ℤ → ℤ} (s : Products n x c) (le : n ≤ productBudget)
     (i : ℤ) : |c i| < limit := by
   apply (s.sound.2 i).trans_lt
-  unfold oneProduct radix limit
-  omega
+  cases cfg <;> norm_num [oneProduct,radix,capacityDigits,productBudget,limit] at le ⊢ <;> omega
 
 /-- Split a full expansion at the two fixed guard positions. All
 columns below power -2 form a finite fractional tail. All columns
@@ -197,7 +201,7 @@ theorem total_tail (c : ℤ → ℤ) (safe : ∀ i, |c i| < limit) (m : ℤ) (n 
 /-- The exact product and column bounds now supply the complete
 decomposition required by the carry proof, without assuming it as a
 separate arithmetic contract. n+1 is the nonempty destination width. -/
-theorem Products.decompose {k : ℕ} {x : ℝ} {c : ℤ → ℤ} (s : Products k x c) (le : k ≤ 10)
+theorem Products.decompose {k : ℕ} {x : ℝ} {c : ℤ → ℤ} (s : Products k x c) (le : k ≤ productBudget)
     (n : ℕ) (fits : |x| ≤ base^(n+1)/4) :
     ∃ w : Window x, w.c = (fun i : ℕ => c (-2+i)) ∧ w.n = n := by
   obtain ⟨l,h,expand⟩ := s.sound.1
@@ -228,7 +232,7 @@ theorem Products.decompose {k : ℕ} {x : ℝ} {c : ℤ → ℤ} (s : Products k
     fits := fits }
   exact ⟨w,rfl,rfl⟩
 
-theorem Products.round {k : ℕ} {x : ℝ} {c : ℤ → ℤ} (s : Products k x c) (le : k ≤ 10)
+theorem Products.round {k : ℕ} {x : ℝ} {c : ℤ → ℤ} (s : Products k x c) (le : k ≤ productBudget)
     (n : ℕ) (fits : |x| ≤ base^(n+1)/4) :
     |x - (represented (fun i => c (-2+i)) n : ℝ)| ≤ 3 := by
   obtain ⟨w,h,e⟩ := s.decompose le n fits
@@ -307,12 +311,14 @@ def Columns.digits (a : Columns) (offset : ℤ) (n : ℕ) : ℂ :=
 the magnitude bound, and the returned pair of signed digit windows.
 The destination uses n+1 digits. The zero-grid case is Folded.zero. -/
 theorem Columns.fold {a : Columns} {k : ℕ} {x : ℂ}
-    (h : a.exact k x) (cost : k ≤ 10) (e : ℤ) (n : ℕ)
+    (h : a.exact k x) (cost : k ≤ productBudget) (e : ℤ) (n : ℕ)
     (size : ‖x‖ ≤ (2:ℝ)^(e+1)) :
     let off := top e - (↑(n+1):ℤ)
     Nonempty (Folded x (a.digits off n) (base^off)) := by
   let off := top e - (↑(n+1):ℤ)
-  have grid : base^off = (2:ℝ)^(24*off) := by rw [zpow_mul]; norm_num [base,radix]
+  have grid : base^off = (2:ℝ)^(digitBits*off) := by
+    rw [zpow_mul]
+    cases cfg <;> norm_num [base,radix,digitBits]
   have fits {r : ℝ} (small : |r| ≤ ‖x‖) : |r/base^off| ≤ base^(n+1)/4 := by
     rw [grid]
     exact grid_fits e _ (small.trans size)
@@ -322,6 +328,8 @@ theorem Columns.fold {a : Columns} {k : ℕ} {x : ℂ}
   refine ⟨.pair pos wr wi (div_mul_cancel₀ _ pos.ne').symm (div_mul_cancel₀ _ pos.ne').symm ?_ ?_⟩
   · rw [cr,nr]; rfl
   · rw [ci,ni]; rfl
+
+end Arithmetic
 
 /-- Independent tiles own disjoint output positions. Every nonempty
 grid gets exactly enough whole warps at the batch peak, even when a

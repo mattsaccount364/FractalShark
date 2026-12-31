@@ -17,6 +17,9 @@ namespace FractalSharkProofs.ReferenceOrbit.AdaptiveReference
 noncomputable section
 open AdaptiveReturnMap ReturnMapChain
 
+-- The single-variable reference fitter uses the 24-bit layout.
+local instance : DeviceFit.Layout := .orbit
+
 /-- Disks are in absolute complex units. The direction of subtraction
 agrees with the storage and trajectory convention in Point.valid. -/
 structure MapDisk where
@@ -201,7 +204,7 @@ theorem device_coefficient (H : ℂ) (packed : DeviceFit.Pair) (p : ℕ → Devi
       ‖result‖ ≤ ((2*Z)*M i + ∑ k ∈ Finset.range i, M k*M (i-1-k)) + 8*grid := by
   have size := device_size (p := fun j => (p j).value) limit norm prior
   obtain ⟨fold⟩ := DeviceFit.Columns.fold (device_convolution packed p limit)
-    (by omega) e n (size.trans estimate)
+    (show 4+2*i ≤ 10 by omega) e n (size.trans estimate)
   exact ⟨.device ⟨H,packed.value,(p i).value,_,xs,ys,prior i le_rfl,device_change ..,fold⟩,
     fold.next size⟩
 

@@ -84,6 +84,18 @@ public:
                                                ReturnMapErrorBound fixedAllowance,
                                                ReturnMapErrorBound &linear,
                                                ReturnMapErrorBound &quadratic);
+    // Transport a value, its derivative and its second derivative through
+    // one quadratic step. Arguments are finite upper bounds. Keep all
+    // three incoming radii live until the three new radii are available.
+    static void PropagateJetFinite(ReturnMapErrorBound z,
+                                   ReturnMapErrorBound d,
+                                   ReturnMapErrorBound q,
+                                   ReturnMapErrorBound noise,
+                                   ReturnMapErrorBound slopeNoise,
+                                   ReturnMapErrorBound curvatureNoise,
+                                   ReturnMapErrorBound &errorZ,
+                                   ReturnMapErrorBound &errorD,
+                                   ReturnMapErrorBound &errorQ);
     const HDRFloat<double, HDROrder::Left, int64_t> &
     Magnitude() const
     {

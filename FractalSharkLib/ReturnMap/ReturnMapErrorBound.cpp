@@ -16,6 +16,16 @@ namespace {
 // Reserve ample headroom for exponent additions and conversion to limb units. An
 // out-of-range bound rejects the attempt rather than wrapping or underflowing to zero.
 constexpr int64_t BoundExponentLimit = ReturnMapErrorBound::ExponentLimit;
+
+// Used only when all operands and results (including products before
+// addition) are positive, normal binary64. The bit transition prevents
+// contraction through an outward rounding point.
+double
+RoundPositiveUp(double value)
+{
+    return std::bit_cast<double>(std::bit_cast<uint64_t>(value) + 1);
+}
+
 constexpr int MaximumAlignment =
     -std::numeric_limits<double>::min_exponent + std::numeric_limits<double>::digits;
 constexpr int WordSignShift = std::numeric_limits<uint64_t>::digits - 1;
@@ -258,6 +268,19 @@ ReturnMapErrorBound::Norm(ReturnMapErrorBound x, ReturnMapErrorBound y)
     if (!x.IsFinite() || !y.IsFinite()) {
         return Invalid();
     }
+    // Carry one shared exponent through both squares and the square
+    // root. Within this gap even the smaller square is normal. Scaling
+    // by a power of two commutes with every rounding below, so this is
+    // the same enclosure as the general HDR path, including its last ulp.
+    constexpr int64_t maxGap = (1 - std::numeric_limits<double>::min_exponent) / 2;
+    const auto scale = std::max(x.BinaryExponent(), y.BinaryExponent());
+    if (!x.IsZero() && !y.IsZero() &&
+        scale - std::min(x.BinaryExponent(), y.BinaryExponent()) <= maxGap) {
+        const auto a = x.m_Value.toDoubleSub(scale);
+        const auto b = y.m_Value.toDoubleSub(scale);
+        const auto squared = RoundPositiveUp(RoundPositiveUp(a * a) + RoundPositiveUp(b * b));
+        return Normalize(RoundPositiveUp(std::sqrt(squared)), scale);
+    }
     return Checked(NormFinite(x, y));
 }
 
@@ -381,6 +404,109 @@ ReturnMapErrorBound::PropagateFinite(ReturnMapErrorBound radius,
         ReturnMapErrorBound::NormFinite(localXError, localYError), fixedAllowance);
     return ReturnMapErrorBound::Checked(
         ReturnMapErrorBound::AddFinite(ReturnMapErrorBound::AddFinite(linear, quadratic), local));
+}
+
+void
+ReturnMapErrorBound::PropagateJetFinite(ReturnMapErrorBound z,
+                                        ReturnMapErrorBound d,
+                                        ReturnMapErrorBound q,
+                                        ReturnMapErrorBound noise,
+                                        ReturnMapErrorBound slopeNoise,
+                                        ReturnMapErrorBound curvatureNoise,
+                                        ReturnMapErrorBound &errorZ,
+                                        ReturnMapErrorBound &errorD,
+                                        ReturnMapErrorBound &errorQ)
+{
+    // Keep the operation order and outward rounding points identical
+    // on both exponent ranges. Nothing observes a partially updated jet.
+    const auto advance = []<class T>(T z0,
+                                     T d0,
+                                     T q0,
+                                     T nz,
+                                     T nd,
+                                     T nq,
+                                     T one,
+                                     T &ez,
+                                     T &ed,
+                                     T &eq,
+                                     auto add,
+                                     auto multiply,
+                                     auto twice) {
+        const auto upper = add(z0, ez);
+        const auto nextZ = add(multiply(add(twice(z0), ez), ez), nz);
+        const auto nextD =
+            add(twice(add(multiply(upper, ed), multiply(d0, ez))), multiply(nd, add(one, d0)));
+        const auto cross = add(multiply(q0, ez), multiply(add(twice(d0), ed), ed));
+        const auto nextQ = add(twice(add(multiply(upper, eq), cross)),
+                               multiply(nq, add(multiply(z0, q0), multiply(d0, d0))));
+        ez = nextZ;
+        ed = nextD;
+        eq = nextQ;
+    };
+
+    // A cheap envelope for shallow and precision-reduced stages. The
+    // positive lower bound on z and d also bounds z + ez and 2d + ed
+    // from below, so even a tiny radius is never squared in isolation.
+    // The curvature charge has three ordinary-sized factors. Any zero,
+    // extreme return or larger exponent takes the unrestricted path.
+    constexpr int64_t minSize = -128;
+    constexpr int64_t minRadius = -880;
+    constexpr int64_t maxSize = 240;
+    static_assert(minSize + minRadius >= std::numeric_limits<double>::min_exponent - 1);
+    static_assert(3 * minSize >= std::numeric_limits<double>::min_exponent - 1);
+    static_assert(3 * (maxSize + 1) + 16 < std::numeric_limits<double>::max_exponent);
+    const auto fits = [](ReturnMapErrorBound value, int64_t minimum) {
+        // Reduced zero carries ZeroExponent, below both lower bounds.
+        return value.BinaryExponent() >= minimum && value.BinaryExponent() <= maxSize;
+    };
+    if (fits(noise, minRadius) && fits(z, minSize) && fits(d, minSize) && fits(q, minSize) &&
+        fits(slopeNoise, minRadius) && fits(curvatureNoise, minSize) && fits(errorZ, minRadius) &&
+        fits(errorD, minRadius) && fits(errorQ, minRadius)) {
+        auto ez = errorZ.m_Value.toDouble();
+        auto ed = errorD.m_Value.toDouble();
+        auto eq = errorQ.m_Value.toDouble();
+        advance(
+            z.m_Value.toDouble(),
+            d.m_Value.toDouble(),
+            q.m_Value.toDouble(),
+            noise.m_Value.toDouble(),
+            slopeNoise.m_Value.toDouble(),
+            curvatureNoise.m_Value.toDouble(),
+            1.0,
+            ez,
+            ed,
+            eq,
+            [](double a, double b) { return RoundPositiveUp(a + b); },
+            [](double a, double b) { return RoundPositiveUp(a * b); },
+            [](double value) { return 2.0 * value; });
+        errorZ = Normalize(ez, 0);
+        errorD = Normalize(ed, 0);
+        errorQ = Normalize(eq, 0);
+        return;
+    }
+
+    // At most three factors and fewer than sixteen extra bits of
+    // exponent growth. Only the three outputs require a range check.
+    static_assert(3 * ExponentLimit + 16 < std::numeric_limits<int64_t>::max());
+    advance(z,
+            d,
+            q,
+            noise,
+            slopeNoise,
+            curvatureNoise,
+            PowerOfTwo(0),
+            errorZ,
+            errorD,
+            errorQ,
+            AddFinite,
+            MultiplyFinite,
+            [](ReturnMapErrorBound value) {
+                value.m_Value = HdrLdexp(value.m_Value, 1);
+                return value;
+            });
+    errorZ = Checked(errorZ);
+    errorD = Checked(errorD);
+    errorQ = Checked(errorQ);
 }
 
 } // namespace FractalShark

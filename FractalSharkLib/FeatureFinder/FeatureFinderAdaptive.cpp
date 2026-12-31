@@ -8,10 +8,12 @@
 #include "FeatureFinder/FeatureFinderAdaptive.h"
 #include "FeatureFinder/FeatureSummary.h"
 #include "FeatureFinder/RefOrbitEndpointEvaluator.h"
+#include "MpirOrbitEval.h"
 #include "ScopedMpir.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <limits>
 #include <vector>
@@ -113,9 +115,16 @@ EvaluateFeatureFinderGuardedPass(Platform::TaskWorkers &workers,
         data.innerIteration = index;
         point.Z.Assign(z.re, z.im, {});
         point.D.Assign(d.re, d.im, {});
-        qx.StoreToMpf(point.Q.Center.Real());
-        qy.StoreToMpf(point.Q.Center.Imag());
-        point.Q.Error = {};
+        if (check) {
+            // A validation checkpoint can only resume validation, even
+            // when a different engine continues the next divisor span.
+            // Its decision and any correction depend on Z and D alone.
+            point.Q.Set(0);
+        } else {
+            qx.StoreToMpf(point.Q.Center.Real());
+            qy.StoreToMpf(point.Q.Center.Imag());
+            point.Q.Error = {};
+        }
     };
     auto save = [&](uint64_t index) {
         publish(index);
@@ -138,23 +147,26 @@ EvaluateFeatureFinderGuardedPass(Platform::TaskWorkers &workers,
             const auto start = data.innerIteration;
             const auto engine = SelectFeatureFinderAdaptiveBackend(
                 state.Choice, data.period, end - start, width, gpuAvailable, processors);
-            FeatureFinderBackend actual{};
-            const auto done = EvaluateCriticalOrbitAndDerivsTracked(
-                workers,
-                workspace,
-                engine,
-                parameter,
-                end,
-                z,
-                d,
-                qx,
-                qy,
-                width,
-                width,
-                start,
-                policy == FeatureFinderCheckpointSavePolicy::Save ? progress : nullptr,
-                &save,
-                actual);
+            auto actual = engine;
+            const auto report = policy == FeatureFinderCheckpointSavePolicy::Save ? progress : nullptr;
+            const auto done = check && engine == FeatureFinderBackend::CpuST
+                                  ? EvaluateFeatureFinderValidationST(
+                                        parameter, end, z, d, width, start, report, &save)
+                                  : EvaluateCriticalOrbitAndDerivsTracked(workers,
+                                                                          workspace,
+                                                                          engine,
+                                                                          parameter,
+                                                                          end,
+                                                                          z,
+                                                                          d,
+                                                                          qx,
+                                                                          qy,
+                                                                          width,
+                                                                          width,
+                                                                          start,
+                                                                          report,
+                                                                          &save,
+                                                                          actual);
             work.Count(stats, actual, start, done);
             if (check)
                 stats.ValidationSteps += done - start;
@@ -226,7 +238,33 @@ InitializeFeatureFinderSolve(const PeriodicPointCandidate &candidate,
     // consume the remaining bits in one Newton correction. In that case
     // a low-order first fit may force a completely avoidable retry.
     const auto estimate = std::max<int64_t>(0, -int64_t(data.scaleExp2));
-    state->Goal = 2 * estimate >= bits ? bits : FeatureFinderCorrectionGoal(bits, estimate);
+    // If the seed is already beyond the largest coefficient grid, a
+    // first low-order map is unlikely to survive another correction.
+    // Budget up to the quadratic prediction rather than limiting the
+    // next residual to the precision of this pass plus one guard limb.
+    const auto prediction =
+        estimate > HpShark::DirectConvolution::Policy::AutoMinimumBits ? 2 * estimate : estimate;
+    state->Goal = 2 * estimate >= bits ? bits : FeatureFinderCorrectionGoal(bits, prediction);
+    // The finder estimates a feature scale from 1/|Zcoeff * D|, which
+    // often behaves like 1/|D|^2. The seed itself can be much less
+    // accurate. If |Z| is about 2^-r and |D| about 2^s, one step is
+    // about 2^-(s+r) and the quadratic residual in parameter units is
+    // about 2^-(s+2r). Avoid spending the full feature scale on each
+    // early pass. A missing residual carries no such information.
+    // At intermediate widths the first-pass training floor prevents
+    // shrinking the arithmetic. Keep the larger goal there for a reusable
+    // bivariate fit. On short operands a smaller goal can unlock the
+    // first return and the planner can still buy the full triangle.
+    // This is only a starting bid. The correction, retry and independent
+    // guarded scan below never treat the search arithmetic as evidence.
+    const auto residual = candidate.residual2;
+    if ((state->Full > HpShark::DirectConvolution::Policy::AutoMinimumBits ||
+         state->Full <= FeatureFinderFitWorkspace::ShortBits) &&
+        estimate > 0 && std::isfinite(residual.getMantissa()) && residual.getMantissa() > 0) {
+        const auto slope = (estimate + 1) / 2;
+        const auto twiceGain = std::max<int64_t>(0, -int64_t(residual.getExp()));
+        state->Goal = std::min(state->Goal, FeatureFinderCorrectionGoal(bits, slope + twiceGain));
+    }
     if (std::filesystem::exists(FeatureFinderAdaptiveCheckpointFor(stats.Choice))) {
         auto saved = LoadFeatureFinderAdaptiveState(stats.Choice);
         if (!saved) {
@@ -292,9 +330,11 @@ public:
         // In validation the independent squared-norm test already failed.
         // If the two rounded tests disagree at the threshold, repeating
         // the same scan without changing c cannot resolve the ambiguity.
-        if (ReturnMapErrorBound::Less(size, unit))
+        if (ReturnMapErrorBound::Less(size, unit)) {
+            Applied.Set(0);
             return state.Pass == FeatureFinderAdaptivePass::Validation ? FeatureFinderCorrection::Retry
                                                                        : FeatureFinderCorrection::Check;
+        }
         if (!ordinary && !Accurate(unit))
             return FeatureFinderCorrection::Retry;
         if (data.iteration >= MaxFeatureFinderAdaptiveCorrections)
@@ -328,6 +368,12 @@ public:
         else
             ++stats.NewtonSteps;
 
+        // A failed independent scan made a Newton correction at full
+        // precision. Always scan its new coordinate again from zero.
+        // No curvature estimate is required, even for resumed scans.
+        if (state.Pass == FeatureFinderAdaptivePass::Validation)
+            return FeatureFinderCorrection::Check;
+
         // Local curvature is a forecast, never a convergence theorem.
         // Failure of the forecast just requests another full evaluation.
         const auto second = ReturnMapErrorBound::ScaleByPowerOfTwo(
@@ -335,14 +381,42 @@ public:
         const auto next = ReturnMapErrorBound::Add(Defect.Upper(), second);
         const int64_t useful =
             next.IsZero() ? bits : std::max(-next.BinaryExponent(), -size.BinaryExponent());
-        state.Goal = std::max(state.Goal, FeatureFinderCorrectionGoal(bits, useful));
-        // If the uncertainty is confined to the guard region, let the
-        // independent scan measure the residual. It will correct and
-        // repeat if needed. This forecast cannot publish a coordinate.
-        const auto close = ReturnMapErrorBound::ScaleByPowerOfTwo(unit, GMP_NUMB_BITS);
+        // The next step may be as small as 2^-useful. Its quadratic
+        // residual is on the scale |Q/D| * 2^(-2*useful). Reserving
+        // only "useful" bits here would cap progress at the guard width
+        // per pass even deep inside a basin of quadratic convergence.
+        // This affects scheduling only. Always charge the true applied
+        // correction and re-evaluate the candidate before publication.
+        const auto curvature = point.Q.Upper();
+        const auto predicted =
+            curvature.IsZero() ? int64_t(bits) : 2 * useful - (curvature.BinaryExponent() - slope);
+        state.Goal =
+            std::max(state.Goal, FeatureFinderCorrectionGoal(bits, std::max(useful, predicted)));
+        // When the applied step still costs more than a target unit,
+        // a small curvature term alone can send an unfinished solve
+        // through two scans. Keep using the available maps until the
+        // combined forecast fits. An ordinary recovery has no reusable
+        // maps and retains the guard-limb transition to the scan.
+        // Only the final proof or an independent scan can publish.
+        const auto close = ordinary ? ReturnMapErrorBound::ScaleByPowerOfTwo(unit, GMP_NUMB_BITS) : unit;
         return (ReturnMapErrorBound::Less(second, unit) && ReturnMapErrorBound::Less(next, close))
                    ? FeatureFinderCorrection::Check
                    : FeatureFinderCorrection::Continue;
+    }
+
+    bool
+    ProvesStoredResidual(const FeatureFinderAdaptiveState &state, const FeatureFinderAdaptiveMaps &maps)
+    {
+        // Applied is the old position minus the rounded stored position.
+        // A rejected proposal never reaches this check. Re-evaluate the
+        // linear residual for that dyadic step even when Halley was used.
+        int64_t floor{};
+        if (!FeatureFinderDerivativeMath::Divisor(state.Point.D, floor))
+            return false;
+        Math.Multiply(A, state.Point.D, Applied);
+        FeatureFinderDerivativeMath::Difference(B, state.Point.Z, A);
+        return maps.CoversCorrection(
+            static_cast<uint32_t>(state.Data.coordBits), Applied.Upper(), B.Upper(), floor);
     }
 
 private:
@@ -454,7 +528,7 @@ FeatureFinderAdaptive::RefineAdaptiveCandidate(FeatureSummary &feature) const
         state.Start(FeatureFinderAdaptivePass::Validation);
     }
 
-    FeatureFinderAdaptiveMaps maps(state.Full, data.period, m_Workers, stats);
+    FeatureFinderAdaptiveMaps maps(state.Full, data.period, m_Workers, m_GpuAvailable, stats);
     FeatureFinderCorrector corrector(state.Full);
     HpShark::RefinementWorkspace workspace;
     FeatureFinderPassWork work{};
@@ -462,6 +536,44 @@ FeatureFinderAdaptive::RefineAdaptiveCandidate(FeatureSummary &feature) const
     // A retry is still part of the same parameter evaluation. Track
     // restarts separately so a failed fit cannot inflate the baseline.
     auto lastParameter = std::numeric_limits<uint64_t>::max();
+    const auto publish = [&] {
+        if (!WithinFeatureSearchRadius(
+                data, data.centerReal.backend(), data.centerImag.backend(), state.Full))
+            return false;
+        state.Start(FeatureFinderAdaptivePass::Complete);
+        WriteFeatureFinderAdaptiveState(state, savePolicy);
+        if (FeatureRefinementCancelled())
+            return false;
+        feature.SetFound(data.centerReal,
+                         data.centerImag,
+                         data.period,
+                         feature.GetResidual2(),
+                         feature.GetIntrinsicRadius());
+        feature.SetAdaptive(stats);
+        Log::LogLine(__FILE__, __LINE__)
+            << "Adaptive Newton accepted period " << data.period
+            << (stats.BoundedValidation ? " by bounded validation, " : " after a guarded scan, ")
+            << state.Full << " guarded bits, " << stats.CpuSteps - stats.MtSteps << " CPU ST / "
+            << stats.MtSteps << " CPU MT / " << stats.DirectSteps << " Direct / " << stats.NttSteps
+            << " NTT including " << stats.ValidationSteps << " validation steps, " << stats.Skipped
+            << " skipped in " << stats.Jumps << " jumps (" << stats.PolynomialJumps << " polynomial, "
+            << stats.InterpolationJumps << " interpolation, " << stats.ShiftedJumps << " shifted), "
+            << stats.ReplayedSteps << " replayed, fitting " << stats.FitNanoseconds / 1.e6 << " ms.";
+        if (Platform::EnvironmentVariable("FS_NEWTON_STUDY"))
+            Log::LogLine(__FILE__, __LINE__)
+                << "Adaptive Newton preparation: " << stats.TrainingSteps << " training steps ("
+                << stats.TrainingProducts << " CPU products), " << stats.SharedCoefficientRows
+                << " reused coefficient rows, " << stats.SharedFits << " shared fits, "
+                << stats.PromotedFits << " promoted, " << stats.DegreeUpgrades << " degree upgrades, "
+                << stats.DeferredFits << " deferred, peak fit threads=" << stats.MaxFitThreads << ", "
+                << stats.CpuFitPieces << " CPU / " << stats.DeviceFitPieces << " CUDA pieces ("
+                << stats.DeviceFitRows << " CUDA rows), " << stats.JoinProducts << " CPU join products, "
+                << stats.DeviceFitJoins << " CUDA joins in " << stats.DeviceFitRounds << " rounds, "
+                << stats.FitFallbacks << " fit fallbacks, expanded " << stats.ExpandedInteriors << " of "
+                << stats.DeferredInteriors << " deferred interiors, " << stats.TableDivisions
+                << " table divisions, " << stats.DeferredTables << " tables deferred.";
+        return true;
+    };
     while (!FeatureRefinementCancelled()) {
         const bool check = state.Pass == FeatureFinderAdaptivePass::Validation;
         const bool plain = check || state.Pass == FeatureFinderAdaptivePass::Ordinary;
@@ -484,33 +596,8 @@ FeatureFinderAdaptive::RefineAdaptiveCandidate(FeatureSummary &feature) const
         }
         if (pass == FeatureFinderPassResult::Rejected || FeatureRefinementCancelled())
             return false;
-        if (check && small) {
-            if (!WithinFeatureSearchRadius(
-                    data, data.centerReal.backend(), data.centerImag.backend(), state.Full))
-                return false;
-            state.Start(FeatureFinderAdaptivePass::Complete);
-            WriteFeatureFinderAdaptiveState(state, savePolicy);
-            if (FeatureRefinementCancelled())
-                return false;
-            feature.SetFound(data.centerReal,
-                             data.centerImag,
-                             data.period,
-                             feature.GetResidual2(),
-                             feature.GetIntrinsicRadius());
-            feature.SetAdaptive(stats);
-            Log::LogLine(__FILE__, __LINE__)
-                << "Adaptive Newton accepted period " << data.period << " after a guarded scan at "
-                << state.Full << " bits, " << stats.CpuSteps - stats.MtSteps << " CPU ST / "
-                << stats.MtSteps << " CPU MT / " << stats.DirectSteps << " Direct / " << stats.NttSteps
-                << " NTT including " << stats.ValidationSteps << " validation steps, " << stats.Skipped
-                << " skipped in " << stats.Jumps << " jumps, " << stats.TrainingSteps
-                << " training steps (" << stats.TrainingProducts << " products), " << stats.ReplayedSteps
-                << " replayed, " << stats.ShiftedJumps << " shifted jumps, " << stats.SharedFits
-                << " shared fits, " << stats.PromotedFits << " promoted, " << stats.DegreeUpgrades
-                << " degree upgrades, " << stats.DeferredFits
-                << " deferred, peak fit threads=" << stats.MaxFitThreads << ".";
-            return true;
-        }
+        if (check && small)
+            return publish();
         if (completedFile)
             return false;
 
@@ -565,6 +652,16 @@ FeatureFinderAdaptive::RefineAdaptiveCandidate(FeatureSummary &feature) const
                 << " with an earlier parameter";
         work.Accepted.Commit(stats);
         work = {};
+        // A continuous pass may discharge the final check *at the
+        // stored coordinate*. Resumes, failed bounds and ordinary
+        // retries still take the independent full-width scan.
+        if (decision == FeatureFinderCorrection::Check &&
+            (state.Pass == FeatureFinderAdaptivePass::Mapped ||
+             state.Pass == FeatureFinderAdaptivePass::Rebuilt) &&
+            corrector.ProvesStoredResidual(state, maps)) {
+            stats.BoundedValidation = true;
+            return publish();
+        }
         // No speculative endpoint or derivative can feed the final scan.
         // A correction made during that scan requires another scan at the
         // newly stored coordinate, including all its proper divisors.

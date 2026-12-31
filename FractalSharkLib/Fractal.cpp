@@ -3973,11 +3973,17 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
         if (const auto &nr = facts.LastAdaptiveFeatureFinder) {
             section += std::format(
                 "Last Newton result = Adaptive, period {}, "
-                "guarded numerical check, {}-bit target\r\n"
+                "{}, {}-bit target\r\n"
                 "Newton / Halley corrections = {} / {}, {} main and {} validation passes\r\n"
                 "Newton selection = {}, {}\r\n"
                 "Newton work = {} CPU ST / {} CPU MT / {} Direct / {} NTT ({} validation, {} replayed), "
-                "{} training steps, {} training products, {} envelope steps\r\n"
+                "{} training steps, {} CPU training products, {} envelope steps\r\n"
+                "Newton preparation = {:.3f} ms, {} fresh / {} reused base rows, {} CPU / {} CUDA "
+                "pieces ({} CUDA rows), {} fallbacks\r\n"
+                "Newton scalar preparation = {:.3f} ms, {} anchors, {} coefficient rows reused\r\n"
+                "Newton joins = {} CUDA pairs in {} rounds, {} CPU products in {:.3f} ms\r\n"
+                "Newton interpolation = {} divisions, {} terms evaluated, {} tables deferred\r\n"
+                "Newton deferred interiors = {} recorded, {} expanded for larger maps\r\n"
                 "Newton fits = {} shared, {} promoted, {} degree upgrades, {} deferred, "
                 "{} peak threads\r\n"
                 "Newton skips = {} in {} blocks ({} polynomial, {} interpolated, "
@@ -3985,6 +3991,8 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                 "Newton precision = {}-{} bits, {} changes, {} restores, {} fresh passes, "
                 "{} rejected jumps, {} proper divisor checks, {} map bytes\r\n",
                 nr->Period,
+                nr->BoundedValidation ? "bounded residual and earlier returns"
+                                      : "guarded numerical check",
                 nr->GoalBits,
                 nr->NewtonSteps,
                 nr->HalleySteps,
@@ -4001,6 +4009,25 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                 nr->TrainingSteps,
                 nr->TrainingProducts,
                 nr->EnvelopeSteps,
+                nr->FitNanoseconds / 1.e6,
+                nr->ScalarRows,
+                nr->SharedScalarRows,
+                nr->CpuFitPieces,
+                nr->DeviceFitPieces,
+                nr->DeviceFitRows,
+                nr->FitFallbacks,
+                nr->ScalarNanoseconds / 1.e6,
+                nr->FitAnchors,
+                nr->SharedCoefficientRows,
+                nr->DeviceFitJoins,
+                nr->DeviceFitRounds,
+                nr->JoinProducts,
+                nr->JoinNanoseconds / 1.e6,
+                nr->TableDivisions,
+                nr->TableTerms,
+                nr->DeferredTables,
+                nr->DeferredInteriors,
+                nr->ExpandedInteriors,
                 nr->SharedFits,
                 nr->PromotedFits,
                 nr->DegreeUpgrades,

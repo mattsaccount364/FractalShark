@@ -9,6 +9,7 @@
 #include "HDRFloat.h"
 #include "MpirComplex.h"
 
+#include <atomic>
 #include <cstdint>
 
 // Multi-threaded MPIR orbit: z=z^2+c for `period` iterations with dzdc and d2.
@@ -59,7 +60,20 @@ uint64_t EvaluateCriticalOrbitAndDerivsST(const mpf_complex &cCoord,
                                           void (*onProgress)(uint64_t, void *),
                                           void *progressContext);
 
+// An acceptance scan at full guarded precision needs the ordinary Z and
+// first derivative words, including at a checkpoint or divisor boundary.
+uint64_t EvaluateFeatureFinderValidationST(const mpf_complex &parameter,
+                                           uint64_t end,
+                                           mpf_complex &z,
+                                           mpf_complex &slope,
+                                           mp_bitcnt_t bits,
+                                           uint64_t start,
+                                           void (*onProgress)(uint64_t, void *),
+                                           void *context);
+
 // Adaptive consumes one leading-word record after each committed update.
+// An optional ST publisher makes completed prefixes immutable for a
+// concurrent observer. The returned endpoint includes the unpublished tail.
 // The ordinary entry points instantiate the loops with observation removed.
 uint64_t EvaluateObservedFeatureFinderOrbit(Platform::TaskWorkers &team,
                                             bool parallel,
@@ -72,6 +86,7 @@ uint64_t EvaluateObservedFeatureFinderOrbit(Platform::TaskWorkers &team,
                                             mp_bitcnt_t slopeBits,
                                             mp_bitcnt_t coordBits,
                                             uint64_t start,
-                                            HpShark::FeatureFinderWindow window);
+                                            HpShark::FeatureFinderWindow window,
+                                            std::atomic<uint32_t> *published);
 
 } // namespace FractalShark

@@ -14,9 +14,28 @@ The low tail is finite but can be arbitrarily long. -/
 namespace FractalSharkProofs.ReferenceOrbit.AdaptiveReference.DeviceFit
 noncomputable section
 
-abbrev radix : ℤ := 16777216
-abbrev half : ℤ := 8388608
+/-- The common carry primitive has three concrete layouts. Keep the radix,
+width and column budget coupled, so a derivative grid cannot be justified
+by a bound for the smaller reference triangle. The extra pair of real
+products in the derivative budget also covers the unit source term. -/
+class inductive Layout where
+  | orbit
+  | derivative
+  | entrance
+
 abbrev limit : ℤ := 9223372036854775808
+-- No global instance is correct. The two consumers instantiate these
+-- same definitions at different concrete layouts in their own sections.
+set_option linter.concreteInstances false
+variable [cfg : Layout]
+
+abbrev radix : ℤ := match cfg with | .orbit => 16777216 | .derivative | .entrance => 4194304
+abbrev half : ℤ := match cfg with | .orbit => 8388608 | .derivative | .entrance => 2097152
+abbrev digitBits : ℤ := match cfg with | .orbit => 24 | .derivative | .entrance => 22
+abbrev capacityDigits : ℕ := match cfg with | .orbit => 240 | .derivative => 559 | .entrance => 1676
+abbrev productBudget : ℕ := match cfg with | .orbit => 10 | .derivative => 42 | .entrance => 14
+
+theorem radix_pos : 0 < radix := by cases cfg <;> decide
 
 def lo (x : ℤ) := x % radix
 def mid (x : ℤ) := (x / radix) % radix
@@ -27,9 +46,9 @@ def fold (c : ℕ → ℤ) (i : ℕ) :=
 
 def center (x : ℤ) := (x+half)%radix-half
 
-/-- A signed column uses at most ten real products per position.
+/-- Each real column respects its layout's product and length limits.
 This bound also applies to every partial sum, regardless of signs. -/
-theorem column_limit {k : ℕ} (h : k ≤ 10*240) (x y : ℕ → ℤ)
+theorem column_limit {k : ℕ} (h : k ≤ productBudget*capacityDigits) (x y : ℕ → ℤ)
     (hx : ∀ i < k, |x i| ≤ 3*radix) (hy : ∀ i < k, |y i| ≤ 3*radix) :
     |∑ i ∈ Finset.range k, x i*y i| < limit := by
   refine (Finset.abs_sum_le_sum_abs _ _).trans_lt ?_
@@ -38,11 +57,10 @@ theorem column_limit {k : ℕ} (h : k ≤ 10*240) (x y : ℕ → ℤ)
     refine Finset.sum_le_sum fun i hmem => ?_
     have less := Finset.mem_range.mp hmem
     rw [abs_mul]
-    exact mul_le_mul (hx i less) (hy i less) (abs_nonneg _) (by decide)
+    exact mul_le_mul (hx i less) (hy i less) (abs_nonneg _) (by cases cfg <;> decide)
   apply b.trans_lt
   simp only [Finset.sum_const, Finset.card_range, nsmul_eq_mul]
-  unfold limit radix
-  omega
+  cases cfg <;> norm_num [limit,radix,productBudget,capacityDigits] at h ⊢ <;> omega
 
 theorem fold_bound {c : ℕ → ℤ} (safe : ∀ i, |c i| < limit) (j : ℕ) :
     |fold c j| < 3*radix := by
@@ -50,8 +68,7 @@ theorem fold_bound {c : ℕ → ℤ} (safe : ∀ i, |c i| < limit) (j : ℕ) :
   unfold fold lo mid hi
   unfold limit at bound
   rw [abs_lt]
-  unfold radix
-  omega
+  cases cfg <;> norm_num [radix] <;> omega
 
 def words (c : ℕ → ℤ) : ℕ → ℤ
   | 0 => 0
@@ -68,13 +85,13 @@ the two guard residues are lost. Negative columns use floor division. -/
 theorem fold_identity (c : ℕ → ℤ) (n : ℕ) :
     words c (n+2) = lowLoss c + radix^2*words (fold c) n + radix^(n+2)*highPart c n := by
   have split (x : ℤ) : x = lo x + radix * (mid x + radix * hi x) := by
-    unfold lo mid hi radix
-    omega
+    unfold lo mid hi
+    cases cfg <;> norm_num [radix,half] <;> omega
   induction n with
   | zero =>
     simp only [words,lowLoss,highPart,pow_zero,pow_one,zero_add]
-    unfold lo mid hi radix
-    omega
+    unfold lo mid hi
+    cases cfg <;> norm_num [radix,half] <;> omega
   | succ n ih =>
     rw [show n.succ+2=n+2+1 by omega, words, ih, words_step (fold c) n]
     simp only [highPart,fold,pow_succ]
@@ -89,8 +106,8 @@ theorem encoded (c : ℕ → ℤ) (n : ℕ) :
         radix^2 * (represented c n + radix^(n+1)*k) := by
   refine ⟨highPart c (n+1) + (fold c n + half)/radix, ?_⟩
   have eq : fold c n = center (fold c n) + radix*((fold c n+half)/radix) := by
-    unfold center half radix
-    omega
+    unfold center half
+    cases cfg <;> norm_num [radix,half] <;> omega
   rw [fold_identity, words_step (fold c) n]
   unfold represented
   conv => lhs; rw [eq]
@@ -98,29 +115,27 @@ theorem encoded (c : ℕ → ℤ) (n : ℕ) :
 
 theorem represented_small {c : ℕ → ℤ} (safe : ∀ i, |c i| < limit) (n : ℕ) :
     5 * |represented c n| ≤ 3 * radix^(n+1) := by
-  have pos : 0 < radix^n := pow_pos (by decide) _
+  have pos : 0 < radix^n := pow_pos radix_pos _
   have body (k : ℕ) : |words (fold c) k| ≤ 4*radix^k := by
     induction k with
     | zero => simp [words]
     | succ k ih =>
       have step := abs_lt.mp (fold_bound safe k)
-      have upper := mul_le_mul_of_nonneg_left step.2.le (pow_pos (show 0 < radix by decide) k).le
-      have lower := mul_le_mul_of_nonneg_left step.1.le (pow_pos (show 0 < radix by decide) k).le
+      have upper := mul_le_mul_of_nonneg_left step.2.le (pow_pos radix_pos k).le
+      have lower := mul_le_mul_of_nonneg_left step.1.le (pow_pos radix_pos k).le
       rw [words,pow_succ,abs_le]
       have old := abs_le.mp ih
-      unfold radix at *
-      omega
+      cases cfg <;> simp only [radix] at old upper lower ⊢ <;> omega
   have signed : -half ≤ center (fold c n) ∧ center (fold c n) ≤ half := by
-    unfold center half radix
-    omega
+    unfold center half
+    cases cfg <;> norm_num [radix,half] <;> omega
   have bottom := abs_le.mp (body n)
   have upper := mul_le_mul_of_nonneg_left signed.2 pos.le
   have lower := mul_le_mul_of_nonneg_left signed.1 pos.le
   rw [represented, pow_succ]
   rw [show (5:ℤ)*|words (fold c) n + radix^n * center (fold c n)| =
       |5*(words (fold c) n + radix^n * center (fold c n))| by rw [abs_mul]; norm_num,abs_le]
-  unfold half radix at *
-  omega
+  cases cfg <;> simp only [half,radix] at * <;> omega
 
 /-- The discarded columns are ordered from power -3 down. Scaling
 by B² puts their sum in the units of the second guard column. -/
@@ -131,13 +146,13 @@ def tail : List ℤ → ℝ
 theorem tail_small (xs : List ℤ) (safe : ∀ x ∈ xs, |x| < limit) :
     |tail xs| < (radix : ℝ)^2 := by
   induction xs with
-  | nil => norm_num [tail,radix]
+  | nil => cases cfg <;> norm_num [tail,radix]
   | cons x xs ih =>
     have hx : |(x : ℝ)| < (limit : ℝ) := by exact_mod_cast safe x (by simp)
     have hs := ih (fun i hi => safe i (List.mem_cons_of_mem _ hi))
     rw [tail,abs_lt]
-    norm_num [limit,radix] at hx hs ⊢
-    constructor <;> linarith only [abs_lt.mp hx,abs_lt.mp hs]
+    cases cfg <;> norm_num [limit,radix] at hx hs ⊢ <;>
+      constructor <;> linarith only [abs_lt.mp hx,abs_lt.mp hs]
 
 /-- The exact signed component in output units consists of integer
 high columns, a window starting at exponent -2, and the discarded
@@ -159,11 +174,10 @@ theorem Window.error {x : ℝ} (w : Window x) :
   let width : ℝ := B^(w.n+1)
   have source : |x| ≤ width/4 := w.fits
   have minWidth : 100 ≤ width := by
-    have h : (1:ℝ) ≤ B^w.n := one_le_pow₀ (by norm_num [B,radix])
+    have h : (1:ℝ) ≤ B^w.n := one_le_pow₀ (by cases cfg <;> norm_num [B,radix])
     dsimp [width]
     rw [pow_succ]
-    norm_num [B,radix] at h ⊢
-    linarith
+    cases cfg <;> norm_num [B,radix] at h ⊢ <;> linarith
   have encodedBound : 5*|(represented w.c w.n : ℝ)| ≤ 3*width := by
     dsimp [width,B]
     exact_mod_cast represented_small w.safe w.n
@@ -173,8 +187,8 @@ theorem Window.error {x : ℝ} (w : Window x) :
     dsimp [B,width]
     exact_mod_cast eq
   have lossZ : 0 ≤ lowLoss w.c ∧ lowLoss w.c < 2*radix^2 := by
-    unfold lowLoss lo mid radix
-    omega
+    unfold lowLoss lo mid
+    cases cfg <;> norm_num [radix,half] <;> omega
   have loss : 0 ≤ (lowLoss w.c : ℝ) ∧ (lowLoss w.c : ℝ) < 2*B^2 := by
     dsimp [B]
     exact_mod_cast lossZ
@@ -185,9 +199,9 @@ theorem Window.error {x : ℝ} (w : Window x) :
     change |((lowLoss w.c : ℝ) + B^2*((represented w.c w.n : ℝ)+width*(k:ℝ))+
       tail w.lower)/B^2 + width*w.upper - _ - _| ≤ _
     rw [abs_le]
-    norm_num [B,radix] at loss low ⊢
     have pos : 0 ≤ (lowLoss w.c : ℝ) := by exact_mod_cast lossZ.1
-    constructor <;> linarith only [pos,loss.2,abs_lt.mp low]
+    cases cfg <;> norm_num [B,radix] at loss low ⊢ <;>
+      constructor <;> linarith only [pos,loss.2,abs_lt.mp low]
   have zero : k+w.upper = 0 := by
     by_contra bad
     have large : (1:ℝ) ≤ |((k+w.upper : ℤ) : ℝ)| := by
@@ -206,22 +220,22 @@ theorem Window.error {x : ℝ} (w : Window x) :
 /-- ChooseFitGrid uses upward division for either sign, including
 negative bit positions where C++ division truncates toward zero. -/
 def top (e : ℤ) : ℤ :=
-  if 0 < e+3 then (e+3+23)/24 else -((-(e+3))/24)
+  if 0 < e+3 then (e+3+digitBits-1)/digitBits else -((-(e+3))/digitBits)
 
-theorem top_range (e : ℤ) : e+3 ≤ 24*top e ∧ 24*top e < e+27 := by
+theorem top_range (e : ℤ) : e+3 ≤ digitBits*top e ∧ digitBits*top e < e+3+digitBits := by
   unfold top
-  split <;> omega
+  cases cfg <;> simp only [digitBits] <;> split <;> omega
 
 /-- A binary exponent e bounds a nonzero magnitude by 2^(e+1).
-The chosen 24-bit scale leaves the factor of four required to
+The chosen digit scale leaves the factor of four required to
 disambiguate the signed leading digit in Window.error. -/
 theorem grid_fits (e : ℤ) (n : ℕ) {x : ℝ} (upper : |x| ≤ (2:ℝ)^(e+1)) :
-    |x / (2:ℝ)^(24*(top e-(n:ℤ)))| ≤ (radix:ℝ)^n / 4 := by
+    |x / (2:ℝ)^(digitBits*(top e-(n:ℤ)))| ≤ (radix:ℝ)^n / 4 := by
   have topBound := (top_range e).1
-  have pos : 0 < (2:ℝ)^(24*(top e-(n:ℤ))) := by positivity
-  have b : (radix:ℝ)^n = (2:ℝ)^(24*(n:ℤ)) := by
+  have pos : 0 < (2:ℝ)^(digitBits*(top e-(n:ℤ))) := by positivity
+  have b : (radix:ℝ)^n = (2:ℝ)^(digitBits*(n:ℤ)) := by
     rw [zpow_mul, zpow_natCast]
-    norm_num [radix]
+    cases cfg <;> norm_num [radix,digitBits]
   rw [abs_div,abs_of_pos pos,b,div_le_div_iff₀ pos (by norm_num : (0:ℝ)<4)]
   calc
     _ ≤ (2:ℝ)^(e+1)*4 := mul_le_mul_of_nonneg_right upper (by norm_num)
@@ -229,9 +243,10 @@ theorem grid_fits (e : ℤ) (n : ℕ) {x : ℝ} (upper : |x| ≤ (2:ℝ)^(e+1)) 
       rw [show (4:ℝ) = (2:ℝ)^(2:ℤ) by norm_num,← zpow_add₀ (by norm_num : (2:ℝ) ≠ 0)]
       congr 1
       omega
-    _ ≤ (2:ℝ)^(24*top e) := zpow_le_zpow_right₀ (by norm_num) topBound
-    _ = _ := by rw [← zpow_add₀ (by norm_num : (2:ℝ) ≠ 0)]; congr 1; omega
+    _ ≤ (2:ℝ)^(digitBits*top e) := zpow_le_zpow_right₀ (by norm_num) topBound
+    _ = _ := by rw [← zpow_add₀ (by norm_num : (2:ℝ) ≠ 0)]; congr 1; ring
 
+omit [Layout] in
 /-- A tile contains two overlapping guards followed by 30 result lanes.
 The shuffle distances from each writer stay within its warp and address
 exactly the two preceding columns, including across a tile boundary. -/
@@ -242,6 +257,7 @@ theorem tile (k : ℕ) :
   dsimp
   omega
 
+omit [Layout] in
 /-- The read and write banks are disjoint within each row. The next
 block barrier publishes this write bank as the new read bank. -/
 theorem bank (j : ℕ) : j%2 ≠ (j+1)%2 ∧ (j+2)%2 = j%2 := by omega

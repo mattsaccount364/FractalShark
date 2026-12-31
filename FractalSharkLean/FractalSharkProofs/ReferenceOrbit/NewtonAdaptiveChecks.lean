@@ -2,6 +2,14 @@ module
 
 import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveSolver
 import FractalSharkProofs.ReferenceOrbit.NewtonAdaptivePrecision
+import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveMajorant
+import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveHostFit
+import FractalSharkProofs.ReferenceOrbit.NewtonAdaptivePieces
+import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveReplay
+import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveFitExecution
+import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveReduction
+import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveValidation
+import FractalSharkProofs.ReferenceOrbit.NewtonAdaptiveRounds
 import Mathlib.Tactic.NormNum
 
 namespace FractalSharkProofs.ReferenceOrbit
@@ -53,7 +61,27 @@ example {g e : ℝ} (gain : 0 ≤ g ∧ g ≤ (2:ℝ)^(200:ℤ))
     g*e ≤ (2:ℝ)^(-(100:ℤ)-14) :=
   NewtonAdaptivePrecision.sufficient_width gain.2 gain.1 noise (by decide)
 
--- Operation counts from the native regression scenarios. These check
+-- Counts with no independent scan. The two View 5 candidates have
+-- distinct periods. In the first all of the work remains ordinary.
+-- The View 28 click likewise differs from the controlled center.
+example : 48135 = 3 * 16045 ∧ 165455 + 10 * 16045 = 3 * 108635 ∧
+    16045 + 279 * 16045 = 5 * 898520 ∧ 16045 + 335 * 16045 = 3 * 1797040 ∧
+    276289 + 349288 + 2088079 = 6 * 452276 ∧
+    237 + 2435 + 13141 + 19639 = 35452 := by decide
+
+-- Example prices in limb pairs. A mixed degree-four fit through 1058
+-- can keep its 12-limb grid for the suffix to 1901 even if the new
+-- request proposed only ten limbs. There are 843 extra rows, and
+-- extra composition and transfer work must fit the resulting credit.
+example (extra : ℕ) : 29548800 + extra < 36958464 ↔ extra < 7409664 := by
+  have first : GridCharges 12 108 1058 16438464 16438464 0 :=
+    .first (r := 108) (by decide)
+  have extend : GridCharges 12 108 1901 29548800 36958464 7409664 :=
+    .extend (v := 10) (r := 108) first (by decide) (by decide) (by decide)
+      (by decide) (by unfold fitsWork; decide)
+  exact extend.break_even (by decide) extra
+
+-- Guarded schedules from the native regression scenarios. These check
 -- the arithmetic of the schedules, not the machine's complex values.
 example : 1684725 + 4604915 = 7 * 898520 ∧
     16044 * (trainProducts false 2 + trainProducts false 3 + trainProducts false 5)
@@ -76,7 +104,7 @@ example : 33034 * trainProducts false 4 = 1255292 ∧
     1255292 < 1583114 ∧
     1093836 + 216394 + 2*249429 = 4 * 452272 ∧
     1702393 + 1463539 = 7 * 452276 := by decide
-example : [1,2,3,4,5].map (NewtonAdaptivePrecision.coefficientBits 5184) =
+example : [1,2,3,4,5].map (fun i => NewtonAdaptivePrecision.coefficientBits 5184 5 i) =
     [4352,3520,2688,1856,1024] := by decide
 -- A length-138753 upgrade cannot pay for itself even if an entire
 -- 452272-step traversal were still available at seven products per row.
@@ -92,6 +120,135 @@ example : 4870 + 49767 + 16267 = 2 * 35452 ∧
 example : Levels 16384 [8861,1058] :=
   .cons (low := 8192) (by decide) (by decide) (by decide)
     (.cons (low := 1024) (by decide) (by decide) (by decide) (.nil _))
+
+-- The 52,859-step fit in the saved period-452276 case used 64 anchors
+-- and the 1661-step fit could use the scalar tape without more squares.
+example : 52794 + 64 = 52859 - 1 ∧ 1661 - 1 ≤ 52859 - 1 ∧
+    325574 + 847732 + 2444902 = 8 * 452276 := by decide
+
+-- A degree-seven mixed fit has 35 nonconstant monomials. The View 28
+-- controlled probe skips more steps than the single mixed fit and
+-- its joins require complex products. The units have different costs.
+example : NewtonAdaptive.Device.start 7 + 7 + 1 = 35 ∧
+    16044 * trainProducts false 7 + 255 * joinProducts false 7 < 279 * 16045 := by decide
+example : [1,2,3,4,5,6,7].map (fun i => NewtonAdaptivePrecision.coefficientBits 512 7 i) =
+    [512,512,512,512,512,512,512] := by decide
+
+#print axioms NewtonAdaptive.Device.budget
+#print axioms NewtonAdaptive.Device.entrance_budget
+#print axioms NewtonAdaptive.Device.shape_budget
+#print axioms NewtonAdaptive.Reduction.read_column
+#print axioms NewtonAdaptive.Reduction.copied_exact
+#print axioms NewtonAdaptive.Reduction.horner_column
+#print axioms NewtonAdaptive.Reduction.selected
+#print axioms NewtonAdaptive.Reduction.dot_paid
+#print axioms NewtonAdaptive.Reduction.plan_diagonal
+#print axioms NewtonAdaptive.Reduction.stage
+#print axioms NewtonAdaptive.Reduction.reduction
+#print axioms NewtonAdaptive.Reduction.owner
+#print axioms NewtonAdaptive.Reduction.commute
+#print axioms NewtonAdaptive.Reduction.phase
+#print axioms NewtonAdaptive.Reduction.uniform
+#print axioms NewtonAdaptive.Reduction.gather_eq
+#print axioms NewtonAdaptive.Reduction.protected_join
+#print axioms NewtonAdaptive.Reduction.diagonal
+#print axioms NewtonAdaptive.Reduction.roll_sum
+#print axioms NewtonAdaptive.Reduction.useful_merge
+#print axioms NewtonAdaptive.Device.triangle
+#print axioms NewtonAdaptive.Device.representative_exact
+#print axioms NewtonAdaptive.Device.impulse_value
+#print axioms NewtonAdaptive.Device.impulse_column
+#print axioms NewtonAdaptive.Device.unit_exact
+#print axioms NewtonAdaptive.Device.accumulate_exact
+#print axioms NewtonAdaptive.Device.row
+#print axioms NewtonAdaptive.Device.quotient
+#print axioms NewtonAdaptive.Device.writer
+#print axioms NewtonAdaptive.Device.disjoint
+#print axioms NewtonAdaptive.Device.normalize
+#print axioms NewtonAdaptive.Device.sign_magnitude
+#print axioms NewtonAdaptive.Device.unpack_folds
+#print axioms NewtonAdaptive.Device.unpack_error
+
+#print axioms NewtonAdaptive.Majorant.Paid.cell
+#print axioms NewtonAdaptive.Majorant.Paid.mul
+#print axioms NewtonAdaptive.Majorant.folding
+#print axioms NewtonAdaptive.Majorant.square_error
+#print axioms NewtonAdaptive.Majorant.row_paid
+#print axioms NewtonAdaptive.Majorant.slots
+#print axioms NewtonAdaptive.HostFit.plus
+#print axioms NewtonAdaptive.HostFit.minus
+#print axioms NewtonAdaptive.HostFit.times
+#print axioms NewtonAdaptive.HostFit.grid
+#print axioms NewtonAdaptive.HostFit.gauss
+#print axioms NewtonAdaptive.HostFit.square
+#print axioms NewtonAdaptive.HostFit.complex_sum
+#print axioms NewtonAdaptive.HostFit.bilinear
+#print axioms NewtonAdaptive.HostFit.leading
+#print axioms NewtonAdaptive.HostFit.Fold.price
+#print axioms NewtonAdaptive.HostFit.term_count
+#print axioms NewtonAdaptive.HostFit.diagonal
+#print axioms NewtonAdaptive.HostFit.absolute
+#print axioms NewtonAdaptive.HostFit.terms_le
+#print axioms NewtonAdaptive.HostFit.host_row
+
+#print axioms NewtonAdaptivePieces.Model.join
+#print axioms NewtonAdaptivePieces.Pieces.model
+#print axioms NewtonAdaptivePieces.regroup
+#print axioms NewtonAdaptivePieces.same_train
+#print axioms NewtonAdaptivePieces.trained
+#print axioms NewtonAdaptivePieces.entrance
+
+#print axioms NewtonAdaptiveReplay.anchor
+#print axioms NewtonAdaptiveReplay.replay
+#print axioms NewtonAdaptiveReplay.floor_safe
+#print axioms NewtonAdaptiveReplay.tape
+#print axioms NewtonAdaptiveReplay.split
+#print axioms NewtonAdaptiveReplay.Journal.envelope
+#print axioms NewtonAdaptiveReplay.Journal.domain
+#print axioms NewtonAdaptiveReplay.forecast
+#print axioms NewtonAdaptiveReplay.first_bid
+#print axioms NewtonAdaptiveReplay.firstGoal_bounds
+#print axioms NewtonAdaptiveReplay.training_floor
+#print axioms NewtonAdaptiveReplay.training_bounds
+#print axioms NewtonAdaptiveReplay.half_slope
+#print axioms NewtonAdaptiveReplay.constant_screen
+#print axioms NewtonAdaptiveReplay.outside_half
+#print axioms NewtonAdaptiveReplay.node_factor
+#print axioms NewtonAdaptiveReplay.table_screen
+#print axioms NewtonAdaptiveReplay.value_factor
+#print axioms NewtonAdaptiveReplay.value_screen
+-- View 12 after LA search. The same requested root width is kept
+-- for the independent full scan, regardless of the first bid.
+example : NewtonAdaptiveReplay.trainingGoal 43776 43587 43331 (some (-1353)) = 23083 := by decide
+example : NewtonAdaptiveReplay.trainingGoal 43776 43587 43331 none = 43587 := by decide
+example : NewtonAdaptiveReplay.trainingGoal 5184 5010 4754 (some (-88)) = 5010 := by decide
+#print axioms NewtonAdaptiveReplay.capped
+#print axioms NewtonAdaptiveReplay.no_underbid
+#print axioms NewtonAdaptiveReplay.transform_drop
+#print axioms NewtonAdaptive.FitExecution.start
+#print axioms NewtonAdaptive.FitExecution.advance
+#print axioms NewtonAdaptive.FitExecution.piece
+#print axioms NewtonAdaptive.FitExecution.Stages.valid
+#print axioms NewtonAdaptive.FitExecution.horner_join
+#print axioms NewtonAdaptive.FitExecution.translated
+
+#print axioms NewtonAdaptiveWork.Families.total
+#print axioms NewtonAdaptiveWork.measured_break_even
+#print axioms NewtonAdaptiveWork.bounded_break_even
+#print axioms NewtonAdaptiveWork.capacity_mono
+#print axioms NewtonAdaptiveWork.slot_price
+#print axioms NewtonAdaptiveWork.Packed.before
+#print axioms NewtonAdaptiveWork.Packed.total
+#print axioms NewtonAdaptiveWork.deferred_summary
+#print axioms NewtonAdaptiveWork.Packed.replay
+#print axioms NewtonAdaptiveWork.distinct_slots
+#print axioms NewtonAdaptiveWork.join_prices
+#print axioms NewtonAdaptiveWork.Partition.work
+#print axioms NewtonAdaptiveWork.Partition.linear
+#print axioms NewtonAdaptiveWork.anchor_saving
+#print axioms NewtonAdaptiveWork.two_pass
+#print axioms NewtonAdaptiveWork.parallel_budget
+#print axioms NewtonAdaptiveWork.translated_budget
 
 #print axioms NewtonAdaptiveTransport.Radii.refl
 #print axioms NewtonAdaptiveTransport.Radii.Holds.widen
@@ -176,6 +333,14 @@ example : Levels 16384 [8861,1058] :=
 #print axioms NewtonAdaptivePrecision.Stretch.input
 #print axioms NewtonAdaptivePrecision.Stretch.attach
 #print axioms NewtonAdaptivePrecision.sufficient_width
+#print axioms NewtonAdaptiveRounds.HostProduct.price
+#print axioms NewtonAdaptiveRounds.HostAxis.price
+#print axioms NewtonAdaptiveRounds.host_slope
+#print axioms NewtonAdaptiveRounds.host_scale
+#print axioms NewtonAdaptiveRounds.slope_bill
+#print axioms NewtonAdaptiveRounds.host_charge
+#print axioms NewtonAdaptiveRounds.of_product
+#print axioms NewtonAdaptiveRounds.SlopeRow.charged
 #print axioms NewtonAdaptivePrecision.continuation
 #print axioms NewtonAdaptivePrecision.rates
 #print axioms NewtonAdaptivePrecision.split_rates
@@ -226,6 +391,7 @@ example : Levels 16384 [8861,1058] :=
 #print axioms NewtonAdaptiveWork.Fits.limit
 #print axioms NewtonAdaptiveWork.Levels.training
 #print axioms NewtonAdaptiveWork.Fits.promoted_limit
+#print axioms NewtonAdaptiveWork.Fits.promoted
 #print axioms NewtonAdaptiveWork.Levels.promoted_training
 
 #print axioms NewtonAdaptiveSolver.top_ok
@@ -233,5 +399,64 @@ example : Levels 16384 [8861,1058] :=
 #print axioms NewtonAdaptiveSolver.update
 #print axioms NewtonAdaptiveSolver.Run.contract
 #print axioms NewtonAdaptiveSolver.end_to_end
+
+#print axioms NewtonAdaptiveValidation.Budget.positive
+#print axioms NewtonAdaptiveValidation.Response.shift
+#print axioms NewtonAdaptiveValidation.Budget.response
+#print axioms NewtonAdaptiveValidation.Budget.disk
+#print axioms NewtonAdaptiveValidation.Budget.accept
+#print axioms NewtonAdaptiveValidation.Located.isolated
+#print axioms NewtonAdaptiveValidation.Located.common
+#print axioms NewtonAdaptiveValidation.rejects_earlier
+#print axioms NewtonAdaptiveValidation.head_gap
+#print axioms NewtonAdaptiveValidation.translated_gap
+#print axioms NewtonAdaptiveValidation.interior
+#print axioms NewtonAdaptiveValidation.Enclosure.transfer
+#print axioms NewtonAdaptiveValidation.Entrance.follow
+#print axioms NewtonAdaptiveValidation.Entrance.last
+#print axioms NewtonAdaptiveValidation.Covered.budget
+#print axioms NewtonAdaptiveValidation.Covered.publish
+#print axioms NewtonAdaptiveValidation.Validated.sign
+#print axioms NewtonAdaptiveValidation.Validated.scan
+#print axioms NewtonAdaptiveValidation.begin_block
+#print axioms NewtonAdaptiveValidation.append_block
+#print axioms NewtonAdaptiveValidation.use_block
+#print axioms NewtonAdaptiveValidation.stored
+#print axioms NewtonAdaptiveValidation.rounded_end
+#print axioms NewtonAdaptiveValidation.Bounded.sound
+#print axioms NewtonAdaptiveValidation.Bounded.manual
+#print axioms NewtonAdaptiveValidation.omit_curvature
+#print axioms NewtonAdaptiveValidation.same_scan
+#print axioms NewtonAdaptiveValidation.end_to_end
+#print axioms NewtonAdaptiveValidation.auto
+#print axioms NewtonAdaptiveValidation.st
+#print axioms NewtonAdaptiveValidation.mt
+#print axioms NewtonAdaptiveValidation.direct
+#print axioms NewtonAdaptiveValidation.ntt
+
+#print axioms NewtonAdaptiveRounds.transport
+#print axioms NewtonAdaptiveRounds.norm
+
+#print axioms NewtonAdaptivePieces.checkpoint
+#print axioms NewtonAdaptivePieces.Checkpoint.extend
+#print axioms NewtonAdaptivePieces.Checkpoint.same
+#print axioms NewtonAdaptivePieces.Checkpoint.trained
+#print axioms NewtonAdaptivePieces.Checkpoint.entrance
+
+#print axioms NewtonAdaptiveWork.extend_grid
+#print axioms NewtonAdaptiveWork.Extensions.single_pass
+#print axioms NewtonAdaptiveWork.GridCharges.account
+#print axioms NewtonAdaptiveWork.GridCharges.break_even
+
+#print axioms NewtonAdaptiveReplay.Received.prefix
+#print axioms NewtonAdaptiveReplay.Received.drain
+#print axioms NewtonAdaptiveReplay.Received.failed
+
+#print axioms NewtonAdaptivePrecision.split_price
+#print axioms NewtonAdaptivePrecision.tail_price
+#print axioms NewtonAdaptivePrecision.jump_horizon
+#print axioms NewtonAdaptivePrecision.affordable_iff
+#print axioms NewtonAdaptivePrecision.entrance_response
+#print axioms NewtonAdaptivePrecision.predict_chain
 
 end FractalSharkProofs.ReferenceOrbit

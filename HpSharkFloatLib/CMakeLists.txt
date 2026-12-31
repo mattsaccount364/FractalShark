@@ -54,6 +54,9 @@ target_sources(HpSharkFloatLib PRIVATE
     DirectConvolution.cuh
     RefOrbitPolynomialFit.h
     RefOrbitPolynomialFit.cu
+    PolynomialFitDevice.cuh
+    FeatureFinderPolynomialFit.h
+    FeatureFinderPolynomialFit.cu
     DirectConvolutionReference.cu
     DirectConvolutionFeatureFinder.cu
     FractalViewPresets.cpp

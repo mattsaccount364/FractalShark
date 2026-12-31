@@ -23,6 +23,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cuda_runtime_api.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -77,9 +78,77 @@ TEST(AdaptiveNewton_MixedDerivativePolynomial)
     ASSERT_TRUE(stats.TrainingProducts >= 5);
 }
 
-// Compare the actual MPIR centers and the propagated radii. Exercise a
-// complex parameter, a narrower training grid and several coefficient
-// widths within a single pass.
+// A different association of high-precision products can change low
+// words. Subtract at the wider width and include subtraction roundoff
+// in the independent comparison. An infinite error cannot pass.
+void
+CheckPolynomialOverlap(const FeatureFinderComplexDisk &actual, const FeatureFinderComplexDisk &reference)
+{
+    FeatureFinderComplexDisk difference(std::max(actual.Center.Bits(), reference.Center.Bits()) +
+                                        GMP_NUMB_BITS);
+    FeatureFinderDerivativeMath::Difference(difference, actual, reference);
+    ASSERT_TRUE(difference.Error.IsFinite());
+    ASSERT_FALSE(ReturnMapErrorBound::Less(difference.Error, ReturnMapMagnitude(difference.Center)));
+}
+
+// For the streaming fitter a snapshot must duplicate the separate MPIR
+// words. Piece boundaries permit another ordering, with explicit disks.
+// After three squarings the sole degree-eight contribution is (t+b)^8.
+// Add it back to the seven-diagonal fit and compare all three components
+// to direct jet iteration, which still charges individual MPIR operations.
+// A non-dyadic input represented on a wider grid exercises clipping at the
+// scalar replay and descending diagonal widths. No fit tolerance is used.
+TEST(AdaptiveNewton_HostDiagonalRounding)
+{
+    constexpr uint32_t bits = 2'048;
+    constexpr size_t degree = 7;
+    FeatureFinderDerivativeMath math(bits);
+    FeatureFinderJet c(bits), b(bits), t(bits), parameter(bits), base(bits), direct(bits), sum(bits),
+        temp(bits), power(bits), approx(bits), restored(bits);
+    c.Zero();
+    b.Zero();
+    t.Zero();
+    const auto ratio = [](mpf_ptr out, long numerator, unsigned long denominator) {
+        mpf_set_si(out, numerator);
+        mpf_div_ui(out, out, denominator);
+    };
+    ratio(c.Z.Center.Real(), -5, 11);
+    ratio(c.Z.Center.Imag(), 3, 17);
+    ratio(b.Z.Center.Real(), 1, 19);
+    ratio(b.Z.Center.Imag(), -1, 13);
+    b.D.Set(1);
+    ratio(t.Z.Center.Real(), -1, 23);
+    ratio(t.Z.Center.Imag(), 1, 29);
+    ratio(t.D.Center.Imag(), -2, 7);
+    ratio(t.Q.Center.Real(), 11, 13);
+    FeatureFinderDerivativeMath::Add(parameter, c, b);
+    FeatureFinderDerivativeMath::Add(sum, t, b);
+    FeatureFinderDerivativeMath::Add(direct, parameter, t);
+    base.Assign(c);
+    power.Assign(sum);
+    for (int j = 0; j < 3; ++j) {
+        math.Multiply(temp, direct, direct);
+        FeatureFinderDerivativeMath::Add(direct, temp, parameter);
+        math.Multiply(temp, base, base);
+        FeatureFinderDerivativeMath::Add(base, temp, c);
+        math.Multiply(temp, power, power);
+        power.Assign(temp);
+    }
+    for (const uint32_t width : {64u, 320u, 1'280u}) {
+        FeatureFinderAdaptiveStats work{};
+        FeatureFinderDerivativePolynomial fit(
+            bits, width, FeatureFinderDerivativePolynomial::Variables::EntranceAndParameter);
+        ASSERT_TRUE(fit.Train(c.Z, 4, degree, false, {}, nullptr, work));
+        fit.Evaluate(base, t, b, degree, approx, work);
+        FeatureFinderDerivativeMath::Add(restored, approx, power);
+        CheckPolynomialOverlap(restored.Z, direct.Z);
+        CheckPolynomialOverlap(restored.D, direct.D);
+        CheckPolynomialOverlap(restored.Q, direct.Q);
+        // Exclude a vacuous enclosure even at the minimum supported grid.
+        ASSERT_TRUE(ReturnMapErrorBound::Less(restored.Q.Error, ReturnMapErrorBound::PowerOfTwo(-32)));
+    }
+}
+
 void
 CheckSharedPolynomialPrefixes(uint64_t length, size_t required)
 {
@@ -119,7 +188,7 @@ CheckSharedPolynomialPrefixes(uint64_t length, size_t required)
             SetReal(shift.Z, -0.0005);
         shift.D.Set(1);
         FeatureFinderAdaptiveStats shared{};
-        // Consecutive snapshots read both sides of a parallel row swap.
+        // Consecutive snapshots also exercise a piece just one row long.
         std::array<FeatureFinderDerivativePolynomial::Prefix, 2> prefixes{
             {{length / 2, nullptr}, {length / 2 + 1, nullptr}}};
         FeatureFinderDerivativePolynomial parent(evaluationBits, width, variables);
@@ -139,9 +208,15 @@ CheckSharedPolynomialPrefixes(uint64_t length, size_t required)
                 FeatureFinderJet result(evaluationBits), expected(evaluationBits);
                 fit.Evaluate(base, entrance, shift, degree, result, shared);
                 reference.Evaluate(base, entrance, shift, degree, expected, separate);
-                same(result.Z, expected.Z);
-                same(result.D, expected.D);
-                same(result.Q, expected.Q);
+                if (shared.JoinProducts) {
+                    CheckPolynomialOverlap(result.Z, expected.Z);
+                    CheckPolynomialOverlap(result.D, expected.D);
+                    CheckPolynomialOverlap(result.Q, expected.Q);
+                } else {
+                    same(result.Z, expected.Z);
+                    same(result.D, expected.D);
+                    same(result.Q, expected.Q);
+                }
             }
         };
         compare(parent, length);
@@ -155,6 +230,171 @@ CheckSharedPolynomialPrefixes(uint64_t length, size_t required)
 TEST(AdaptiveNewton_SharedPolynomialPrefixes) { CheckSharedPolynomialPrefixes(41, 3); }
 
 TEST(AdaptiveNewton_ParallelFitParity) { CheckSharedPolynomialPrefixes(641, 4); }
+
+// Forced execution is local to the fitter. Pinning an ordinary recurrence
+// in the application does not add a second user-facing backend setting.
+void
+CheckFeatureFinderPieces(bool device)
+{
+    Platform::TaskWorkers workers;
+    int cooperative = 0;
+    if (device) {
+        int ordinal = 0;
+        ASSERT_EQ(cudaGetDevice(&ordinal), cudaSuccess);
+        ASSERT_EQ(cudaDeviceGetAttribute(&cooperative, cudaDevAttrCooperativeLaunch, ordinal),
+                  cudaSuccess);
+    }
+    for (const auto variables : {FeatureFinderDerivativePolynomial::Variables::Entrance,
+                                 FeatureFinderDerivativePolynomial::Variables::EntranceAndParameter}) {
+        const bool bivariate =
+            variables == FeatureFinderDerivativePolynomial::Variables::EntranceAndParameter;
+        for (size_t degree = 1; degree <= FeatureFinderDerivativePolynomial::MaxDegree; ++degree) {
+            // Cross both sides of the shared-memory limit, including
+            // non-aligned low grids and a final partial warp tile.
+            const uint32_t bits = device && degree == 5 && !bivariate      ? 36'864
+                                  : device && (degree == 5 || degree == 7) ? 12'288
+                                  : degree == 4                            ? 1'024
+                                                                           : 640;
+            const auto wide = 2 * bits;
+            const uint64_t length = bits > 4096 ? 133 : 1'031;
+            FeatureFinderFitWorkspace workspace;
+            workspace.Policy = device ? FeatureFinderFitWorkspace::Execution::CudaPieces
+                                      : FeatureFinderFitWorkspace::Execution::CpuPieces;
+            FeatureFinderAdaptiveStats work{}, control{};
+            FeatureFinderComplexDisk parameter(wide);
+            SetReal(parameter, -0.51);
+            mpf_set_d(parameter.Center.Imag(), 0.125);
+            FeatureFinderJet base(wide), t(wide), b(wide), result(wide), expected(wide);
+            base.Zero();
+            t.Zero();
+            b.Zero();
+            SetReal(base.Z, -0.25);
+            SetReal(t.Z, 0.03125);
+            mpf_set_d(t.Z.Center.Imag(), -0.125);
+            SetReal(t.D, 0.375);
+            SetReal(t.Q, -2);
+            if (bivariate)
+                SetReal(b.Z, -0.015625);
+            b.D.Set(1);
+            FeatureFinderDerivativePolynomial actual(wide, bits, variables);
+            FeatureFinderDerivativePolynomial serial(wide, wide, variables);
+            std::array<FeatureFinderDerivativePolynomial::Prefix, 1> split{{{length / 2, nullptr}}};
+            ASSERT_TRUE(
+                actual.TrainPieces(parameter, length, degree, false, split, workers, workspace, work));
+            ASSERT_TRUE(split[0].Fit && work.JoinProducts);
+            ASSERT_EQ(work.TrainingSteps, length - 1);
+            ASSERT_EQ(work.DeviceFitRows, device ? length - 1 : 0);
+            ASSERT_TRUE(device ? work.DeviceFitPieces > 1 : work.CpuFitPieces > 1);
+            // The mandatory prefix splits the tree into two roots. Both
+            // sides must participate, even on the widest one-variable fit.
+            ASSERT_EQ(work.DeviceFitJoins, cooperative ? work.DeviceFitPieces - 2 : 0u);
+            ASSERT_EQ(work.DeviceFitRounds != 0, cooperative != 0);
+            ASSERT_EQ(work.FitFallbacks, 0u);
+            const auto compare = [&](FeatureFinderDerivativePolynomial &fit, uint64_t count) {
+                ASSERT_TRUE(serial.Train(parameter, count, degree, false, {}, nullptr, control));
+                fit.Evaluate(base, t, b, degree, result, work);
+                serial.Evaluate(base, t, b, degree, expected, control);
+                CheckPolynomialOverlap(result.Z, expected.Z);
+                CheckPolynomialOverlap(result.D, expected.D);
+                CheckPolynomialOverlap(result.Q, expected.Q);
+                ASSERT_TRUE(
+                    ReturnMapErrorBound::Less(result.Z.Error, ReturnMapErrorBound::PowerOfTwo(-110)));
+            };
+            compare(*split[0].Fit, split[0].Length);
+            compare(actual, length);
+            ASSERT_EQ(work.ScalarRows, length - 1);
+            // All diagonals have the same scalar input at a fixed grid.
+            ASSERT_TRUE(
+                actual.TrainPieces(parameter, length + 3, degree, false, {}, workers, workspace, work));
+            ASSERT_EQ(work.SharedScalarRows, length - 1);
+            ASSERT_EQ(work.ScalarRows, length + 2);
+            ASSERT_EQ(work.SharedCoefficientRows, length - 1);
+            ASSERT_EQ(work.TrainingSteps, length + 2);
+            compare(actual, length + 3);
+            if (degree == 2) {
+                // A new request for an inner prefix also needs its
+                // snapshot. It cannot jump over it to save arithmetic.
+                split.front().Fit.reset();
+                FeatureFinderAdaptiveStats nested{};
+                ASSERT_TRUE(actual.TrainPieces(
+                    parameter, length + 5, degree, false, split, workers, workspace, nested));
+                ASSERT_EQ(nested.SharedCoefficientRows, 0u);
+                ASSERT_TRUE(split.front().Fit);
+                compare(*split.front().Fit, split.front().Length);
+                compare(actual, length + 5);
+                // The grid stays fixed when a later correction rebases.
+                // Neither a new center nor a wider disk may inherit a tape.
+                SetReal(parameter, -0.5);
+                for (const auto radius :
+                     {ReturnMapErrorBound{}, ReturnMapErrorBound::PowerOfTwo(-500)}) {
+                    parameter.Error = radius;
+                    FeatureFinderAdaptiveStats changed{};
+                    ASSERT_TRUE(actual.TrainPieces(
+                        parameter, length, degree, false, {}, workers, workspace, changed));
+                    ASSERT_EQ(changed.SharedScalarRows, 0u);
+                    ASSERT_EQ(changed.SharedCoefficientRows, 0u);
+                    ASSERT_EQ(changed.ScalarRows, length - 1);
+                    compare(actual, length);
+                }
+            }
+        }
+    }
+}
+
+TEST(AdaptiveNewton_CpuPieces) { CheckFeatureFinderPieces(false); }
+
+TEST(AdaptiveNewton_ScalarAnchors)
+{
+    // Z_j(-1) alternates exactly between -1 and 0. Nonuniform cuts on
+    // either side of a coefficient boundary catch index/phase mistakes.
+    constexpr uint32_t bits = 1024;
+    constexpr uint64_t length = 2051;
+    FeatureFinderFitWorkspace workspace;
+    workspace.Policy = FeatureFinderFitWorkspace::Execution::CpuPieces;
+    FeatureFinderComplexDisk parameter(bits), sample(bits);
+    SetReal(parameter, -1);
+    for (const uint64_t index : {257, 512, 769, 1024, 1281, 1536, 1793, 2051}) {
+        SetReal(sample, index % 2 ? -1 : 0);
+        sample.Error = ReturnMapErrorBound::PowerOfTwo(-900);
+        workspace.Record(index, sample);
+        workspace.Record(index, sample);
+    }
+    FeatureFinderAdaptiveStats work{};
+    Platform::TaskWorkers workers;
+    FeatureFinderDerivativePolynomial actual(
+        bits, bits, FeatureFinderDerivativePolynomial::Variables::EntranceAndParameter);
+    ASSERT_TRUE(actual.TrainPieces(parameter, length, 2, false, {}, workers, workspace, work));
+    ASSERT_EQ(work.FitAnchors, 8u);
+    ASSERT_EQ(work.FitFallbacks, 0u);
+    ASSERT_EQ(work.ScalarRows + work.FitAnchors, length - 1);
+    ASSERT_EQ(workspace.History.Size(), length);
+    for (size_t i = 0; i < length; ++i) {
+        const auto error = workspace.History.Load(i, sample.Center);
+        ASSERT_TRUE(error.IsFinite());
+        ASSERT_EQ(mpf_cmp_si(sample.Center.Real(), i % 2 ? 0 : -1), 0);
+        ASSERT_EQ(mpf_sgn(sample.Center.Imag()), 0);
+        if (i == 256)
+            ASSERT_FALSE(ReturnMapErrorBound::Less(error, ReturnMapErrorBound::PowerOfTwo(-900)));
+    }
+    workspace.Clear();
+    ASSERT_EQ(workspace.AnchorIndices.Size(), 0u);
+    ASSERT_EQ(workspace.Bytes(), 0u);
+    // Reuse the mappings for a different parameter. Neither the old
+    // anchors nor the old coefficient checkpoint may survive the reset.
+    SetReal(parameter, 0);
+    FeatureFinderAdaptiveStats next{};
+    ASSERT_TRUE(actual.TrainPieces(parameter, length, 2, false, {}, workers, workspace, next));
+    ASSERT_EQ(next.SharedScalarRows, 0u);
+    ASSERT_EQ(next.SharedCoefficientRows, 0u);
+    ASSERT_EQ(next.FitAnchors, 0u);
+    ASSERT_EQ(workspace.History.Size(), length);
+    workspace.History.Load(length - 1, sample.Center);
+    ASSERT_EQ(mpf_sgn(sample.Center.Real()), 0);
+    ASSERT_EQ(mpf_sgn(sample.Center.Imag()), 0);
+}
+
+const bool adaptiveDevicePieces = TestFramework::RegisterCase(
+    "AdaptiveNewton_CudaPieces", [] { CheckFeatureFinderPieces(true); }, true, "", false);
 
 TEST(AdaptiveNewton_FitFailureAndCancellation)
 {
@@ -289,6 +529,100 @@ ReadBytes(const char *path)
     return std::string(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>{});
 }
 
+TEST(AdaptiveNewton_TransportBounds)
+{
+    // Independent, fully checked evaluation of the three disk recurrences.
+    // Exercise both exponent orderings, the exact-zero start, and curvature
+    // hundreds of thousands of bits outside the binary64 exponent range.
+    const auto add = ReturnMapErrorBound::Add;
+    const auto multiply = ReturnMapErrorBound::Multiply;
+    const auto twice = ReturnMapErrorBound::Twice;
+    const auto power = ReturnMapErrorBound::PowerOfTwo;
+    const auto check = [](ReturnMapErrorBound actual, ReturnMapErrorBound expected) {
+        ASSERT_TRUE(actual.IsFinite() && expected.IsFinite());
+        ASSERT_FALSE(ReturnMapErrorBound::Less(expected, actual));
+        ASSERT_FALSE(ReturnMapErrorBound::Less(actual, expected));
+    };
+    // Compare common-exponent norms with two independently rounded
+    // HDR squares, their HDR sum and the next larger sqrt word. Include
+    // the smallest normal square and the first gap using the fallback.
+    for (const int scale : {-811'520, -1, 0, 1, 811'520}) {
+        for (const int gap : {0, 1, 26, 27, 60, 119, 120, 510, 511, 512, 2'000}) {
+            const auto x = add(power(scale), power(scale - 1));
+            const auto y = add(power(scale - gap), power(scale - gap - 51));
+            const auto squared = add(multiply(x, x), multiply(y, y));
+            auto expected = HdrSqrt(squared.Magnitude());
+            expected.setMantissa(std::nextafter(expected.getMantissa(), 4.0));
+            check(ReturnMapErrorBound::Norm(x, y), ReturnMapErrorBound::FromProjection(expected));
+            check(ReturnMapErrorBound::Norm(y, x), ReturnMapErrorBound::FromProjection(expected));
+        }
+    }
+    for (const int bits : {512, 640, 892, 893, 2'560, 43'776, 811'520}) {
+        const auto noise = power(12 - bits);
+        const auto slope = power(12 - bits / 2);
+        const auto curvature = power(-45);
+        FeatureFinderDerivativeBounds error{};
+        for (const int shift : {0, 1, 35, 79, 120, 121, 128, 129, bits / 4, bits / 2, 2, bits / 8}) {
+            const auto z = shift ? add(power(-shift), noise) : ReturnMapErrorBound{};
+            const auto d = shift ? add(power(shift), power(shift - 52)) : ReturnMapErrorBound{};
+            const auto q = shift ? power(2 * shift) : ReturnMapErrorBound{};
+            const auto upper = add(z, error.Z);
+            const auto nextZ = add(multiply(add(twice(z), error.Z), error.Z), noise);
+            const auto nextD = add(twice(add(multiply(upper, error.D), multiply(d, error.Z))),
+                                   multiply(slope, add(power(0), d)));
+            const auto mixed = add(multiply(q, error.Z), multiply(add(twice(d), error.D), error.D));
+            const auto nextQ = add(twice(add(multiply(upper, error.Q), mixed)),
+                                   multiply(curvature, add(multiply(z, q), multiply(d, d))));
+            ReturnMapErrorBound::PropagateJetFinite(
+                z, d, q, noise, slope, curvature, error.Z, error.D, error.Q);
+            check(error.Z, nextZ);
+            check(error.D, nextD);
+            check(error.Q, nextQ);
+        }
+    }
+}
+
+TEST(AdaptiveNewton_ValidationEvidence)
+{
+    // Z1(-1) = -1, D1 = 1 and Z2 = 0. Only row 1 needs a lower bound.
+    // An exact endpoint never compensates for a missing earlier return.
+    MPIRPrecision precision{TestBits};
+    Platform::TaskWorkers workers;
+    FeatureFinderAdaptiveStats stats{};
+    FeatureFinderAdaptiveMaps maps(TestBits, 2, workers, false, stats);
+    FeatureFinderComplexDisk parameter(TestBits);
+    SetReal(parameter, -1);
+    const auto power = ReturnMapErrorBound::PowerOfTwo;
+    const auto one = power(0);
+    const auto unit = power(-int64_t(TestBits));
+    maps.Begin(parameter, true);
+    maps.Observe(1, one, one);
+    ASSERT_FALSE(maps.CoversCorrection(TestBits, {}, {}, 0));
+    maps.Observe(2, {}, {});
+    ASSERT_TRUE(maps.CoversCorrection(TestBits, {}, {}, 0));
+    ASSERT_TRUE(maps.CoversCorrection(TestBits, unit, power(-int64_t(TestBits) - 1), 0));
+    // Both acceptance boundaries are strict. At h = 1/4 the first
+    // row alone contributes S * (h + unit) >= 1/8.
+    ASSERT_FALSE(maps.CoversCorrection(TestBits, {}, unit, 0));
+    ASSERT_FALSE(maps.CoversCorrection(TestBits, power(-2), {}, 0));
+    // With h = 0, u = 1/8, G = 3, S = 1/2, the disk still costs
+    // 4 G S u^2 = 3/32. The remaining 1/32 must not be spent in full.
+    ASSERT_TRUE(maps.CoversCorrection(3, {}, power(-6), 0));
+    ASSERT_FALSE(maps.CoversCorrection(3, {}, power(-5), 0));
+    maps.Begin(parameter, false);
+    maps.Observe(2, {}, {});
+    ASSERT_FALSE(maps.CoversCorrection(TestBits, {}, {}, 0));
+    maps.Begin(parameter, true);
+    maps.Observe(1, one, {});
+    maps.Observe(2, {}, {});
+    ASSERT_FALSE(maps.CoversCorrection(TestBits, {}, {}, 0));
+    maps.Begin(parameter, true);
+    maps.Observe(1, one, one);
+    maps.Observe(1, one, one);
+    maps.Observe(2, {}, {});
+    ASSERT_FALSE(maps.CoversCorrection(TestBits, {}, {}, 0));
+}
+
 TEST(AdaptiveNewton_HostSlopeAllowance)
 {
     MPIRPrecision precision{TestBits};
@@ -304,7 +638,7 @@ TEST(AdaptiveNewton_HostSlopeAllowance)
         state.Start(pass);
         FeatureFinderAdaptiveStats stats{};
         stats.Period = length;
-        FeatureFinderAdaptiveMaps maps(state.Full, length, workers, stats);
+        FeatureFinderAdaptiveMaps maps(state.Full, length, workers, false, stats);
         FeatureFinderPassWork work{};
         ASSERT_TRUE(
             EvaluateFeatureFinderMappedPass(workers,
@@ -333,6 +667,51 @@ TEST(AdaptiveNewton_HostSlopeAllowance)
     ASSERT_FALSE(ReturnMapMagnitude(difference.Center).IsZero());
     ASSERT_TRUE(ReturnMapErrorBound::Less(
         ReturnMapErrorBound::Add(ReturnMapMagnitude(difference.Center), rounding), speculative.D.Error));
+}
+
+TEST(AdaptiveNewton_HostSlopeContraction)
+{
+    // Resume exactly one step before a return. The product Z D is of
+    // order one even when D needs a very large exponent. A charge based
+    // on D alone would discard hundreds of usable slope bits here.
+    MPIRPrecision precision{TestBits};
+    Platform::TaskWorkers workers;
+    for (const auto backend :
+         {FeatureFinderBackend::AdaptiveCpuST, FeatureFinderBackend::AdaptiveCpuMT}) {
+        for (const double factor : {1.0, -0.5, 0.0}) {
+            FeatureFinderAdaptiveState state(TestBits, backend);
+            SetPeriodTwo(state);
+            state.Start(FeatureFinderAdaptivePass::Suffix);
+            state.Data.innerIteration = 1;
+            constexpr unsigned shift = 300;
+            SetReal(state.Point.Z, factor);
+            mpf_div_2exp(state.Point.Z.Center.Real(), state.Point.Z.Center.Real(), shift);
+            state.Point.D.Set(1);
+            mpf_mul_2exp(state.Point.D.Center.Real(), state.Point.D.Center.Real(), shift);
+            FeatureFinderAdaptiveStats stats{};
+            stats.Choice = backend;
+            stats.Period = 2;
+            FeatureFinderAdaptiveMaps maps(state.Full, stats.Period, workers, false, stats);
+            FeatureFinderPassWork work{};
+            ASSERT_TRUE(
+                EvaluateFeatureFinderMappedPass(workers,
+                                                false,
+                                                state,
+                                                maps,
+                                                stats,
+                                                work,
+                                                FeatureFinderCheckpointSavePolicy::PreserveExisting) ==
+                FeatureFinderPassResult::Done);
+            ASSERT_EQ(mpf_cmp_d(state.Point.D.Center.Real(), 1.0 + 2.0 * factor), 0);
+            ASSERT_EQ(mpf_sgn(state.Point.D.Center.Imag()), 0);
+            // Even exact cancellation pays for adding one. Include
+            // reloading both operands and outward rounding in the cap.
+            const auto unit = ReturnMapStepNoise(state.Full);
+            ASSERT_FALSE(ReturnMapErrorBound::Less(state.Point.D.Error, unit));
+            ASSERT_TRUE(ReturnMapErrorBound::Less(state.Point.D.Error,
+                                                  ReturnMapErrorBound::ScaleByPowerOfTwo(unit, 5)));
+        }
+    }
 }
 
 TEST(AdaptiveNewton_PartialAndRollback)
@@ -481,6 +860,9 @@ TEST(AdaptiveNewton_MenuAndResume)
     ASSERT_TRUE(camera.ResumeFeatureFinderFromCheckpoint());
     const auto facts = camera.CaptureRenderFacts(camera.GetPtz(), camera.GetRenderAlgorithm());
     ASSERT_TRUE(facts.LastAdaptiveFeatureFinder.has_value());
+    // Completed files do not serialize an enclosure. The exact saved
+    // coordinate must pass the independent scan before navigation.
+    ASSERT_FALSE(facts.LastAdaptiveFeatureFinder->BoundedValidation);
     ASSERT_EQ(facts.LastAdaptiveFeatureFinder->ValidationSteps, 2u);
     ASSERT_EQ(facts.LastAdaptiveFeatureFinder->MainPasses, 0u);
     ASSERT_TRUE(ReadBytes(FeatureFinderAdaptiveCheckpointName) == original);
@@ -551,7 +933,8 @@ TEST(AdaptiveNewton_CpuStages)
                                                       TestBits,
                                                       TestBits,
                                                       start,
-                                                      {rows.data(), first, -53});
+                                                      {rows.data(), first, -53},
+                                                      nullptr);
         };
         mpf_set_ui(z.re, 91);
         mpf_set_ui(d.im, 112);
@@ -582,6 +965,22 @@ TEST(AdaptiveNewton_CpuStages)
         ASSERT_EQ(qx.getExp(), checkX.getExp());
         ASSERT_EQ(qy.getMantissa(), checkY.getMantissa());
         ASSERT_EQ(qy.getExp(), checkY.getExp());
+
+        // The final CPU scan can drop curvature. Compare the MPIR
+        // outputs both fresh and across a positive continuation.
+        if (!parallel) {
+            for (const uint64_t cut : {0u, 13u}) {
+                if (cut)
+                    ASSERT_EQ(
+                        EvaluateFeatureFinderValidationST(c, cut, z, d, TestBits, 0, nullptr, nullptr),
+                        cut);
+                ASSERT_EQ(
+                    EvaluateFeatureFinderValidationST(c, length, z, d, TestBits, cut, nullptr, nullptr),
+                    length);
+                ASSERT_TRUE(!mpf_cmp(z.re, checkZ.re) && !mpf_cmp(z.im, checkZ.im));
+                ASSERT_TRUE(!mpf_cmp(d.re, checkD.re) && !mpf_cmp(d.im, checkD.im));
+            }
+        }
 
         // First is relative to the new batch. Ignore the return at
         // absolute index four, then stop exactly at index six.
@@ -780,7 +1179,8 @@ TEST(AdaptiveNewton_ProductTeamResume)
                                                          slope,
                                                          width,
                                                          first,
-                                                         {rows.data(), length + 1, -53}),
+                                                         {rows.data(), length + 1, -53},
+                                                         nullptr),
                       end);
         };
         advance(0, 31);
@@ -800,6 +1200,191 @@ TEST(AdaptiveNewton_ProductTeamResume)
     }
 }
 
+// Use the same candidate for a separate, untimed solve. The search disk
+// can contain several centers with the same period, so comparing periods
+// or residuals alone would not identify a change of root.
+void
+CheckStudyRoot(const FeatureSummary &feature)
+{
+    const auto &seed = *feature.GetCandidate();
+    MPIRPrecision precision{seed.mpfPrecBits};
+    FeatureSummary direct{feature.GetOrigX(), feature.GetOrigY(), feature.GetRadius(), seed.modeFoundBy};
+    direct.SetCandidate(std::make_unique<PeriodicPointCandidate>(seed));
+    direct.SetNumIterationsAtFind(feature.GetNumIterationsAtFind());
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        direct, FeatureFinderBackend::Auto, false, FeatureFinderCheckpointSavePolicy::PreserveExisting));
+    ScopedMpirTemporaries<mpf_complex, 3> points(seed.mpfPrecBits);
+    auto &[result, reference, initial] = points.Operands();
+    mpf_set(result.re, feature.GetFoundX().backend());
+    mpf_set(result.im, feature.GetFoundY().backend());
+    mpf_set(reference.re, direct.GetFoundX().backend());
+    mpf_set(reference.im, direct.GetFoundY().backend());
+    mpf_set(initial.re, seed.cX_hp.backend());
+    mpf_set(initial.im, seed.cY_hp.backend());
+    ASSERT_TRUE(FeatureFinderCertificate::VerifyRecoveryPair(result,
+                                                             reference,
+                                                             initial,
+                                                             seed.period,
+                                                             seed.mpfPrecBits,
+                                                             seed.sqrRadius_hp.backend(),
+                                                             nullptr) ==
+                FeatureFinderCertificate::Certificate::Verified);
+}
+
+namespace {
+
+// Reopen a just-completed bounded solve with a fresh destination. The
+// completed-file path never performs a correction or reuses a map. It
+// tests the very same rounded coordinate with the independent engine.
+void
+CrossCheckBoundedValidation(const FeatureSummary &accepted, bool gpuAvailable)
+{
+    const auto &stats = *accepted.GetAdaptiveStats();
+    ASSERT_TRUE(stats.BoundedValidation && stats.MainPasses);
+    ASSERT_EQ(stats.ValidationPasses, 0u);
+    ASSERT_EQ(stats.ValidationSteps, 0u);
+    const auto &seed = *accepted.GetCandidate();
+    FeatureSummary checked{
+        accepted.GetOrigX(), accepted.GetOrigY(), accepted.GetRadius(), seed.modeFoundBy};
+    checked.SetCandidate(std::make_unique<PeriodicPointCandidate>(seed));
+    checked.SetNumIterationsAtFind(accepted.GetNumIterationsAtFind());
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        checked, stats.Choice, gpuAvailable, FeatureFinderCheckpointSavePolicy::PreserveExisting));
+    const auto &scan = *checked.GetAdaptiveStats();
+    ASSERT_TRUE(scan.Resumed && !scan.BoundedValidation);
+    ASSERT_EQ(scan.MainPasses, 0u);
+    ASSERT_EQ(scan.ValidationPasses, 1u);
+    ASSERT_EQ(scan.ValidationSteps, seed.period);
+    ASSERT_TRUE(scan.CheckedDivisors > 0);
+    ASSERT_TRUE(checked.GetFoundX() == accepted.GetFoundX() &&
+                checked.GetFoundY() == accepted.GetFoundY());
+}
+
+// An opt-in guard replay for the larger real-search studies. The
+// guarded pass runs after timing and uses a fresh destination. Each
+// solve starts with an empty checkpoint directory.
+void
+CheckStudyScan(const FeatureSummary &feature, bool gpu)
+{
+    const auto &stats = *feature.GetAdaptiveStats();
+    if (stats.BoundedValidation)
+        CrossCheckBoundedValidation(feature, gpu);
+    else
+        ASSERT_TRUE(stats.ValidationSteps >= feature.GetPeriod());
+    ASSERT_TRUE(std::filesystem::remove(FeatureFinderAdaptiveCheckpointFor(stats.Choice)));
+}
+
+} // namespace
+
+// Render first, like an interactive user. Include any additional PT or
+// LA setup needed by the search. Stop after the application has validated
+// the point and recentered, before drawing the destination.
+void
+CheckFeatureFinderClick(size_t view,
+                        const std::string &method,
+                        FeatureFinderBackend backend,
+                        uint64_t expectedPeriod)
+{
+    // Keep expensive views opt-in. The center pixel is useful for comparing
+    // the deep pair (12,14), an irregular orbit (13) and native NTT (30).
+    constexpr size_t clickViews[] = {1,  2,  3,  4,  5,  6,  7,  8,  9,  11, 12, 13, 14,
+                                     15, 16, 17, 18, 19, 20, 21, 22, 28, 30, 31, 35};
+    ASSERT_TRUE(std::ranges::find(clickViews, view) != std::end(clickViews));
+    ASSERT_TRUE(TestFramework::CurrentOptions().UseGpu);
+    ASSERT_TRUE(method == "PT" || method == "LA" || method == "preview");
+    constexpr int side = 1080;
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_Click" + std::to_string(view)};
+    Fractal camera{side, side, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::EnableWithoutSave);
+    camera.View(view, false);
+    camera.ResetDimensions(side, side, 1);
+    ASSERT_TRUE(camera.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3)));
+    camera.SetOrbitStorage({RefOrbitStorageMode::Uncompressed});
+    camera.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
+    camera.SetFeatureFinderBackend(backend);
+    camera.CalcFractal(true);
+    ASSERT_EQ(camera.SaveCurrentFractal(L"source.png", true, SaveOverwritePolicy::ReplaceExisting), 0);
+    camera.CleanupThreads(true);
+    camera.GetRenderPool()->Drain();
+    if (method == "preview")
+        return;
+    // Screen coordinates from the unrefined source images. In particular
+    // View 28 targets the small bulb to the right of the large cardioid.
+    const auto [defaultX, defaultY] = [view] {
+        switch (view) {
+            case 13:
+                return std::pair{516, 445};
+            case 15:
+                return std::pair{545, 564};
+            case 28:
+                return std::pair{617, 565};
+            case 31:
+                return std::pair{592, 441};
+            default:
+                return std::pair{side / 2, side / 2};
+        }
+    }();
+    const auto pixel = [expectedPeriod](const char *variable, int fallback) {
+        if (!expectedPeriod)
+            if (const auto value = Platform::EnvironmentVariable(variable))
+                return std::stoi(*value);
+        return fallback;
+    };
+    const int x = pixel("FS_NEWTON_X", defaultX);
+    const int y = pixel("FS_NEWTON_Y", defaultY);
+    ASSERT_TRUE(x >= 0 && x < side && y >= 0 && y < side);
+    camera.ClearAllFoundFeatures();
+    if (IsAdaptiveFeatureFinderBackend(backend))
+        ASSERT_FALSE(std::filesystem::exists(FeatureFinderAdaptiveCheckpointFor(backend)));
+    ASSERT_FALSE(std::filesystem::exists("nr_checkpoint.txt"));
+    const bool replayScan = IsAdaptiveFeatureFinderBackend(backend) &&
+                            Platform::EnvironmentVariable("FS_NEWTON_CHECK_SCAN").has_value();
+    const auto policy = replayScan ? FeatureFinderCheckpointSavePolicy::Save
+                                   : FeatureFinderCheckpointSavePolicy::PreserveExisting;
+    const auto start = std::chrono::steady_clock::now();
+    camera.TryFindPeriodicPoint(x, y, method == "LA" ? FeatureFinderMode::LA : FeatureFinderMode::PT);
+    auto *feature = camera.ChooseClosestFeatureToScreenPoint(x, y);
+    const auto found = std::chrono::steady_clock::now();
+    ASSERT_TRUE(feature && feature->HasCandidate() && !feature->IsRefined());
+    const auto &seed = *feature->GetCandidate();
+    if (expectedPeriod)
+        ASSERT_EQ(seed.period, expectedPeriod);
+    const bool success = camera.ZoomToFoundFeature(x, y, policy);
+    const auto finished = std::chrono::steady_clock::now();
+    const auto micros = [](auto interval) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(interval).count();
+    };
+    Log::LogLine(__FILE__, __LINE__)
+        << "Newton click view=" << view << " search=" << method << " x=" << x << " y=" << y
+        << " backend=" << FeatureFinderBackendName(backend) << " period=" << seed.period
+        << " bits=" << seed.mpfPrecBits << " searchUs=" << micros(found - start)
+        << " refineUs=" << micros(finished - found) << " totalUs=" << micros(finished - start)
+        << " success=" << success;
+    ASSERT_TRUE(success && feature->IsRefined());
+    ASSERT_EQ(feature->GetPeriod(), seed.period);
+    if (replayScan)
+        CheckStudyScan(*feature, true);
+    if (expectedPeriod || Platform::EnvironmentVariable("FS_NEWTON_VERIFY_SEED"))
+        CheckStudyRoot(*feature);
+}
+
+// The center pixel and the exact preset center are different seeds.
+// The click discovers a much longer, non-multiple return. Include the
+// real search and verify the result against a separate CPU solve.
+void
+CheckView5Search()
+{
+    CheckFeatureFinderClick(5, "PT", FeatureFinderBackend::AdaptiveReturnMap, 108'635);
+    CheckFeatureFinderClick(5, "LA", FeatureFinderBackend::AdaptiveReturnMap, 108'635);
+}
+
+const bool view5Search =
+    TestFramework::RegisterCase("AdaptiveNewton_View5Search", CheckView5Search, true, "", false);
+
 // Opt in to one backend per process so that baseline and candidate executables
 // can alternate on exactly the same dyadic seed. Exclude setup and file reads.
 // Every solve includes its own final check and sees an empty checkpoint directory.
@@ -809,8 +1394,27 @@ TEST(AdaptiveNewton_RefinementStudy)
     if (!mode)
         return;
     ASSERT_TRUE(*mode == "adaptive" || *mode == "auto");
-    const auto backend =
+    auto backend =
         *mode == "adaptive" ? FeatureFinderBackend::AdaptiveReturnMap : FeatureFinderBackend::Auto;
+    const bool adaptive = IsAdaptiveFeatureFinderBackend(backend);
+    if (const auto engine = Platform::EnvironmentVariable("FS_NEWTON_ENGINE")) {
+        if (*engine == "st")
+            backend = adaptive ? FeatureFinderBackend::AdaptiveCpuST : FeatureFinderBackend::CpuST;
+        else if (*engine == "mt")
+            backend = adaptive ? FeatureFinderBackend::AdaptiveCpuMT : FeatureFinderBackend::CpuMT;
+        else if (*engine == "direct")
+            backend =
+                adaptive ? FeatureFinderBackend::AdaptiveGpuDirect : FeatureFinderBackend::GpuDirect;
+        else {
+            ASSERT_TRUE(*engine == "ntt");
+            backend = adaptive ? FeatureFinderBackend::AdaptiveGpuNtt : FeatureFinderBackend::GpuNtt;
+        }
+    }
+    const auto viewFilter = std::stoul(Platform::EnvironmentVariable("FS_NEWTON_VIEW").value_or("0"));
+    if (const auto click = Platform::EnvironmentVariable("FS_NEWTON_CLICK")) {
+        CheckFeatureFinderClick(viewFilter, *click, backend, 0);
+        return;
+    }
     const bool gpu = TestFramework::CurrentOptions().UseGpu;
     const auto input = Platform::EnvironmentVariable("FS_NEWTON_SEED");
     const auto source = input ? std::filesystem::absolute(*input) : std::filesystem::path{};
@@ -820,9 +1424,12 @@ TEST(AdaptiveNewton_RefinementStudy)
         ASSERT_FALSE(std::filesystem::exists(FeatureFinderAdaptiveCheckpointName));
         ASSERT_FALSE(std::filesystem::exists("nr_checkpoint.txt"));
         const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+        const bool replayScan =
+            adaptive && Platform::EnvironmentVariable("FS_NEWTON_CHECK_SCAN").has_value();
+        const auto policy = replayScan ? FeatureFinderCheckpointSavePolicy::Save
+                                       : FeatureFinderCheckpointSavePolicy::PreserveExisting;
         const auto start = std::chrono::steady_clock::now();
-        const bool success = finder.RefinePeriodicPoint_HighPrecision(
-            feature, backend, gpu, FeatureFinderCheckpointSavePolicy::PreserveExisting);
+        const bool success = finder.RefinePeriodicPoint_HighPrecision(feature, backend, gpu, policy);
         const auto duration = std::chrono::steady_clock::now() - start;
         FractalShark::Log::LogLine(__FILE__, __LINE__)
             << "Newton study backend=" << *mode << " period=" << candidate.period
@@ -831,11 +1438,20 @@ TEST(AdaptiveNewton_RefinementStudy)
             << " success=" << success;
         ASSERT_TRUE(success && feature.IsRefined());
         ASSERT_EQ(feature.GetPeriod(), candidate.period);
-        ASSERT_EQ(feature.IsAdaptive(), backend == FeatureFinderBackend::AdaptiveReturnMap);
+        ASSERT_EQ(feature.IsAdaptive(), adaptive);
         if (const auto &stats = feature.GetAdaptiveStats()) {
             ASSERT_EQ(stats->ResumedAt, 0u);
-            ASSERT_TRUE(stats->MainPasses && stats->ValidationSteps >= candidate.period);
+            ASSERT_TRUE(stats->MainPasses &&
+                        (stats->BoundedValidation || stats->ValidationSteps >= candidate.period));
+            if (gpu && candidate.mpfPrecBits == 98'304 &&
+                (backend == FeatureFinderBackend::AdaptiveGpuNtt ||
+                 backend == FeatureFinderBackend::AdaptiveReturnMap))
+                ASSERT_TRUE(stats->NttSteps > 0);
         }
+        if (replayScan)
+            CheckStudyScan(feature, gpu);
+        if (adaptive && Platform::EnvironmentVariable("FS_NEWTON_VERIFY_SEED"))
+            CheckStudyRoot(feature);
     };
     if (input) {
         // The reader verifies the checksum on a private copy. Only the original
@@ -860,51 +1476,66 @@ TEST(AdaptiveNewton_RefinementStudy)
         };
         initialize(feature);
         solve(feature);
-        if (backend == FeatureFinderBackend::AdaptiveReturnMap &&
-            Platform::EnvironmentVariable("FS_NEWTON_VERIFY_SEED")) {
-            // Independent correctness runs only. Compare against a fresh
-            // CPU Auto solve, never the answer embedded in the seed file.
-            FeatureSummary direct{
-                seed.seedReal, seed.seedImag, seed.intrinsicRadius, FeatureFinderMode::PT};
-            initialize(direct);
-            const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
-            ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
-                direct,
-                FeatureFinderBackend::Auto,
-                false,
-                FeatureFinderCheckpointSavePolicy::PreserveExisting));
-            ScopedMpirTemporaries<mpf_complex, 3> points(seed.coordBits);
-            auto &[result, reference, initial] = points.Operands();
-            mpf_set(result.re, feature.GetFoundX().backend());
-            mpf_set(result.im, feature.GetFoundY().backend());
-            mpf_set(reference.re, direct.GetFoundX().backend());
-            mpf_set(reference.im, direct.GetFoundY().backend());
-            mpf_set(initial.re, seed.seedReal.backend());
-            mpf_set(initial.im, seed.seedImag.backend());
-            ASSERT_TRUE(FeatureFinderCertificate::VerifyRecoveryPair(result,
-                                                                     reference,
-                                                                     initial,
-                                                                     seed.period,
-                                                                     seed.coordBits,
-                                                                     seed.sqrRadius.backend(),
-                                                                     nullptr) ==
-                        FeatureFinderCertificate::Certificate::Verified);
-        }
         return;
     }
     // The same fixtures have independent root checks in the correctness tests.
     const auto preset = [&](size_t view, mp_bitcnt_t bits, uint64_t period, int scale) {
+        if (viewFilter && viewFilter != view)
+            return;
+        // Widen the same dyadic starting point. Do not reparse a closer
+        // point or search the full 22-million-iteration View 32.
+        const auto [sx, sy] = [&] {
+            MPIRPrecision restore{bits};
+            return ReturnCenter(view, bits, period);
+        }();
+        if (view == 32 && Platform::EnvironmentVariable("FS_NEWTON_WIDE"))
+            bits = 98'304;
         MPIRPrecision precision{bits};
-        const auto [x, y] = ReturnCenter(view, bits, period);
+        HighPrecision x{0}, y{0};
+        mpf_set(x.backend(), sx.backend());
+        mpf_set(y.backend(), sy.backend());
         HighPrecision radius{1};
         mpf_div_2exp(radius.backend(), radius.backend(), -scale);
         FeatureSummary feature{x, y, radius, FeatureFinderMode::PT};
         feature.SetCandidate(x, y, period, HDRFloat<double>{}, radius * radius, scale, bits);
         solve(feature);
     };
+    ASSERT_TRUE(!viewFilter || viewFilter == 5 || viewFilter == 15 || viewFilter == 28 ||
+                viewFilter == 32);
+    preset(5, TestBits, 16'045, -147);
     preset(15, TestBits, View15TailProbe, -300);
     preset(28, TestBits, 56 * 16'045, -169);
     preset(32, 17'664, 35'452, -16'720);
+}
+
+TEST(AdaptiveNewton_View5)
+{
+    // Here the first 16,045-step return is the root itself. Unlike View 28
+    // there is no obligation to amortize a fit over 55 more such blocks.
+    // A fresh ordinary solve independently identifies the same least-period root.
+    RenderTests::ScopedDirectory scratch{"AdaptiveNewton_View5"};
+    std::filesystem::remove(FeatureFinderAdaptiveCheckpointName);
+    constexpr uint64_t period = 16'045;
+    constexpr int scale = -147;
+    MPIRPrecision restore{TestBits};
+    const auto [x, y] = ReturnCenter(5, TestBits, period);
+    HighPrecision radius{1};
+    mpf_div_2exp(radius.backend(), radius.backend(), -scale);
+    FeatureSummary feature{x, y, radius, FeatureFinderMode::PT};
+    feature.SetCandidate(x, y, period, HDRFloat<double>{}, radius * radius, scale, TestBits);
+    const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(feature,
+                                                         FeatureFinderBackend::AdaptiveReturnMap,
+                                                         false,
+                                                         FeatureFinderCheckpointSavePolicy::Save));
+    ASSERT_TRUE(feature.IsRefined() && feature.IsAdaptive());
+    ASSERT_EQ(feature.GetPeriod(), period);
+    const auto &stats = *feature.GetAdaptiveStats();
+    CrossCheckBoundedValidation(feature, false);
+    ASSERT_EQ(stats.Updates(), stats.CpuSteps);
+    ASSERT_EQ(stats.ReplayedSteps, 0u);
+    ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
+    CheckStudyRoot(feature);
 }
 
 TEST(AdaptiveNewton_View28)
@@ -936,14 +1567,21 @@ TEST(AdaptiveNewton_View28)
     ASSERT_TRUE(feature.IsRefined() && feature.IsAdaptive());
     const auto &stats = *feature.GetAdaptiveStats();
     ASSERT_EQ(stats.GoalBits, bits);
-    ASSERT_TRUE(stats.MainPasses && stats.ValidationPasses && stats.CheckedDivisors);
+    CrossCheckBoundedValidation(feature, false);
     ASSERT_TRUE(stats.LongestBlock >= block && stats.Jumps > 0);
-    ASSERT_TRUE(stats.ValidationSteps >= period);
     ASSERT_EQ(stats.Updates(), stats.CpuSteps);
     ASSERT_EQ(stats.ReplayedSteps, 0u);
     ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
     ASSERT_TRUE(stats.Skipped > period);
     ASSERT_TRUE(stats.ShiftedJumps && stats.HalleySteps);
+    // An unshifted first pass can train the moving-parameter polynomial
+    // once. Later corrections need neither a new full prefix per visit
+    // nor a full expansion of the skipped scalar interiors.
+    ASSERT_TRUE(stats.MaxDegree > 5 && stats.PromotedFits > 0);
+    ASSERT_TRUE(stats.CpuFitPieces > 1 && stats.JoinProducts > 0);
+    ASSERT_EQ(stats.DeviceFitRows, 0u);
+    ASSERT_TRUE(stats.ExpandedInteriors < stats.DeferredInteriors);
+    ASSERT_TRUE(stats.TrainingSteps <= 2 * block && stats.Skipped >= 4 * period);
     ASSERT_TRUE(stats.CpuSteps - stats.ValidationSteps < period * stats.MainPasses);
     FeatureFinderCheckpointData stored{};
     ASSERT_TRUE(
@@ -1006,7 +1644,7 @@ TEST(AdaptiveNewton_NonDivisor)
         feature, FeatureFinderBackend::AdaptiveReturnMap, false, preserve));
     ASSERT_TRUE(feature.IsAdaptive());
     const auto &stats = *feature.GetAdaptiveStats();
-    ASSERT_TRUE(stats.ValidationSteps >= period);
+    ASSERT_TRUE(stats.BoundedValidation || stats.ValidationSteps >= period);
     ASSERT_EQ(stats.Updates(), stats.CpuSteps);
     ASSERT_EQ(stats.ReplayedSteps, 0u);
     ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
@@ -1060,16 +1698,22 @@ CheckAdaptiveFeatureFinderView32()
         target->SetCandidate(x, y, period, HDRFloat<double>{}, squared, scale, bits);
     const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
     constexpr auto preserve = FeatureFinderCheckpointSavePolicy::PreserveExisting;
-    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
-        feature, FeatureFinderBackend::AdaptiveReturnMap, true, preserve));
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(feature,
+                                                         FeatureFinderBackend::AdaptiveReturnMap,
+                                                         true,
+                                                         FeatureFinderCheckpointSavePolicy::Save));
     const auto &stats = *feature.GetAdaptiveStats();
     ASSERT_TRUE(stats.DirectSteps + stats.NttSteps > 0);
-    ASSERT_TRUE(stats.ValidationSteps >= period && stats.CheckedDivisors > 0);
+    CrossCheckBoundedValidation(feature, true);
+    std::filesystem::remove(FeatureFinderAdaptiveCheckpointName);
     ASSERT_TRUE(stats.Levels >= 2);
+    ASSERT_TRUE(stats.SharedCoefficientRows > 0);
     // The delayed-amplification block at 17726 advances to 26587.
     // Give credit only for retained jumps and count every real update.
     constexpr uint64_t block = 8861;
     ASSERT_TRUE(stats.Skipped >= block && stats.LongestBlock >= block);
+    ASSERT_TRUE(stats.DeviceFitRows && stats.DeviceFitPieces > 1);
+    ASSERT_TRUE(stats.FitAnchors && stats.ExpandedInteriors <= stats.DeferredInteriors);
     ASSERT_EQ(stats.ReplayedSteps, 0u);
     ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
     ASSERT_TRUE(stats.Updates() < 2 * period);
@@ -1086,6 +1730,31 @@ CheckAdaptiveFeatureFinderView32()
     mpf_set(reference.im, direct.GetFoundY().backend());
     mpf_set(seed.re, x.backend());
     mpf_set(seed.im, y.backend());
+    ASSERT_TRUE(FeatureFinderCertificate::VerifyRecoveryPair(
+                    candidate, reference, seed, period, bits, squared.backend(), nullptr) ==
+                FeatureFinderCertificate::Certificate::Verified);
+
+    // Reuse the same dyadic seed with a much wider goal. Parsing the
+    // center afresh would test a different problem. Asking for only one
+    // extra limb per correction used to exhaust the correction budget.
+    // Validate again at the wider target before comparing with the
+    // independent root above at their common resolution.
+    constexpr mp_bitcnt_t wideBits = 98'304;
+    MPIRPrecision widePrecision{wideBits};
+    HighPrecision wx{0}, wy{0};
+    mpf_set(wx.backend(), x.backend());
+    mpf_set(wy.backend(), y.backend());
+    FeatureSummary wide{wx, wy, radius, FeatureFinderMode::Direct};
+    wide.SetCandidate(wx, wy, period, HDRFloat<double>{}, squared, scale, wideBits);
+    ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
+        wide, FeatureFinderBackend::AdaptiveReturnMap, true, FeatureFinderCheckpointSavePolicy::Save));
+    const auto &wideStats = *wide.GetAdaptiveStats();
+    ASSERT_TRUE(wideStats.MainPasses > 1 && wideStats.MainPasses < 16);
+    CrossCheckBoundedValidation(wide, true);
+    ASSERT_TRUE(wideStats.NttSteps > 0);
+    ASSERT_EQ(wideStats.MaxBits, wideBits + 128);
+    mpf_set(candidate.re, wide.GetFoundX().backend());
+    mpf_set(candidate.im, wide.GetFoundY().backend());
     ASSERT_TRUE(FeatureFinderCertificate::VerifyRecoveryPair(
                     candidate, reference, seed, period, bits, squared.backend(), nullptr) ==
                 FeatureFinderCertificate::Certificate::Verified);
@@ -1112,12 +1781,13 @@ TEST(AdaptiveNewton_LeastPeriodAndCheckpoint)
     };
     constexpr auto manual = FeatureFinderBackend::AdaptiveReturnMap;
     stage(2);
-    // A short period needs no return map. It still receives the guarded scan.
+    // A short period needs no return map. The stored center and the only earlier return are separated.
     ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
         feature, manual, true, FeatureFinderCheckpointSavePolicy::Save));
     ASSERT_TRUE(feature.IsAdaptive());
     ASSERT_EQ(feature.GetAdaptiveStats()->Jumps, 0u);
-    ASSERT_EQ(feature.GetAdaptiveStats()->ValidationSteps, 2u);
+    ASSERT_TRUE(feature.GetAdaptiveStats()->BoundedValidation);
+    ASSERT_EQ(feature.GetAdaptiveStats()->ValidationSteps, 0u);
     FeatureFinderCheckpointData data{};
     ASSERT_TRUE(
         FeatureFinderAdaptive::ReadAdaptiveCheckpoint(data, FeatureFinderBackend::AdaptiveReturnMap));
@@ -1217,7 +1887,9 @@ TEST(AdaptiveNewton_PresentedStatistics)
     const auto &summary = report.Body;
     ASSERT_TRUE(summary.contains("Last Newton result = Adaptive,"));
     ASSERT_TRUE(summary.contains("Newton fits = "));
-    ASSERT_TRUE(summary.contains("period 2, guarded numerical check, 512-bit target"));
+    ASSERT_TRUE(summary.contains("Newton scalar preparation = "));
+    ASSERT_TRUE(summary.contains("Newton deferred interiors = "));
+    ASSERT_TRUE(summary.contains("period 2, bounded residual and earlier returns, 512-bit target"));
 }
 
 } // namespace FractalShark::Tests

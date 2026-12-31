@@ -12,6 +12,7 @@ target_sources(FractalSharkLib PRIVATE
     FeatureFinder/FeatureFinderAdaptive.h
     FeatureFinder/FeatureFinderAdaptiveCheckpoint.cpp
     FeatureFinder/FeatureFinderAdaptiveMaps.cpp
+    FeatureFinder/FeatureFinderAdaptivePolynomial.cpp
     FeatureFinder/FeatureFinderAdaptiveTrajectory.cpp
     FeatureFinder/FeatureFinderMode.h
     FeatureFinder/FeatureFinderOrchestrator.cpp

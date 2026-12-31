@@ -1,6 +1,6 @@
 module
 
-public import FractalSharkProofs.ReferenceOrbit.AdaptiveReferencePath
+public import FractalSharkProofs.ReferenceOrbit.AdaptiveReferenceContinuation
 public import FractalSharkProofs.ReferenceOrbit.HybridPipeline
 
 /-! Carry a checked Adaptive trajectory through the existing actual
@@ -100,6 +100,20 @@ def Contract (a : Completed choice) : Prop :=
 theorem contract (a : Completed choice) : Contract a :=
   ⟨a.respects,a.path.target,a.path.counts.2,rfl,fun i hi => (a.rows i hi).bound⟩
 
+/-- At any published row compare with conversion of the same starting
+engine at full width. No equality of stopping decisions is assumed.
+A comparison with a differently rounded engine has no such guarantee. -/
+theorem Completed.comparison (a : Completed choice) {i : ℕ}
+    (entered : i ≤ a.publish.stop.entered) {plain : ℂ}
+    (realPart : SampleConversion.convert a.d.format (a.t.z i).re = some plain.re)
+    (imagPart : SampleConversion.convert a.d.format (a.t.z i).im = some plain.im) :
+    |(a.w i).re - plain.re| <
+      (1+projectionFactor a.d.format)*spacing a.d.format (a.t.z i).re ∧
+    |(a.w i).im - plain.im| <
+      (1+projectionFactor a.d.format)*spacing a.d.format (a.t.z i).im := by
+  have h := (a.rows i entered).bound
+  exact ⟨comparison_gap h.1 realPart,comparison_gap h.2 imagPart⟩
+
 /-- The last observed sample can be inside a final block. If the
 completed path ends at or before that stop, only its observed suffix
 earns skip credit. Extra ordinary work includes lookahead, replays
@@ -126,6 +140,35 @@ theorem Completed.mt3_cost (a : Completed (.pin .team))
   have pos : 0 < a.engines.length := by
     cases e : a.engines <;> simp_all only [List.getLast?_nil, List.length_cons,
       Nat.zero_lt_succ, reduceCtorEq]
+  omega
+
+/-- Cost of a completed run with a reconstructed prefix. Each of the
+s nonempty intervals supplies its own seed, so p captured rows charge
+p-s recurrence updates. Count the fragment up to the actual stop, even
+when the proposed endpoint is never consumed. The common weight is
+a per-update accounting unit (for example three CPU scalar products),
+not a claim of uniform latency across precisions or arithmetic engines.
+Charge training and any other overhead separately in those units. -/
+theorem Completed.discovery_cost (a : Completed choice)
+    (through : a.finalPoint.index ≤ a.publish.stop.entered)
+    {p s : ℕ} (cover : s ≤ p) (extra overhead : ℕ)
+    (weight : ℕ) :
+    let covered := a.mapped + (a.publish.stop.entered - a.finalPoint.index)
+    weight * (a.engines.length-1 + (p-s) + extra) + overhead <
+        weight * (a.publish.stop.entered-1) ↔
+      weight * (p + extra) + overhead < weight * (covered + s) := by
+  have count := a.path.counts.2
+  have live := a.path.target
+  have seed : 0 < a.engines.length := by
+    cases e : a.engines <;> simp_all only [List.getLast?_nil, List.length_cons,
+      Nat.zero_lt_succ, reduceCtorEq]
+  intro covered
+  have parts : a.publish.stop.entered-1 = a.engines.length-1 + covered := by
+    dsimp only [covered]
+    omega
+  have rebuild : p + extra = p-s + extra + s := by omega
+  rw [parts, rebuild, Nat.add_assoc (a.engines.length-1)]
+  simp only [Nat.mul_add]
   omega
 
 /-- All six menu options deliver the same *kind* of guarantee. The

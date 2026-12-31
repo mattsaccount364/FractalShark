@@ -314,6 +314,27 @@ public:
         m_Rows.Set(i, row);
     }
 
+    // All visits in one completed run have the same source centers and
+    // per-interior displacement bounds. Freeze the enlarged radii once
+    // before any shorter fit can overwrite the prefix's variations.
+    ReturnMapErrorBound
+    SaveRepeatedRadius(size_t i, ReturnMapScratchRows<ReturnMapErrorBound> &radii) const
+    {
+        const auto row = m_Rows.Get(i);
+        const auto radius = ReturnMapErrorBound::Add(row.Radius, row.Variation);
+        radii.Append(radius);
+        return ReturnMapErrorBound::Add(row.Magnitude, radius);
+    }
+
+    void
+    RestoreRepeatedRow(size_t i, ReturnMapErrorBound radius)
+    {
+        auto row = m_Rows.Get(i);
+        row.Radius = radius;
+        row.Variation = {};
+        m_Rows.Append(row);
+    }
+
     ReturnMapErrorBound
     Repeat(size_t i)
     {

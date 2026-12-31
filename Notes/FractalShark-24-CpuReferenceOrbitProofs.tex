@@ -671,7 +671,10 @@ every row immediately. The proof preserves the order of operations
 even for rounded, nonassociative forecast updates. It assumes that
 the fit and source rows stay fixed, that link acceptance is
 independent of the deferred observations and that saving and
-loading an endpoint preserves its limbs and error radius.
+loading an endpoint preserves its limbs and error radius. The
+GPU-started path follows this chronological evaluation. The CPU
+can instead group the forecast arithmetic. The proof of
+\cref{subsec:proof-adaptive-discovery} treats that grouping separately.
 For \(b\) completed blocks of length \(p\) and a final partial
 interior of length \(r\), \code{Deferred.omitted\_rows} counts
 \(b(p-1)+r\) history rows omitted if publication ends here.
@@ -691,7 +694,10 @@ tests. They assume faithful storage and the same per-word driver
 and leave the component bound of \cref{subsec:proof-adaptive-accuracy}
 unchanged.
 
-For a tail displacement \(d\) approximating \(D=X-S\), use
+For comparison, a separate model can continue by perturbation.
+The current generator instead resumes an ordinary recurrence from
+the enclosed endpoint. For a displacement \(d\) approximating
+\(D=X-S\), the perturbation model uses
 \[
  (2S+D)D-(2H+d)d
  =\bigl(2X-(D-d)\bigr)(D-d)+2(S-H)d .
@@ -1231,24 +1237,271 @@ current index, the unprojected endpoint disk contains that state,
 and every issued component passes the spacing bound.
 \code{Fit.sound} charges the fitted displacement, base and addition.
 \code{Protected.sound} enlarges an earlier disk for a copied row.
-\code{Tail.sound} charges displacement transport and reconstruction.
+The additional \code{Tail.sound} covers displacement transport
+and reconstruction for the alternative perturbation model.
 An interpolation jump uses the checked block bounds of
 \cref{subsec:proof-interpolated-return}. A transfer adds rounding
 error at the same index. A replay must supply another enclosure there.
 \Cref{subsec:proof-adaptive-rejoin} derives the special case of zero
 radius after a verified return or replay.
 
-The proof requires sound fitted residuals, transported tail bounds,
-enclosing histories and actual conversion checks. A scheduler's
-prediction supplies none of these. Theorem \code{Path.manual}
+The proof requires sound fitted residuals, enclosing histories
+and actual conversion checks. A scheduler's prediction supplies
+none of these. Theorem \code{Path.manual}
 preserves the requested product and \code{Path.counts} proves
 \(i=o+k\) for endpoint index \(i\), ordinary positions \(o\)
-including the initial copy, and \(k\) positions supplied by blocks
-or perturbation tails. If actual ordinary work is at most \(o+x\)
+including the initial copy, and \(k\) positions supplied by shortcuts.
+In the current implementation \(k\) counts copied interiors and
+accepted endpoints. If actual ordinary work is at most \(o+x\)
 and \(x<k\), then \code{Path.saving} gives strictly fewer than
 \(i\) ordinary positions. Lookahead, recapture and discarded work
 belong in \(x\). A stop before the proposed endpoint requires
 accounting for the unused suffix as well.
+
+\subsection{Discovering and reconstructing a reusable prefix}
+\label{subsec:proof-adaptive-discovery}
+
+During the first CPU passage the schedule in
+\cref{subsec:hybrid-discovery} avoids retaining a wide state for
+every published pair. The proof has three distinct obligations.
+The cheaper publication rule must still satisfy the spacing test,
+a separately reconstructed history must enclose the original finite
+trajectory, and an estimate used to decide whether to fit must never
+replace a guard. The following results are in
+\code{AdaptiveReferenceContinuation} unless otherwise indicated.
+
+\paragraph{A sufficient test on the actual operand.}
+For a nonzero MPIR number \(x\), let \(t\) denote its top limb
+exponent and \(e\) its binary exponent in \eqref{eq:hybrid-sample}.
+A normalized top limb contains between one and 64 significant bits.
+Theorem \code{mpir\_bin} gives \(64(t-1)<e\le64t\).
+The native fast intervals for \(t\) are \([0,1]\) for binary32 and
+\([-14,15]\) for binary64. For either HDR format the interval is
+\([-4{,}194{,}302,33{,}554{,}430]\), including room for a rounding
+carry. The lemmas \code{normal\_of\_limb} and \code{normal\_mpir}
+supply the lower bound. Theorem \code{fast\_conversion} proves that
+the conversion exists and satisfies the component bound in these
+ranges. Exact zero is a separate case. For a normal input,
+\code{normal\_allowance} bounds conversion error by
+\((1/2+2^{-29})2^{e-d}\). The extra fraction allows for extraction
+to 53 bits before rounding to 24. With zero state error,
+\code{exact\_gate} gives the required strict inequality.
+
+Theorem \code{Path.exact\_cpu} inserts the two conversions into
+the same checked path as a general ordinary step. Its hypotheses
+include the transition and its guard. They require the actual
+operands and their working widths to agree with the selected
+finite engine when the state is claimed to be exact. A previously
+issued word alone cannot justify the fast rule. The driver must
+still consume each row in order, including the row at which an
+interval returns control to the scalar loop.
+
+Theorem \code{FastOperand.bound} applies the limb check to
+the component actually read by the stopping callback. Theorem
+\code{Path.stream} then covers every consumed prefix of a run on
+the same grid. The proof assumes the live and reference operations
+use the same deterministic formula at the starting width, zero
+recorded state errors and conversion from those live limbs. It
+constructs a checked path for each prefix, charging exactly one
+ordinary step per consumed pair and no mapped steps. A row computed
+for scalar review stays outside that count until the scalar path
+publishes it. The argument also covers an empty handoff and a stop
+in the middle of a run.
+
+\paragraph{Comparing two rounded outputs.}
+An ordinary generator publishes a rounded word too. Comparing two
+stored orbits therefore asks a different question from testing
+\eqref{eq:hybrid-sample}. Let \(x\) be a component of the finite
+target at full width and \(\sigma\) its renderer spacing, including
+the native subnormal floor. Write \(a\) for the checked Adaptive
+word and \(b\) for the result of ordinary conversion of \(x\).
+Theorem \code{projection\_allowance} proves
+\[
+ |b-x|\le c_d\sigma,\qquad c_{53}=\tfrac12,\qquad
+ c_{24}=\tfrac12+2^{-29}.
+\]
+The argument bounds the allowance in the \code{SampleConversion}
+theorem \code{convert\_error}. For 24 bits the earlier
+53-bit extraction grid is at most \(2^{-29}\) times the narrowing
+grid. Taking the respective native floors at \(2^{-1074}\) and
+\(2^{-149}\) preserves that inequality. Successful conversion is
+an explicit premise for the comparison.
+
+The bound \(|a-x|<\sigma\) and the triangle inequality now give
+\[
+ |a-b|<(1+c_d)\sigma<2\sigma.
+\]
+Theorem \code{comparison\_gap} proves the first inequality.
+If \(a=i\sigma\) and \(b=j\sigma\) with integer \(i,j\), then
+\(|i-j|<2\). Theorem \code{common\_grid} proves that the codes
+are equal or adjacent on that grid. Across a binade boundary a
+finer neighboring spacing may apply. The common-grid premise
+cannot simply be omitted from the integer argument.
+
+For a completed path, \code{Completed.\allowbreak comparison}
+bounds both components of every row through the observed stop.
+The proof in \code{Adaptive\allowbreak Reference\allowbreak Pipeline}
+includes
+the origin and an exit in the middle of a block. The target must
+use the same parameter, full width and starting arithmetic.
+An independently generated orbit could stop earlier, and a small
+difference can affect a pixel whose orbit approaches an escape
+threshold. Neither matching stops nor equality of pixel counts
+follows from the spacing bound. The native regression therefore
+compares these outcomes separately. Even agreement of adjacent
+stored words alone would not establish the error to the unrounded
+target. \Cref{subsec:proof-hybrid-pipeline,subsec:testing-adaptive-reference}
+describe the additional pixel hypotheses and the independent native
+comparisons.
+
+\paragraph{What discovery can predict.}
+When \(t=0\), a magnitude smaller than \(2^{-53}\) has leading
+limb below \(2^{64-53}=2048\). A negative \(t\) and a zero value
+also pass. Theorems \code{discovery\_necessary} and
+\code{discovery\_pair} show that this preliminary test admits both
+components of every sufficiently small return. Subsequent filters
+may deliberately defer a fit.
+
+Theorem \code{scaled\_return} proves the algebra of
+\eqref{eq:discovery-preview}. For \(a=A H_p\), the reverse triangle
+inequality gives \(|v^2+a|\ge |v|^2-|a|>|v|\) if
+\(|v|>2\) and \(|v|\ge |a|\) (\code{model\_escape}).
+To compare the preview with an actual sequence \(u_i\), suppose
+\[
+ |A u_i-v_i|\le r_i,\qquad
+ |u_{i+1}-(H_p+A u_i^2)|\le s_i,\qquad
+ |v_{i+1}-(v_i^2+a)|\le d_i .
+\]
+Factoring a difference of squares gives the sufficient update
+\[
+ r_{i+1}\ge |A|s_i+(2|v_i|+r_i)r_i+d_i .
+\]
+Theorems \code{forecast\_error} and \code{forecast\_chain} prove
+the step and its iteration. If all scaled local discrepancies are
+at most \(\epsilon\), \code{return\_disk} keeps \(|A u_i|\le R\)
+from an initial point in that disk and
+\(R^2+|a|+\epsilon\le R\). The native preview has no such measured
+discrepancy budget. It can miss useful blocks without invalidating
+a published sample.
+
+\paragraph{Restoring the finite history.}
+With \(p\) rows and stride \(d>0\), number rows from zero and
+give interval \(j\) the half-open range
+\([jd,\min(p,(j+1)d))\). It starts with the saved input \(S_{jd+1}\).
+Theorems \code{interval\_writer} and \code{bounded\_writers} prove
+unique coverage and availability of an interval for each row.
+When the checkpoint slots fill, \code{thinning\_slots} verifies that
+earlier swaps leave the next source untouched, and
+\code{thin\_intervals} preserves the checkpoint invariant at stride
+\(2d\). Given the initial parameter, exact checkpoint values and
+the same deterministic products as the live generator,
+\code{exact\_training} and \code{exact\_intervals} recover \(S_i\)
+at every requested index. The proof assumes capture of all occupied
+limbs, including a carry, stable reserved storage, one job per
+interval and completion before use. The scheduler discards an
+unfinished reconstruction on cancellation. Lean does not verify
+the thread implementation.
+
+A reconstruction on a different arithmetic grid would need its
+own error bounds. Theorem \code{Reconstruction.valid} uses the
+center \(h_i\), incoming radius \(r_i\), local residual \(\delta_i\)
+and reference noise \(\nu\). Under \(|h_i|+r_i\le4\) the new radius
+is bounded by \((2|h_i|+r_i)r_i+\delta_i+\nu\).
+Theorem \code{training\_tape} combines any
+cover by such intervals with valid starting disks. The native
+CPU reconstruction uses the stronger exact case.
+
+\paragraph{Shorter fits and coefficient checkpoints.}
+For a predicted saving of \(k>0\) bits per term, the integer
+estimate of \cref{subsec:hybrid-polynomial} fits \(m\) terms
+exactly when \(q_1\le mk\) (\code{fitsTerms\_iff}).
+Increasing \(k\) preserves feasibility (\code{fitsTerms\_shorter}).
+Theorems \code{proposedTerms\_mono} and \code{proposedTerms\_cap}
+show that the proposed term count is nondecreasing in \(q_1\)
+and saturates at four. The cap can leave the estimate unsatisfied.
+The numerical example \code{same\_scale\_difference} uses
+\(q_1=5{,}952\). Four terms suffice in the estimate at \(k=1{,}499\)
+but eight would be needed at \(k=828\). The example makes no
+assertion about the measured contraction at any coordinate.
+
+Theorem \code{shorter\_continuation} requires a complete fit,
+certified interiors and an issued endpoint for the selected
+length, regardless of which longer proposal failed. The separate
+checkpoint experiment uses \code{Training.prefix} and
+\code{Training.reuse\_prefix}. Restricting a coefficient trace
+to an earlier row preserves its training bounds. Its new use still
+needs a valid domain, input disk, reference bases and noise budget.
+Theorems \code{shared\_prefix\_count} and \code{two\_lengths}
+illustrate a possible saving. Lengths 1,058 and 1,901 occupy
+the same binary length class. A shared trace needs 1,900 updates
+instead of 2,957 if it covers both applications. The experiment
+does not establish a benefit from retaining every prefix.
+
+\paragraph{Summarizing a run.}
+The theorems \code{Forecast.fold\_summary} and
+\code{Forecast.reuse} prove \eqref{eq:hybrid-forecast-summary}
+over the reals by
+induction on the interior observations. Theorem \code{Forecast.run}
+includes each distinct endpoint followed by any ordinary suffix.
+For a block length of at least three and two or more applications,
+\code{summary\_saving} gives a strict reduction in observation
+count. The equalities do not imply identical rounding of a forecast.
+
+Theorem \code{materialize\_count} gives the expanded length.
+For every copied row in every visit, \code{materialize\_valid}
+requires a trained copy whose original center and enlarged radius
+match the recorded pair. Each endpoint and ordinary suffix must
+independently enclose its target. Then the expanded sequence is
+a valid training history. Theorem \code{Tape.append} joins adjacent
+histories using the exact logical length of the first.
+Theorem \code{closedRuns.restore} extends the result to an ordered
+list of completed runs. Each run must retain its own radii, even
+when a new fit changes the prefix variations. Theorem
+\code{shorter\_reads} shows that a fit ending within the original
+prefix can read that prefix and the last stored state directly.
+It must still count the intervening logical rows when locating the
+input. For \(b\ge1\) completed blocks of length \(p\), sharing
+one interior saves \((b-1)(p-1)\) logical entries
+(\code{frozen\_saving}). A radius and a complete state need
+different amounts of storage.
+
+\paragraph{Rejoining before a long protected prefix.}
+Suppose \(n\) private steps from the last exact checkpoint recover
+the last published state. Theorem \code{Path.protected\_repair}
+uses the deterministic replay in \code{Path.repair} to establish
+that the same published path can continue with zero state error.
+The replay is shorter than replay from the seed. For a block of
+length \(p\) with protected prefix \(k\), the condition
+\(p-k\le k\) gives \(n+(p-k)\le n+k\). A repair from that same
+checkpoint after the prefix needs at least \(n+k\) logical steps.
+The result assumes the original finite update during replay. A new
+checkpoint or a successful completion could remove the need for
+that later repair entirely.
+
+\paragraph{Which skipped steps pay for the reconstruction?}
+Let \(s\) count nonempty intervals including the one starting at
+\(S_1\). Summing the lengths less one gives exactly \(p-s\)
+extra updates, even when the last interval has only its starting
+point (\code{interval\_updates}). Suppose the path has covered
+\(K\) positions with blocks and has charged \(x\) other extra
+updates. Theorems \code{Path.discovery\_saving} and
+\code{Path.interval\_saving} give a strict saving in ordinary
+recurrences exactly when \(p+x<K+s\). For instance,
+\code{Path.twice\_reused} suffices when \(K\ge2p\), \(x\le p\)
+and \(s>0\). The parameter copy costs no product on either path.
+
+Theorem \code{Completed.discovery\_cost} in
+\code{AdaptiveReferencePipeline} extends the comparison to the
+actual stopping row, including the observed part of a last block.
+For a common weight \(w\) per update and additional cost \(F\)
+in the same units, the criterion is
+\[
+                 w(p+x)+F < w(K+s).
+\]
+Theorem \code{discovery\_examples} evaluates the counts for the
+two schedules in \cref{subsec:return-map-example}. These comparisons
+assume the specified counts, a common stopping index and a consistent
+accounting unit. They do not establish an elapsed-time improvement.
 
 \subsection{Exact continuation and localized recovery}
 \label{subsec:proof-adaptive-rejoin}

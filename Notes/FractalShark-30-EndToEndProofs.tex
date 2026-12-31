@@ -986,6 +986,24 @@ publication. The model requires a noncancelled result and
 coverage through the last observed row. An unused proposed suffix
 can extend beyond the stop.
 
+For a fixed stream of words and control decisions, grouping rows
+for delivery preserves the stopping index. For example, \code{Path.stream}
+in \cref{subsec:proof-adaptive-discovery} covers a consumed prefix
+of exact CPU operands. The driver still inspects each pair.
+Reconstruction reads saved inputs privately. A later exact repair
+can replay previously observed steps, but it replaces only the
+unpublished state. Neither operation extends the published prefix.
+
+Theorem \code{Completed.comparison} compares every delivered component
+with ordinary rounding of the same full-width state. The difference
+is strictly below \(3/2\) spacings for binary64 and
+\(3/2+2^{-29}\) spacings for binary32.
+\Cref{subsec:proof-adaptive-discovery} gives the common-grid
+condition for neighboring words. The comparison concerns values
+at an index. A different observer could stop before that index.
+Equality of rendered counts for distinct references needs the
+independent pixel evidence used by \code{Plane.compare}.
+
 In the \code{AdaptiveReference} namespace, \code{auto}, \code{st},
 \code{mt2}, \code{mt3}, \code{direct} and \code{ntt} specialize
 \code{contract} to the automatic policy and five manual engines.

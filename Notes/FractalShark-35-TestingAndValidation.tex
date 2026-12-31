@@ -74,7 +74,23 @@ error (\cref{subsec:proof-device-fit,subsec:proof-return-replay}).
 Longer comparisons are opt-in extensions to Release tests run with
 \code{-{}-use-gpu}.
 Setting \code{FS\_RETURN\_MAP\_LONG=1} extends the View~30 MPIR
-comparison to the full reference. For View~32,
+comparison to 669,772 successors at 380,544 bits. The oracle
+independently advances the ST arithmetic on every step, even when
+Adaptive copies a whole interior. For a nonzero MPIR component
+it derives the binary exponent from the highest occupied limb,
+reconstructs the actual HDR binary32 output and compares their
+absolute difference to the spacing at that exponent. Exact zero
+requires a zero output. Agreement with this CPU calculation on
+a GPU-started example is useful additional evidence. The general
+contract targets full-width GPU arithmetic in that case
+(\cref{subsec:ref-orbit-hybrid}).
+The short default check uses eleven ordinary NTT steps. For the
+long comparison the oracle still checks every successor. NTT steps
+plus interpolated interiors and endpoints must account for the
+entire length. A successful jump must leave a net reduction in
+device samples after charging lookahead and local restores.
+
+For View~32,
 \code{FS\_RETURN\_MAP\_VIEW32\_WIDE=1} compares the fixed prefix
 with ST at the preset precision. The separate
 \code{FS\_RETURN\_MAP\_VIEW32\_FULL=1} test constructs complete
@@ -96,6 +112,104 @@ first disagree and fail the gate at \(35{,}452\), while the
 cubic passes through that index. The independent exact-parameter
 calculation in \cref{subsec:proof-return-replay} explains why
 so many earlier matching samples leave the result undecided.
+
+\subsection{Testing work selection and recovery in Adaptive references}
+\label{subsec:testing-adaptive-reference}
+
+The schedule in \cref{subsec:ref-return-decisions} can change the
+work even when it leaves every published pair unchanged. Testing
+therefore separates the arithmetic invariants from the observation
+of elapsed time. The following cases have the prefix
+\code{AdaptiveReturnMap\_}.
+\begin{description}
+\item[\code{DiscoveryIntervals} and \code{StreamingHandoff}.]
+A stop on the first useful return must not generate a training
+history. If the orbit continues, each nonempty interval supplies
+its own input. The reconstruction count excludes those inputs.
+A handoff across several boundaries checks the actual unprojected
+operands against the serial recurrence, including extra carry limbs.
+\item[\code{ReusedInteriorRadii}.]
+The fixture changes the variations in the original prefix after
+a run. Restoring an earlier visit must recover its own enlarged
+radii. A stale or smaller radius could pass every direct word
+comparison and still give a later fit too much precision credit.
+\item[\code{ProtectedRecovery}.]
+A second, longer passage has a large protected prefix and an
+uncertain input. The case checks the early exact repair of
+\cref{subsec:hybrid-polynomial}, including its private replay,
+the retained skipped rows and the ordinary continuation.
+\item[\code{View32ShorterFit} and \code{View32SharedTraining}.]
+These exercise a finite prefix at intermediate precision. The
+second case deliberately splits the coefficient training at a
+shorter length within the same binary length class. It checks
+domains and output bounds on each use.
+\Cref{subsec:proof-adaptive-discovery} explains the conditional work
+saving. The case does not enable a second production cache or
+measure the sparse interpolation path of the full preset.
+\end{description}
+
+\paragraph{Three independent comparisons.}
+The Release runner can register a separate study for each preset
+when the environment variable \code{FS\_REF\_STUDY} is set.
+Use \code{-{}-use-gpu} and the filter \code{RefOrbitStudy\_*}.
+The cases use the uncompressed HDR binary64 source that supplies
+the paired binary32 LA~v3 renderer. The opt-in modes serve different
+purposes.
+\begin{description}
+\item[\code{auto,adaptive,matched}.]
+Each arm gets a fresh reference calculator. The first two request
+the ordinary and Adaptive automatic policies. The third uses the
+ordinary engine with the initial arithmetic and width resolved
+for Adaptive. The timed operation constructs the reference from
+the same camera, excluding the LA tables and pixel work. The
+order reverses on alternate rounds and rotates after each pair.
+\code{FS\_REF\_ROUNDS} controls the number of timed rounds.
+The default includes a separate warm-up pass. Setting
+\code{FS\_REF\_WARMED} omits it when the process has already
+initialized the GPU. No elapsed-time threshold controls a test.
+\item[\code{words}.]
+Build both the matched ordinary and Adaptive references in separate
+directories. Check the represented coordinates, widths, row count
+and period. Compare both significand bit patterns and both HDR
+exponents at every index from zero through the last published row.
+Report the number of unequal pairs. Fail for any nonadjacent
+component after aligning the exponents. This comparison is a
+regression check on two rounded results. The stronger statement
+about error relative to the unprojected state requires the
+hypotheses in \cref{subsec:proof-adaptive-discovery}.
+\item[\code{adaptive,auto} with \code{FS\_REF\_PIXELS} set.]
+Build and render each camera separately. Compare iteration counts
+before coloring at one sample per pixel. The fixed presets require
+matching counts, stopping rows and periods at the test resolution.
+Views~28 and~35 use \(1080\times1080\), the others \(64\times64\).
+Equality on those grids does not establish equality at another
+resolution. The navigation study records ordinary Auto separately
+because of the arithmetic and sample schedule differences described
+in \cref{subsec:return-map-example}.
+\end{description}
+
+\paragraph{Avoiding a preset-specific conclusion.}
+The 22 presets represent 15 neighborhoods. Views~3 and~4, 5 and~28,
+6 through~8, 11 with~31 and~35, and 12 with~14 form the nonsingleton
+groups. Closely related inputs should not count as independent
+evidence. For a time comparison take the median elapsed time for
+each arm at each location, divide the Adaptive median by the
+baseline median and take geometric means within each neighborhood
+and then across neighborhoods. Report the individual losses as
+well. A ratio below one describes the aggregate cost on that set
+and need not imply a win on most locations.
+
+After fixing a policy, setting \code{FS\_REF\_HOLDOUT} replaces
+the presets with two variations of the first member of each
+neighborhood. For view width \(W\) and height \(H\) in parameter
+units the first centers the view at an offset \((W/8,-H/16)\).
+The second starts again from the preset, moves by \((-W/16,H/8)\)
+and doubles the magnification. The limit is the smaller of the
+original limit and two million steps. The cap can end a trial
+before an informative return or leave little time to recover the
+cost of fitting. These related locations test sensitivity to small
+changes. They cannot determine the distribution of gains over
+all Mandelbrot parameters.
 
 \subsection{Adaptive Feature Finder checks}
 \label{subsec:testing-adaptive-finder}

@@ -21,8 +21,8 @@ struct RefOrbitFitPlan {
     size_t Shift{};
     ReturnMapErrorBound ShiftDomain;
     ReturnMapErrorBound PrefixGain; // Before the return contracts the gain.
-    // An under-resolved polynomial keeps the original argument so its
-    // degree-eight retry can reconstruct the same level from the base.
+    // A degree forecast above the supported limit gets a bounded
+    // unshifted trial. Its domain and error tests remain mandatory.
     bool Speculative{};
     bool FullWidth{};
     std::array<uint32_t, MaxTerms> Bits{};
@@ -87,6 +87,30 @@ public:
         m_Slope = ReturnMapErrorBound::Multiply(m_Slope, ReturnMapErrorBound::Twice(z));
     }
 
+    // A sequence of already checked interior rows transforms the three
+    // forecasts by (G,S,L) -> (A*G + B, A*S, L + C*S). Compute A,B,C
+    // once by running Observe from (0,1,0), with the same upper radii
+    // as a physical history expansion. Regrouping the arithmetic may change
+    // a proposed width. No summary participates in an error check.
+    static RefOrbitPrecisionHints
+    RunSummary()
+    {
+        RefOrbitPrecisionHints summary(0);
+        summary.m_Gain = {};
+        return summary;
+    }
+
+    void
+    AppendSummary(const RefOrbitPrecisionHints &summary)
+    {
+        m_Usable = m_Usable && summary.m_Usable;
+        m_Gain = ReturnMapErrorBound::Add(ReturnMapErrorBound::Multiply(summary.m_Slope, m_Gain),
+                                          summary.m_Gain);
+        m_Nonlinear = ReturnMapErrorBound::Add(
+            m_Nonlinear, ReturnMapErrorBound::Multiply(summary.m_Nonlinear, m_Slope));
+        m_Slope = ReturnMapErrorBound::Multiply(summary.m_Slope, m_Slope);
+    }
+
     uint32_t
     NextBits(uint64_t index) const
     {
@@ -149,6 +173,26 @@ public:
         return {};
     }
 
+    // Restore earlier records from a reconstructed prefix before
+    // including the current row in the slope and nonlinear response.
+    // The prefix has not yet been tried as a shorter block.
+    bool
+    RetainPrefix(size_t index, ReturnMapErrorBound z)
+    {
+        if (index < MinimumReturnMapBlock || !m_Usable || z.IsZero() || m_Nonlinear.IsZero() ||
+            !m_Nonlinear.IsFinite())
+            return false;
+        const bool record = ReturnMapErrorBound::Less(z, m_Best);
+        const auto logL = m_Nonlinear.BinaryExponent() + 1;
+        const auto level = std::bit_width(index) - 1;
+        if (record) {
+            m_Best = z;
+            if (!m_Prefixes[level].Tried)
+                m_Prefixes[level] = {index, logL, false};
+        }
+        return record;
+    }
+
     // An origin return at i need not follow the prefix for all i steps.
     // Retain the nonlinearity *before* each smaller record return q. A
     // jump from i uses that prefix's response but the current input and
@@ -161,14 +205,9 @@ public:
             !ReturnMapErrorBound::Less(z, ReturnMapErrorBound::PowerOfTwo(-MinimumReturnMapDepth)) ||
             m_Nonlinear.IsZero() || !m_Nonlinear.IsFinite())
             return std::nullopt;
-        const bool record = ReturnMapErrorBound::Less(z, m_Best);
+        const bool record = RetainPrefix(index, z);
         const auto logL = m_Nonlinear.BinaryExponent() + 1;
         const auto level = std::bit_width(index) - 1;
-        if (record) {
-            m_Best = z;
-            if (!m_Prefixes[level].Tried)
-                m_Prefixes[level] = {index, logL, false};
-        }
 
         const auto gain = ReturnMapErrorBound::Add(
             ReturnMapErrorBound::PowerOfTwo(0),
@@ -230,11 +269,12 @@ private:
         plan.PrefixGain = m_Gain;
         plan.NonlinearExponent = logL;
         const auto terms = static_cast<size_t>((leading + contraction - 1) / contraction);
-        // If even degree eight may not cover the entire future trajectory,
-        // use the cheaper quartic for now. An actual failed tail probe
-        // may later justify the full octic reconstruction.
+        // Saturate at the supported degree. Dropping back to two terms
+        // on a *larger* request can lose the next near return even
+        // when the first projected endpoint appears accurate. A capped
+        // trial still carries its full remainder into the continuation.
         plan.Speculative = terms > RefOrbitFitPlan::MaxTerms;
-        plan.Terms = plan.Speculative ? 2 : std::max<size_t>(1, terms);
+        plan.Terms = std::clamp<size_t>(terms, 1, RefOrbitFitPlan::MaxTerms);
         // Spread the precision across the fitted domain. Later powers
         // are suppressed by approximately (L |u|²)^(k-1). Keep a small
         // neighborhood of the measured return even for a speculative fit.
@@ -370,8 +410,8 @@ public:
           m_Math(Width(0)), m_TwoH(Width(0)), m_Product(Width(0)), m_Accumulator(Width(0)),
           m_Sum(Width(0)), m_Square(Width(0))
     {
-        // The full-width recovery pass must retain every requested term.
-        // Otherwise zero slots are activated lazily as their scale grows.
+        // Full-width comparisons retain every requested term. Normal
+        // fits activate initially zero slots as their scale grows.
         m_Active = plan.FullWidth ? plan.Terms : 1;
         mpf_set_ui(m_Coefficients.front().Real(), 1);
         m_Powers.front() = m_Norms.front() = ReturnMapErrorBound::PowerOfTwo(0);

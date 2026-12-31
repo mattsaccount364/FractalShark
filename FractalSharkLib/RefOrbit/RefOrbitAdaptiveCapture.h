@@ -28,6 +28,10 @@ class RefOrbitSampleEnvelope {
 public:
     RefOrbitSampleEnvelope() : m_Scratch(2 * GMP_NUMB_BITS) {}
 
+    // A frexp exponent e can normalize to e-1. That stored exponent
+    // must remain strictly above the HDR zero sentinel even then.
+    static constexpr int32_t MinimumHdrExponent = GenericHdrBase<double>::MIN_BIG_EXPONENT() + 2;
+
     // The same integer witness covers a word already on the prefix
     // tape and a word just projected from MPIR. Normal interior samples
     // need no scratch subtraction. A miss always uses the full gate.
@@ -103,7 +107,8 @@ public:
                                    digits;
         const auto leading = RefOrbitPublication::ReadLeadingBits(center);
         const auto exponent = leading.Exponent;
-        if (exponent < std::numeric_limits<int32_t>::min() + digits ||
+        if ((!native && exponent < MinimumHdrExponent) ||
+            exponent < std::numeric_limits<int32_t>::min() + digits ||
             exponent >= std::numeric_limits<int32_t>::max())
             return fail("exponent range", ReturnMapErrorBound::FromMpfLower(center), radius);
 

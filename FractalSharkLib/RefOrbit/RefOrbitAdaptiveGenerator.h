@@ -21,6 +21,8 @@ struct RefOrbitAdaptiveSample {
     // the endpoint. Scalar readers may ignore the offer. No row is counted
     // until the publisher has applied its own stopping rule.
     size_t FollowingRepeats{};
+    // The sequential caller may ignore either scheduling opportunity.
+    enum class CpuAction { None, PreviewReturn, Stream } Next{CpuAction::None};
 };
 
 // Independent of the ordinary publishing loops. Check projected words
@@ -44,9 +46,26 @@ public:
     // Commit only the extra repeats actually consumed from the last offer.
     // The next sample index advances by this count as well as the first word.
     void ConsumeRefOrbitRepeats(size_t count);
+    // A forecast can only defer fitting. Every accepted row still uses
+    // the original projection, stopping rule and error contract.
+    void DeferCpuFit();
+    // The callback consumes borrowed operands synchronously, returning true
+    // to stop. False from StreamCpu means NextRefOrbitSample must resume at
+    // the first unpublished index. No engine or storage ownership changes.
+    template <class Publish>
+    bool
+    StreamCpu(uint64_t first, Publish &publish)
+    {
+        return StreamCpuRange(
+            first,
+            [](void *p, mpf_srcptr x, mpf_srcptr y) { return (*static_cast<Publish *>(p))(x, y); },
+            &publish);
+    }
     RefOrbitReturnMapStats FinishRefOrbit() const;
 
 private:
+    using PublishSample = bool (*)(void *, mpf_srcptr, mpf_srcptr);
+    bool StreamCpuRange(uint64_t first, PublishSample publish, void *context);
     class State;
     std::unique_ptr<State> m_State;
 };

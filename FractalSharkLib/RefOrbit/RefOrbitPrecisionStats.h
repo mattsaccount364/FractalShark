@@ -36,7 +36,7 @@ struct RefOrbitFitWork {
 // what the ordinary recurrence actually delivered across all applications.
 struct RefOrbitPolynomialLevelStats {
     uint64_t Start{}, Length{}, ProtectedPrefix{};
-    uint64_t Applications{}, Skipped{}, ProtectedSteps{}, Tail{};
+    uint64_t Applications{}, Skipped{}, ProtectedSteps{};
     uint32_t Pieces{}, Threads{};
     int64_t Log2Domain{};
     // One coefficient per power of the squared input, through degree eight.
@@ -59,7 +59,7 @@ struct RefOrbitReturnMapStats {
     uint64_t Repeated{};
     uint64_t Endpoints{};
     // Hybrid only. GpuSamples includes unused speculative samples at a
-    // batch boundary. Tail counts individually certified perturbation steps.
+    // batch boundary and samples recaptured for training.
     uint64_t GpuSamples{};
     // A prefix match reuses a projection while the ordinary recurrence
     // advances. These are subsets of Direct, never polynomial skips.
@@ -81,10 +81,7 @@ struct RefOrbitReturnMapStats {
     uint64_t LongestJump{};
     uint64_t InterpolationRejected{};
     uint64_t SparseBytes{};
-    uint64_t Tail{};
-    uint64_t Rebases{};
     uint64_t Replayed{};
-    uint64_t Retries{};
     // One-based first unpublishable sample, or zero on completed attempts.
     // Restart counters describe discarded work, never the replacement stream.
     uint64_t FailureIndex{};
@@ -106,13 +103,13 @@ struct RefOrbitReturnMapStats {
     uint32_t Terms{};
     uint32_t Levels{};
     uint32_t MaxFitThreads{};
-    uint64_t FitNanoseconds{}; // Wall time in all attempted fits, including declines and team joins.
+    uint64_t FitNanoseconds{}; // Training history, attempted fits, declines and worker joins.
     uint32_t ShorterFits{};    // Polynomial levels starting beyond the end of their template.
     RefOrbitFitWork FitWork;
     // The engine split counts accepted logical samples. Physical CPU
     // updates exclude the seed and include retries and history scans.
     uint64_t CpuUpdates{};
-    uint64_t HistoryCpuUpdates{};
+    uint64_t HistoryCpuUpdates{}; // Already included in CpuUpdates. Interval seeds cost no product.
     uint64_t HistoryGpuSamples{}; // Already included in GpuSamples.
     uint64_t CpuSteps{};
     uint64_t Mt2Steps{}; // Subset computed with the ST-ordered imaginary product worker.

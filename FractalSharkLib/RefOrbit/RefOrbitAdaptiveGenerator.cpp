@@ -8,6 +8,8 @@
 #include "RefOrbit/RefOrbitBlockWords.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <iterator>
 #include <limits>
@@ -350,9 +352,8 @@ public:
                        m_Decision,
                        workers,
                        m_Stats),
-          m_Math(WorkBits()), m_H(WorkBits()), m_Base(WorkBits()), m_Return(WorkBits()),
-          m_Output(WorkBits()), m_TwoH(WorkBits()), m_Temp(WorkBits()), m_Delta(WorkBits()),
-          m_NextDelta(WorkBits())
+          m_H(WorkBits()), m_Base(WorkBits()), m_Return(WorkBits()), m_Output(WorkBits()),
+          m_Temp(WorkBits()), m_Delta(WorkBits())
     {
         // Only the full history can train shifted maps. Sparse
         // interpolation uses its own measured projection margins.
@@ -365,6 +366,17 @@ public:
         // words. Narrowing a tiny nonzero component is never a zero proof.
         m_FullOnly = !mpf_sgn(cy);
         m_NoMoreFits = m_FullOnly;
+        // Until a usable return, keep a CPU start on the exact target
+        // grid. Very wide orbits have their own sparse capture path.
+        if (!m_FullOnly && !m_Stats.GpuTarget && !DeferTraining())
+            m_Discovery.emplace();
+        if (m_Format == RefOrbitSampleFormat::Native32) {
+            m_MinExponent = std::numeric_limits<float>::min_exponent / GMP_NUMB_BITS + 1;
+            m_MaxExponent = (std::numeric_limits<float>::max_exponent - 1) / GMP_NUMB_BITS;
+        } else if (m_Format == RefOrbitSampleFormat::Native64) {
+            m_MinExponent = std::numeric_limits<double>::min_exponent / GMP_NUMB_BITS + 1;
+            m_MaxExponent = (std::numeric_limits<double>::max_exponent - 1) / GMP_NUMB_BITS;
+        }
         if (DeferTraining() && !m_FullOnly) {
             m_Probe.emplace();
             // At least a prefix, a second traversal and a target are
@@ -395,7 +407,11 @@ public:
         if (m_Sparse)
             stats.SparseBytes = m_Sparse->Bytes();
         stats.ScratchBytes = m_History.Bytes() + (m_Probe ? m_Probe->Bytes() : 0) + stats.SparseBytes +
-                             (m_DeferredEndpoints ? m_DeferredEndpoints->Bytes() : 0);
+                             (m_Deferred ? m_Deferred->States.Bytes() : 0);
+        for (const auto &run : m_CompletedRuns)
+            stats.ScratchBytes += run->States.Bytes() + run->Radii.Bytes();
+        if (m_Discovery)
+            stats.ScratchBytes += m_Discovery->Bytes();
         return stats;
     }
 
@@ -411,8 +427,91 @@ public:
         m_Stats.Repeated += count;
     }
 
+    void
+    DeferCpuFit()
+    {
+        m_RequestHistory = false;
+    }
+
+    bool
+    NeedsReview(uint64_t index) const
+    {
+        // Hand off the already computed row before publication at each
+        // checkpoint, near return or exceptional coordinate. The scalar
+        // path and the streaming publisher share this same cursor.
+        return !NormalCpuCoordinate(m_Run.X) || !NormalCpuCoordinate(m_Run.Y) ||
+               (m_Discovery && ((index - 1) % RefOrbitCaptureBatchSize == 0 ||
+                                (ReturnComponent(m_Run.X) && ReturnComponent(m_Run.Y))));
+    }
+
+    void
+    ChargeRun(uint64_t count)
+    {
+        m_Stats.Direct += count;
+        m_Stats.CpuSteps += count;
+        m_Stats.Mt2Steps += m_Run.Worker ? count : 0;
+    }
+
+    template <bool parallel>
+    bool
+    StreamCpuRange(uint64_t first, PublishSample publish, void *context)
+    {
+        for (auto index = first; index <= m_Limit; ++index) {
+            m_Run.Advance<parallel>();
+            if (NeedsReview(index)) {
+                m_Stats.CpuUpdates += index - first + 1;
+                ChargeRun(index - first);
+                m_Ready = true;
+                return false;
+            }
+            if (publish(context, m_Run.X, m_Run.Y) || index == m_Limit) {
+                m_Stats.CpuUpdates += index - first + 1;
+                ChargeRun(index - first + 1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool
+    StreamCpu(uint64_t index, PublishSample publish, void *context)
+    {
+        if (!m_Run.X || m_Ready || index > m_Limit)
+            return false;
+        return m_Run.Worker ? StreamCpuRange<true>(index, publish, context)
+                            : StreamCpuRange<false>(index, publish, context);
+    }
+
     RefOrbitAdaptiveSample
     Next(uint64_t index)
+    {
+        if (m_Run.X) {
+            if (!std::exchange(m_Ready, false)) {
+                if (m_Run.Worker)
+                    m_Run.Advance<true>();
+                else
+                    m_Run.Advance<false>();
+                ++m_Stats.CpuUpdates;
+                if (!NeedsReview(index)) {
+                    ChargeRun(1);
+                    return {RefOrbitAdaptiveSource::Direct, 0, m_Run.X, m_Run.Y};
+                }
+            }
+            m_Run = {};
+            const auto &point = *m_Trajectory.ExactCpuState();
+            if (NormalCpuCoordinate(point.Real()) && NormalCpuCoordinate(point.Imag())) {
+                if (m_Discovery)
+                    Discover(index, point);
+                return ExactCpuSample(index, point);
+            }
+            m_Trajectory.ReviewCpuOperand();
+        }
+        return NextGeneral(index);
+    }
+
+private:
+    RefOrbitAdaptiveSample
+    NextGeneral(uint64_t index)
     {
         const auto sample = TryNext(index);
         const auto first = m_Trajectory.RecoveryIndex();
@@ -420,13 +519,21 @@ public:
             m_Cancelled)
             return sample;
 
+        return RecoverExact(index, first, m_Stats.Reason);
+    }
+
+    RefOrbitAdaptiveSample
+    RecoverExact(uint64_t index, uint64_t first, const char *reason)
+    {
         // Prefer a slower suffix to discarding a long, validated prefix.
         // Re-enter the original finite recurrence exactly once and pin its
         // width for the remainder. Only a failed repair can ask the caller
         // for an actual restart, which is separately controlled by policy.
         m_FullOnly = m_NoMoreFits = true;
+        m_Discovery.reset();
+        m_RequestHistory = false;
         if (!m_Trajectory.RestoreExact(index, m_H, m_Cancelled))
-            return m_Cancelled ? CancelledSample() : sample;
+            return m_Cancelled ? CancelledSample() : Reject(index, reason);
         m_Phase = Phase::Ordinary;
         m_Pending.reset();
         m_MaybeJump = m_ResumeJump = false;
@@ -439,7 +546,7 @@ public:
         Log::LogLine(__FILE__, __LINE__)
             << "Adaptive checkpoint recovery from Z" << first << " through Z" << index
             << ", component=" << m_Stats.FailureComponent;
-        ReportContinuation(index, m_Stats.Reason, m_Full);
+        ReportContinuation(index, reason, m_Full);
         ClearProbe();
         m_Stats.FailureIndex = 0;
         m_Stats.Reason = "full-width checkpoint recovery";
@@ -453,6 +560,10 @@ private:
         if (m_Stats.FailureIndex)
             return {RefOrbitAdaptiveSource::Restart, 0, nullptr, nullptr};
         if (m_Cancelled)
+            return CancelledSample();
+        // A terminal sample needs no fitting or reconstruction. Only
+        // commit to that work if the stopping driver asks for another row.
+        if (m_RequestHistory && !FinishDiscovery(index - 1))
             return CancelledSample();
         // A return outside the fitted domain can itself start a shorter
         // map. Only scan its history if the stopping driver asks for more.
@@ -507,6 +618,17 @@ private:
             if (!m_Trajectory.Resume(index - 1, m_Return, m_ReturnError, m_Full))
                 return Reject(index, "cannot resume protected recurrence");
             if (eligible) {
+                // Resume first tries to put this successor back on the exact
+                // target grid. If it cannot, a later repair would have to
+                // cross the protected prefix again. When those full-width
+                // steps alone cover the entire possible saving, rejoin at
+                // the existing checkpoint now. Never start a new orbit just
+                // to bound the cost of a speculative passage.
+                const auto &plan = m_Map->Plan();
+                const auto first = m_Trajectory.RecoveryIndex();
+                if (first && first < index && !m_ReturnError.IsZero() &&
+                    plan.Shift >= plan.Length - plan.Shift)
+                    return RecoverExact(index, first, "protected prefix covers the remaining skip");
                 m_Phase = Phase::Protected;
                 return ProtectedSample(index);
             }
@@ -521,49 +643,22 @@ private:
                 PrepareBlock(m_Limit - index + 1))
                 return EmitBlock(index);
 
-            // The next precision decision and any tail refit must see the
-            // same rows and rounded forecast as an eager traversal.
+            // An exhausted block ends at a validated wide endpoint.
+            // Continue the normal trajectory with its entire uncertainty.
+            // This retains opportunities for a shorter block and the
+            // exact recovery checkpoint, without a separate serial tail.
             if (!ExpandDeferredBlocks())
                 return CancelledSample();
-            // If the next ordinary step still needs GPU precision, avoid a
-            // long MPIR perturbation at that width. The completed endpoint
-            // is a checkpoint, even when it was produced by a smaller map.
             const auto bits = m_Hints.NextBits(index - 1);
-            // A wide perturbation tail needs three serial products plus
-            // radius transport. Once its leading precision reaches half a
-            // parallel CPU step, keep using the product workers instead.
-            // This is a work proposal only. Resume carries the inherited
-            // disk and the original target, just as on a GPU handoff.
-            const auto leading = m_Map->Plan().Bits.front();
-            if ((m_Trajectory.Route(bits, false) != RefOrbitProductRoute::Cpu &&
-                 m_Trajectory.Route(leading, true) != RefOrbitProductRoute::Cpu) ||
-                (m_Trajectory.ParallelHostStage(bits) && 2 * leading >= bits)) {
-                if (!m_Trajectory.Resume(index - 1, m_Return, m_ReturnError, bits))
-                    return Reject(index, "cannot resume recurrence");
-                ReportContinuation(index, "end of block run", bits);
-                m_Phase = Phase::Ordinary;
-            } else {
-                BeginTail();
-            }
-        }
-        if (m_Phase == Phase::Tail) {
-            if (AdvanceTail(TailUse::Publish) || RetryTail(index)) {
-                ++m_Stats.Tail;
-                ++m_LevelTail;
-                Record(index, m_Output, m_OutputRadius, ReturnMapMagnitude(m_Output));
-                return {RefOrbitAdaptiveSource::Direct, 0, m_Output.Real(), m_Output.Imag()};
-            }
-            if (m_Cancelled)
-                return CancelledSample();
-            return Reject(index, "tail not certified");
+            if (!m_Trajectory.Resume(index - 1, m_Return, m_ReturnError, bits))
+                return Reject(index, "cannot resume recurrence");
+            ReportContinuation(index, "end of block run", bits);
+            m_Phase = Phase::Ordinary;
         }
         return Ordinary(index);
     }
 
-private:
-    enum class Phase { Ordinary, Protected, Blocks, Tail };
-
-    enum class TailUse { Publish, Rebuild };
+    enum class Phase { Ordinary, Protected, Blocks };
 
     bool
     DeferTraining() const
@@ -676,20 +771,23 @@ private:
         m_Hints.Observe(z);
     }
 
-    // After promotion there is a wide row at every logical index. Before
-    // promotion only the projected words are needed, even for a nested run.
+    // Only the GPU probe stores projected words here. The CPU publisher
+    // already holds an exact prefix's projections during discovery.
+    // After promotion the wide tape may include deferred runs.
     std::optional<size_t>
     Record(uint64_t index,
            const ScopedMpirComplex &point,
            ReturnMapErrorBound radius,
            ReturnMapErrorBound norm)
     {
+        if (m_Discovery)
+            return std::nullopt;
         const auto z = ReturnMapErrorBound::Add(norm, radius);
         std::optional<size_t> source;
         if (m_Probe)
             source = m_Probe->Append(Words(point.Real(), point.Imag()), z, m_Stats);
         else if (!m_NoMoreFits)
-            m_History.Append(point, radius, norm);
+            TrainingTip().Append(point, radius, norm);
         Consider(index, z);
         return source;
     }
@@ -754,14 +852,233 @@ private:
         }
     }
 
+    // Discovery uses at most two intervals per reconstruction lane.
+    // Z1 comes from the parameter. When the next boundary would fill the
+    // table, keep the even boundaries and double the stride. No stored
+    // coordinate is regenerated or rounded during thinning.
+    static constexpr size_t TrainingLanes = 16;
+    struct CpuBoundaries {
+        size_t Count{};
+        size_t Stride{RefOrbitCaptureBatchSize};
+        std::array<std::unique_ptr<ScopedMpirComplex>, 2 * TrainingLanes - 1> Points;
+
+        void
+        Capture(size_t offset, const ScopedMpirComplex &point)
+        {
+            if (offset % Stride)
+                return;
+            if (Count == Points.size()) {
+                Count /= 2;
+                for (size_t i = 0; i < Count; ++i)
+                    std::swap(Points[i], Points[2 * i + 1]);
+                Stride *= 2;
+            }
+
+            // An MPIR sum may retain a carry limb above the normal
+            // destination precision. Copy into a wider allocation, then
+            // restore the original arithmetic width on the receiving lane.
+            auto &entry = Points[Count++];
+            if (!entry)
+                entry = std::make_unique<ScopedMpirComplex>(point.Bits() + GMP_NUMB_BITS);
+            mpf_set(entry->Real(), point.Real());
+            mpf_set(entry->Imag(), point.Imag());
+        }
+
+        size_t
+        Bytes() const
+        {
+            size_t bytes = 0;
+            for (const auto &point : Points)
+                if (point)
+                    bytes += 2 * (point->Bits() / GMP_NUMB_BITS + 2) * sizeof(mp_limb_t);
+            return bytes;
+        }
+    };
+
+    // A return inside 2^-d requires both component magnitudes below
+    // that threshold. A leading limb supplies a necessary test with no
+    // logarithm or division. It never grants permission to copy a row.
+    static bool
+    ReturnComponent(mpf_srcptr value)
+    {
+        static_assert(MinimumReturnMapDepth < GMP_NUMB_BITS);
+        if (!value->_mp_size || value->_mp_exp < 0)
+            return true;
+        constexpr auto boundary = mp_limb_t{1} << (GMP_NUMB_BITS - MinimumReturnMapDepth);
+        return value->_mp_exp == 0 && value->_mp_d[std::abs(value->_mp_size) - 1] < boundary;
+    }
+
+    // The leading occupied limb has 1..GMP_NUMB_BITS significant bits.
+    // Leave uncertain exponents and subnormals to the full projection
+    // gate. An exact zero needs no exponent check.
+    bool
+    NormalCpuCoordinate(mpf_srcptr value) const
+    {
+        return !value->_mp_size || (value->_mp_exp >= m_MinExponent && value->_mp_exp <= m_MaxExponent);
+    }
+
+    void
+    Discover(uint64_t index, const ScopedMpirComplex &point)
+    {
+        if (index > 1 && (index - 1) % RefOrbitCaptureBatchSize == 0)
+            m_Discovery->Capture(index - 1, point);
+        if (index < MinimumReturnMapBlock || m_Limit - index < MinimumReturnMapBlock ||
+            !ReturnComponent(point.Real()) || !ReturnComponent(point.Imag()))
+            return;
+        const auto norm = ReturnMapMagnitude(point);
+        if (norm.IsZero() || !ReturnMapErrorBound::Less(norm, m_BestSeen))
+            return;
+        m_BestSeen = norm;
+        m_RequestHistory = true;
+        // If the return itself saves a full parallel CPU width, its
+        // squared displacement is small enough to try training directly.
+        // For smaller savings first ask the publisher for a cheap forecast.
+        // Neither decision establishes that even one row is reusable.
+        m_Deep = -(norm.BinaryExponent() + 1) >= RefOrbitBackendPolicy::AdaptiveParallelBits;
+    }
+
+    // Rebuild only on demand. The first interval starts at the actual
+    // MPIR parameter and every other interval at a retained full-width
+    // input. Replay does not advance the live state or publish new words.
+    bool
+    RestoreCpuPrefix(size_t count)
+    {
+        const auto &checkpoints = *m_Discovery;
+        const size_t jobs = checkpoints.Count + 1;
+        auto *workers = m_Trajectory.BorrowMapWorkers();
+        const size_t lanes =
+            workers ? std::min<size_t>({jobs, TrainingLanes, Platform::LogicalProcessorCount()}) : 1;
+
+        // Reserve all slots before the workers acquire disjoint intervals.
+        // The live operands stay on the owner even during cancellation.
+        m_History.ReserveBatch(count, m_Full);
+        std::atomic<size_t> cursor{};
+        std::atomic<bool> cancelled{};
+        const auto replay = [&] {
+            // Both ping-pong allocations need the spare copy limb.
+            const auto capacity = m_Full + GMP_NUMB_BITS;
+            ScopedMpirComplex z(capacity), next(capacity), temp(m_Full);
+            next.SetWorkingBits(m_Full);
+            for (;;) {
+                const auto job = cursor.fetch_add(1, std::memory_order_relaxed);
+                if (job >= jobs || cancelled.load(std::memory_order_relaxed))
+                    return;
+                if (job) {
+                    z.Set(*checkpoints.Points[job - 1]);
+                    z.SetWorkingBits(m_Full);
+                } else {
+                    z.SetWorkingBits(m_Full);
+                    mpf_set(z.Real(), m_Cx);
+                    mpf_set(z.Imag(), m_Cy);
+                }
+                const auto first = job * checkpoints.Stride;
+                const auto end = job + 1 == jobs ? count : first + checkpoints.Stride;
+                for (auto i = first; i < end; ++i) {
+                    if ((i - first) % AbortMonitor::AbortCheckInterval == 0 &&
+                        AbortMonitor::GetStopCalculatingGlobal()) {
+                        cancelled.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    m_History.StoreReserved(i, z, {});
+                    if (i + 1 < end)
+                        m_Trajectory.ReplayCpuProduct(z, next, temp);
+                }
+            }
+        };
+        if (lanes > 1) {
+            Platform::TaskWorkers::Batch batch(
+                *workers,
+                lanes - 1,
+                [&](size_t) {
+                    MpirTlsScope tls(MpirTlsScope::Mode::Bounded);
+                    replay();
+                },
+                nullptr);
+            replay();
+            batch.Wait();
+        } else {
+            replay();
+        }
+        if (cancelled.load(std::memory_order_relaxed)) {
+            m_Cancelled = true;
+            return false;
+        }
+        m_Stats.CpuUpdates += count - jobs;
+        m_Stats.HistoryCpuUpdates += count - jobs;
+        m_Discovery.reset();
+        return true;
+    }
+
+    bool
+    FinishDiscovery(uint64_t count)
+    {
+        const auto begin = std::chrono::steady_clock::now();
+        m_RequestHistory = false;
+        if (!RestoreCpuPrefix(count))
+            return false;
+        // Restore the gain and every earlier record in chronological
+        // order. Deferring training did not consume those shorter maps.
+        for (size_t i = 0; i + 1 < count; ++i) {
+            if (StopRequested(i))
+                return false;
+            const auto z = m_History.Upper(i);
+            if (!InsideReturnMapDisk(z))
+                m_NoMoreFits = true;
+            if (!m_NoMoreFits && z.BinaryExponent() < -MinimumReturnMapDepth)
+                m_Hints.RetainPrefix(i + 1, z);
+            m_Hints.Observe(z);
+        }
+        Consider(count, m_History.Upper(count - 1));
+        m_Stats.FitNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - begin)
+                                      .count();
+        return true;
+    }
+
+    RefOrbitAdaptiveSample
+    ExactCpuSample(uint64_t index, const ScopedMpirComplex &point)
+    {
+        // The exact recovery cursor owns the already published prefix. A
+        // suffix needs no more history or gain updates. During discovery
+        // retain the same return opportunities as the general CPU path.
+        ReturnMapErrorBound norm;
+        if (!m_FullOnly && !m_Discovery) {
+            norm = ReturnMapMagnitude(point);
+            Record(index, point, {}, norm);
+        }
+        m_Trajectory.Accept(index, norm, m_Hints);
+        ++m_Stats.Direct;
+        m_Stats.MinimumHeadroom = std::min(m_Stats.MinimumHeadroom, 0.5);
+        RefOrbitAdaptiveSample sample{RefOrbitAdaptiveSource::Direct, 0, point.Real(), point.Imag()};
+        if (m_RequestHistory && !m_Deep) {
+            sample.Next = RefOrbitAdaptiveSample::CpuAction::PreviewReturn;
+        } else if ((m_FullOnly || m_Discovery) && !m_RequestHistory) {
+            m_Run = m_Trajectory.BeginCpuRun();
+            if (m_Run.X)
+                sample.Next = RefOrbitAdaptiveSample::CpuAction::Stream;
+        }
+        return sample;
+    }
+
     RefOrbitAdaptiveSample
     Ordinary(uint64_t index)
     {
         if (!m_Trajectory.Prepare(index,
-                                  m_FullOnly ? m_Full : m_Hints.NextBits(index - 1),
+                                  (m_FullOnly || m_Discovery) ? m_Full : m_Hints.NextBits(index - 1),
                                   m_Probe ? &*m_Probe : nullptr,
                                   m_H))
             return Reject(index, "recurrence stage unavailable");
+
+        if (!m_Probe) {
+            const auto *exact = m_Trajectory.ExactCpuState();
+            if (m_Discovery) {
+                if (!exact)
+                    throw FractalSharkSeriousException("Non-exact discovery input");
+                Discover(index, *exact);
+            }
+            if (exact && NormalCpuCoordinate(exact->Real()) && NormalCpuCoordinate(exact->Imag()))
+                return ExactCpuSample(index, *exact);
+        }
 
         if (m_Probe && m_Probe->Active()) {
             const auto expected = m_Probe->Expected();
@@ -792,6 +1109,8 @@ private:
                     m_Sparse->CheckMargin(index, m_H, xError, yError, Words(m_H.Real(), m_H.Imag()));
                 CaptureAnchor(index, z);
                 m_Trajectory.Accept(index, z, m_Hints);
+                if (!m_FullOnly)
+                    m_Trajectory.CheckNextCpuReturn(z);
                 break;
             }
             if (!z.IsFinite())
@@ -880,9 +1199,8 @@ private:
     {
         const auto p = plan.Length;
         const auto gain = plan.PrefixGain;
-        // Protect a sequence of returns, not a one-off block at the
-        // iteration limit. A speculative low-degree fit needs the original
-        // argument for the octic tail retry, so keep it unshifted too.
+        // A protected prefix pays off only when another full traversal
+        // is possible. Speculative fits use the unshifted argument.
         if (!m_GuardBits || plan.Speculative || p != m_History.Size() || (m_Limit - p) / 2 < p ||
             !gain.IsFinite() || gain.IsZero() || gain.BinaryExponent() < 2 * int64_t(m_GuardBits))
             return;
@@ -986,19 +1304,26 @@ private:
     bool
     Train(RefOrbitFitPlan plan)
     {
-        if (!PrepareHistory()) {
+        // A shorter fit reads only its original prefix and the latest
+        // state. It need not expand intervening blocks into individual
+        // rows. A longer fit can visit those rows and needs the full tape.
+        if ((plan.Length > m_History.Size() && !MaterializeBlocks()) || !PrepareHistory()) {
             m_Stats.Reason = "training prefix unavailable or changed words";
             return false;
         }
-        const auto start = m_History.Size();
+        const auto start = TrainingLength();
+        const auto &tip = TrainingTip();
         const auto p = plan.Length;
-        ChooseProtectedPrefix(plan);
+        // Linear maps and shorter maps start from the return itself.
+        // Only a new full passage can protect its own initial rows.
+        if (p == start && plan.Terms > 1)
+            ChooseProtectedPrefix(plan);
         if (m_Cancelled)
             return false;
         // Bound resident coefficient scratch independently of orbit
         // length. Manual ST remains single-threaded.
         const auto suffix =
-            RefOrbitPolynomialChain::ClaimPrefix(m_Map.get(), p, m_History.Upper(start - 1));
+            RefOrbitPolynomialChain::ClaimPrefix(m_Map.get(), p, tip.Upper(tip.Size() - 1));
         const auto target = suffix.empty() ? p : suffix.front().First + 1;
         constexpr size_t maximumWorkers = 16;
         auto *workers = m_Trajectory.BorrowMapWorkers();
@@ -1051,12 +1376,12 @@ private:
             m_Stats.MaxFitThreads = std::max(m_Stats.MaxFitThreads, 2u);
         // For a shorter map, H_p is the constant term, but the incoming
         // state is H_start. Verify the *first* endpoint while the old
-        // recurrence or tail is still intact. A rejected trial changes
-        // neither its cursor nor its retry seed.
+        // recurrence is still intact. A rejected trial changes
+        // neither its cursor nor the last exact checkpoint.
         if (p < start) {
             ScopedMpirComplex base(WorkBits()), endpoint(WorkBits());
             const auto baseError = m_History.Load(p - 1, base);
-            const auto seedError = m_History.Load(start - 1, m_H);
+            const auto seedError = tip.Load(tip.Size() - 1, m_H);
             ReturnMapErrorBound radius;
             if (!map->Step(base, baseError, m_H, seedError, endpoint, radius, suffix) ||
                 !Accept(endpoint, radius)) {
@@ -1082,8 +1407,7 @@ private:
             m_Trajectory.RememberBeforeSkip(start);
         m_Trajectory.Stop();
         RecordMap(beforeFit);
-        m_Offset = m_LevelTail = m_LevelEndpoints = 0;
-        m_RetriedTail = false;
+        m_Offset = m_LevelEndpoints = 0;
         m_Phase = Phase::Blocks;
         return true;
     }
@@ -1098,7 +1422,6 @@ private:
         level.Skipped =
             m_Stats.Repeated - m_Stats.InterpolationRows - m_LevelFirstInterior + m_LevelEndpoints;
         level.ProtectedSteps = m_Stats.ProtectedSteps - m_LevelFirstProtected;
-        level.Tail = m_LevelTail;
     }
 
     void
@@ -1118,8 +1441,8 @@ private:
         m_LevelFirstInterior = m_Stats.Repeated - m_Stats.InterpolationRows;
         m_LevelFirstProtected = m_Stats.ProtectedSteps;
 
-        // Failed proposals and silent retry fits contribute to the global
-        // cost but must not become levels or be charged to a later fit.
+        // Failed proposals contribute to the global cost but must not
+        // become levels or be charged to a later fit.
         auto &level = m_PolynomialLevels.emplace_back();
         level.Start = start;
         level.Length = p;
@@ -1166,19 +1489,102 @@ private:
         return true;
     }
 
-    // During a run of unshifted blocks the input disk and the frozen
-    // polynomial alone determine the next endpoint. History and precision
-    // hints are consumers of that run, never inputs to its acceptance.
-    // Store one wide endpoint per completed block. If another decision
-    // needs the run, replay the metadata in exactly the original order,
-    // without recomputing a recurrence, a fit or a published sample.
+    // A run has K copies of the same interior, each followed by its
+    // own endpoint. Ordinary continuation appends to States after those
+    // K endpoints. Store the enlarged interior radii once, independent
+    // of future variation writes. The original MPIR centers never change.
+    struct CompletedRun {
+        ReturnMapHistory States;
+        ReturnMapScratchRows<ReturnMapErrorBound> Radii;
+        size_t Blocks{};
+
+        size_t
+        Size() const
+        {
+            return Blocks * Radii.Size() + States.Size();
+        }
+    };
+
+    size_t
+    TrainingLength() const
+    {
+        auto size = m_History.Size();
+        for (const auto &run : m_CompletedRuns)
+            size += run->Size();
+        return size;
+    }
+
+    ReturnMapHistory &
+    TrainingTip()
+    {
+        return m_CompletedRuns.empty() ? m_History : m_CompletedRuns.back()->States;
+    }
+
+    // The coefficients of the forecast transformation are independent
+    // of the arriving gain. Read the interior only once per run, then
+    // apply that transformation and observe each endpoint in order.
+    bool
+    SummarizeBlocks()
+    {
+        auto &run = *m_Deferred;
+        auto summary = RefOrbitPrecisionHints::RunSummary();
+        for (size_t j = 0; j + 1 < m_Stats.Block; ++j) {
+            if (StopRequested(j))
+                return false;
+            summary.Observe(m_History.SaveRepeatedRadius(j, run.Radii));
+        }
+        run.Blocks = run.States.Size();
+        for (size_t i = 0; i < run.Blocks; ++i) {
+            if (StopRequested(i))
+                return false;
+            m_Hints.AppendSummary(summary);
+            const auto z = run.States.Upper(i);
+            if (m_ConsiderDeferred && i + 1 == run.Blocks)
+                Consider(TrainingLength() + run.Size(), z);
+            else
+                m_Hints.Observe(z);
+        }
+        m_CompletedRuns.push_back(std::move(m_Deferred));
+        m_ConsiderDeferred = false;
+        return true;
+    }
+
+    bool
+    MaterializeBlocks()
+    {
+        if (m_CompletedRuns.empty())
+            return true;
+        ScopedMpirComplex state(WorkBits());
+        for (const auto &run : m_CompletedRuns) {
+            for (size_t i = 0; i < run->States.Size(); ++i) {
+                if (i < run->Blocks) {
+                    for (size_t j = 0; j < run->Radii.Size(); ++j) {
+                        if (StopRequested(m_History.Size()))
+                            return false;
+                        m_History.RestoreRepeatedRow(j, run->Radii.Get(j));
+                    }
+                }
+                if (StopRequested(i))
+                    return false;
+                const auto radius = run->States.Load(i, state);
+                m_History.Append(state, radius, ReturnMapMagnitude(state));
+            }
+        }
+        m_CompletedRuns.clear();
+        return true;
+    }
+
+    // CPU runs can defer expansion until the next fit. The sparse GPU
+    // path still consumes the original row-by-row precision hints.
     bool
     ExpandDeferredBlocks()
     {
-        if (!m_DeferredEndpoints)
+        if (!m_Deferred)
             return true;
+        if (!m_Stats.GpuTarget)
+            return SummarizeBlocks();
         ScopedMpirComplex endpoint(WorkBits());
-        const auto count = m_DeferredEndpoints->Size();
+        const auto count = m_Deferred->States.Size();
         for (size_t block = 0; block < count; ++block) {
             for (size_t j = 0; j + 1 < m_Stats.Block; ++j) {
                 if (StopRequested(m_History.Size()))
@@ -1187,7 +1593,7 @@ private:
                 // A later, longer fit must not see the smaller source disk.
                 m_Hints.Observe(m_History.Repeat(j));
             }
-            const auto radius = m_DeferredEndpoints->Load(block, endpoint);
+            const auto radius = m_Deferred->States.Load(block, endpoint);
             const auto norm = ReturnMapMagnitude(endpoint);
             m_History.Append(endpoint, radius, norm);
             const auto z = ReturnMapErrorBound::Add(norm, radius);
@@ -1197,7 +1603,7 @@ private:
                 m_Hints.Observe(z);
         }
         m_ConsiderDeferred = false;
-        m_DeferredEndpoints.reset();
+        m_Deferred.reset();
         return true;
     }
 
@@ -1213,9 +1619,9 @@ private:
             const auto z = ReturnMapErrorBound::Add(norm, m_ReturnError);
             const bool inside = ReturnMapErrorBound::Less(z, m_Map->Plan().Domain);
             if (deferred) {
-                if (!m_DeferredEndpoints)
-                    m_DeferredEndpoints.emplace();
-                m_DeferredEndpoints->Append(m_Return, m_ReturnError, norm);
+                if (!m_Deferred)
+                    m_Deferred = std::make_unique<CompletedRun>();
+                m_Deferred->States.Append(m_Return, m_ReturnError, norm);
                 m_ConsiderDeferred = !inside;
             } else {
                 // Protected prefixes read the hints on their next ordinary
@@ -1236,158 +1642,6 @@ private:
         return {RefOrbitAdaptiveSource::Repeat, m_Offset - 1, nullptr, nullptr, following};
     }
 
-    void
-    BeginTail()
-    {
-        // Rebase on the last mapped endpoint. The first correction has
-        // scale u². The restored state sum keeps all available bits.
-        // The next correction selects its own relative product width.
-        m_Offset = 0;
-        m_Delta.Set(m_Return);
-        m_DeltaError = m_ReturnError;
-        m_StateNorm = ReturnMapErrorBound::Add(ReturnMapMagnitude(m_Return), m_ReturnError);
-        const auto bits = WorkBits();
-        m_TwoH.SetWorkingBits(bits);
-        m_Temp.SetWorkingBits(bits);
-        m_NextDelta.SetWorkingBits(bits);
-        m_Output.SetWorkingBits(bits);
-        m_Phase = Phase::Tail;
-    }
-
-    bool
-    RebuildTail()
-    {
-        // Refit this level at the largest available captured width.
-        // Previously published words remain authoritative. Silent replay
-        // needs an enclosing state, never a replacement projection.
-        auto plan = m_Map->Plan();
-        plan.Terms = RefOrbitFitPlan::MaxTerms;
-        plan.Bits.fill(m_Cap);
-        plan.FullWidth = true;
-        RefOrbitReturnPolynomial map(plan, m_Noise);
-        for (size_t j = 0; j + 1 < m_Stats.Block; ++j) {
-            if (StopRequested(j))
-                return false;
-            const auto epsilon = m_History.Load(j, m_H);
-            map.Variation();
-            const bool ready = map.Advance(m_H, epsilon, nullptr);
-            m_FitWork.ChargeRow(static_cast<uint32_t>(map.ActiveTerms()));
-            if (!ready)
-                return false;
-        }
-        // The retry starts at the same input as the original fit. For
-        // a shortened prefix this is a different row from the map base.
-        m_ReturnError = m_History.Load(m_LevelStart - 1, m_Return);
-        for (uint64_t k = 0; k < m_LevelEndpoints; ++k) {
-            ReturnMapErrorBound radius;
-            if (StopRequested(k) ||
-                !map.Step(m_Base, m_BaseError, m_Return, m_ReturnError, m_Output, radius))
-                return false;
-            m_Return.Set(m_Output);
-            m_ReturnError = radius;
-        }
-
-        // Only the tail of this level needs reconstructing. Earlier levels
-        // are already represented by certified rows in the training prefix.
-        BeginTail();
-        for (uint64_t k = 0; k < m_LevelTail; ++k) {
-            if (StopRequested(k) || !AdvanceTail(TailUse::Rebuild))
-                return false;
-        }
-        return true;
-    }
-
-    bool
-    RetryTail(uint64_t index)
-    {
-        if (!m_LevelEndpoints || m_RetriedTail)
-            return false;
-        m_RetriedTail = true;
-        ++m_Stats.Retries;
-        ClearProbe();
-        m_Stats.FailureComponent = "degree-eight reconstruction";
-        const bool certified = RebuildTail() && AdvanceTail(TailUse::Publish);
-        if (certified)
-            ClearProbe();
-        if (!m_Cancelled) {
-            Log::LogLine(__FILE__, __LINE__)
-                << "Adaptive degree-eight retry index=" << index << " p=" << m_Stats.Block
-                << " endpoints=" << m_LevelEndpoints << " prior_tail=" << m_LevelTail
-                << " certified=" << certified;
-        }
-        return certified;
-    }
-
-    bool
-    AdvanceTail(TailUse use)
-    {
-        // D = X - S_j. Rebase at S_0 = 0 when cancellation makes X a
-        // better starting delta, or when the captured prefix runs out.
-        ReturnMapErrorBound epsilon;
-        if (m_Offset == 0) {
-            mpf_set_ui(m_H.Real(), 0);
-            mpf_set_ui(m_H.Imag(), 0);
-        } else {
-            epsilon = m_History.Load(m_Offset - 1, m_H);
-        }
-        const auto v = ReturnMapMagnitude(m_Delta);
-        // Scale the relative delta precision against an absolute noise
-        // budget. A cancellation or a failed proposal never grants a skip.
-        // Silent reconstruction uses the widest possible products.
-        const auto size = ReturnMapErrorBound::Multiply(
-            v, ReturnMapErrorBound::Add(ReturnMapErrorBound::Twice(ReturnMapMagnitude(m_H)), v));
-        auto bits = WorkBits();
-        if (!m_RetriedTail && size.IsFinite() && !size.IsZero()) {
-            const auto required = int64_t(m_Full) + size.BinaryExponent() + 1;
-            bits = RoundToMpirLimbBits(
-                       static_cast<uint32_t>(std::clamp<int64_t>(required, GMP_NUMB_BITS, m_Cap))) +
-                   GMP_NUMB_BITS;
-        }
-        m_TwoH.SetWorkingBits(bits);
-        m_Temp.SetWorkingBits(bits);
-        m_NextDelta.SetWorkingBits(bits);
-        const auto doubling = ReturnMapArithmetic::Double(m_TwoH, m_H);
-        const auto addition = ReturnMapArithmetic::Add(m_Temp, m_TwoH, m_Delta);
-        const auto multiply = m_Math.Multiply(m_NextDelta, m_Temp, m_Delta);
-        const auto rounding = ReturnMapErrorBound::Add(
-            multiply, ReturnMapErrorBound::Multiply(ReturnMapErrorBound::Add(doubling, addition), v));
-
-        // (2S+D)D - (2H+d)d = (2X-(D-d))(D-d) + 2(S-H)d.
-        // m_StateNorm bounds the *true* X, including both uncertainties.
-        const auto propagation = ReturnMapErrorBound::Multiply(
-            ReturnMapErrorBound::Add(ReturnMapErrorBound::Twice(m_StateNorm), m_DeltaError),
-            m_DeltaError);
-        m_DeltaError = ReturnMapErrorBound::Add(
-            ReturnMapErrorBound::Add(
-                propagation, ReturnMapErrorBound::Twice(ReturnMapErrorBound::Multiply(epsilon, v))),
-            ReturnMapErrorBound::Add(m_Noise, rounding));
-        m_Delta.Swap(m_NextDelta);
-
-        const auto nextRadius = m_History.Load(m_Offset++, m_H);
-        const auto sumError = ReturnMapArithmetic::Add(m_Output, m_H, m_Delta);
-        const auto radius =
-            ReturnMapErrorBound::Add(ReturnMapErrorBound::Add(m_DeltaError, nextRadius), sumError);
-        m_OutputRadius = radius;
-        const auto norm = ReturnMapMagnitude(m_Output);
-        m_StateNorm = ReturnMapErrorBound::Add(norm, radius);
-        // Only an unconsumed sample needs a conversion certificate. Silent
-        // reconstruction still needs a valid disk for the next full-width step.
-        if (!InsideReturnMapDisk(m_StateNorm)) {
-            m_Stats.FailureComponent = "tail domain";
-            return false;
-        }
-        if (use == TailUse::Publish && !CheckProjections(m_Output, radius, radius))
-            return false;
-        if (m_Offset == m_Stats.Block || ReturnMapErrorBound::Less(norm, ReturnMapMagnitude(m_Delta))) {
-            m_Delta.Set(m_Output);
-            m_DeltaError = radius;
-            m_Offset = 0;
-            if (use == TailUse::Publish)
-                ++m_Stats.Rebases;
-        }
-        return true;
-    }
-
     uint64_t m_Limit;
     RefOrbitSampleFormat m_Format;
     mpf_srcptr m_Cx, m_Cy;
@@ -1405,26 +1659,33 @@ private:
     Platform::TaskWorkers *m_Workers;
     uint32_t m_GuardBits{};
     bool m_NoMoreFits{}, m_FullOnly{};
+    std::optional<CpuBoundaries> m_Discovery;
+    bool m_RequestHistory{}, m_Deep{};
+    RefOrbitAdaptiveTrajectory::CpuRun m_Run;
+    bool m_Ready{}; // First unpublished operand was already computed by StreamCpuRange.
+    int64_t m_MinExponent{RefOrbitSampleEnvelope::MinimumHdrExponent / GMP_NUMB_BITS + 1};
+    int64_t m_MaxExponent{std::numeric_limits<int32_t>::max() / GMP_NUMB_BITS - 1};
+    ReturnMapErrorBound m_BestSeen = ReturnMapErrorBound::PowerOfTwo(-MinimumReturnMapDepth);
     RefOrbitAdaptiveTrajectory m_Trajectory;
     std::optional<RefOrbitProjectionPrefix> m_Probe;
     std::optional<RefOrbitSparseReturns> m_Sparse;
     size_t m_JumpLength{}, m_JumpOffset{};
     bool m_MaybeJump{}, m_ResumeJump{};
     ReturnMapHistory m_History;
-    // The source prefix (including its variation bounds) stays immutable
-    // until all these endpoints have been expanded or the caller stops.
-    std::optional<ReturnMapHistory> m_DeferredEndpoints;
+    // One active run, then at most one additional saved run per
+    // shorter length scale. A new full passage consumes the entire list.
+    std::unique_ptr<CompletedRun> m_Deferred;
+    std::vector<std::unique_ptr<CompletedRun>> m_CompletedRuns;
     bool m_ConsiderDeferred{};
-    ReturnMapArithmetic m_Math;
-    ScopedMpirComplex m_H, m_Base, m_Return, m_Output, m_TwoH, m_Temp, m_Delta, m_NextDelta;
-    ReturnMapErrorBound m_BaseError, m_ReturnError, m_DeltaError, m_StateNorm, m_OutputRadius;
+    ScopedMpirComplex m_H, m_Base, m_Return, m_Output, m_Temp, m_Delta;
+    ReturnMapErrorBound m_BaseError, m_ReturnError;
     std::unique_ptr<RefOrbitPolynomialChain> m_Map;
     std::optional<RefOrbitFitPlan> m_Pending;
     size_t m_Offset{}, m_LevelStart{};
     bool m_PreparedEndpoint{};
-    uint64_t m_LevelTail{}, m_LevelEndpoints{};
+    uint64_t m_LevelEndpoints{};
     Phase m_Phase{Phase::Ordinary};
-    bool m_Cancelled{}, m_RetriedTail{};
+    bool m_Cancelled{};
 };
 
 RefOrbitAdaptiveGenerator::RefOrbitAdaptiveGenerator(mpf_srcptr cx,
@@ -1449,6 +1710,18 @@ void
 RefOrbitAdaptiveGenerator::ConsumeRefOrbitRepeats(size_t count)
 {
     m_State->ConsumeRepeats(count);
+}
+
+void
+RefOrbitAdaptiveGenerator::DeferCpuFit()
+{
+    m_State->DeferCpuFit();
+}
+
+bool
+RefOrbitAdaptiveGenerator::StreamCpuRange(uint64_t first, PublishSample publish, void *context)
+{
+    return m_State->StreamCpu(first, publish, context);
 }
 
 RefOrbitReturnMapStats

@@ -152,6 +152,37 @@ executable entry points.
   \code{Path.saving}, \code{Valid.extend}, \code{Valid.succ},
   \code{Valid.fit}, \code{Valid.truncate}, \code{Path.valid}.
 
+\item[CPU discovery and continuation.] Projection from full-width MPIR
+  operands, interval reconstruction, forecasts, bounded trial orders,
+  delayed history expansion, protected replay, the work comparison
+  and the gap between Adaptive and ordinary rounded samples.
+  See \cref{subsec:proof-adaptive-discovery}.
+
+  Modules \code{AdaptiveReferenceContinuation},
+  \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+
+  Results \code{normal\_of\_limb}, \code{normal\_mpir}, \code{normal\_allowance},
+  \code{exact\_gate}, \code{mpir\_bin}, \code{fast\_conversion},
+  \code{projection\_allowance}, \code{comparison\_gap}, \code{common\_grid},
+  \code{Completed.comparison},
+  \code{FastOperand.bound}, \code{Path.stream},
+  \code{Path.exact\_cpu}, \code{discovery\_necessary}, \code{discovery\_pair},
+  \code{exact\_training}, \code{Reconstruction.valid}, \code{training\_tape},
+  \code{Training.reuse\_prefix}, \code{shared\_prefix\_count}, \code{two\_lengths},
+  \code{Path.discovery\_saving}, \code{fitsTerms\_iff}, \code{proposedTerms\_mono},
+  \code{proposedTerms\_cap}, \code{fitsTerms\_shorter},
+  \code{same\_scale\_difference}, \code{shorter\_continuation},
+  \code{scaled\_return}, \code{forecast\_error}, \code{model\_escape},
+  \code{forecast\_chain}, \code{Forecast.fold\_summary}, \code{Forecast.reuse},
+  \code{materialize\_count}, \code{Forecast.run}, \code{summary\_saving},
+  \code{return\_disk}, \code{interval\_writer}, \code{exact\_intervals},
+  \code{interval\_updates}, \code{Path.interval\_saving},
+  \code{discovery\_examples}, \code{thinning\_slots}, \code{thin\_intervals},
+  \code{bounded\_writers}, \code{Tape.append}, \code{materialize\_valid},
+  \code{closedRuns.restore}, \code{shorter\_reads}, \code{frozen\_saving},
+  \code{Path.protected\_repair}, \code{Path.twice\_reused},
+  \code{Completed.discovery\_cost}.
+
 \item[Exact continuation.] Agreement at the full-width successor,
   silent repair, strict rejection and ordinary replacement.
   See \cref{subsec:proof-adaptive-rejoin}.

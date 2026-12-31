@@ -51,29 +51,26 @@ namespace FractalShark {
 
 namespace {
 // Count only the samples delivered to the renderer. A reused projection
-// still advanced the ordinary recurrence. A perturbation tail advanced one
-// step at a time. Neither kind of work belongs in the return-map savings.
+// still advances the ordinary recurrence. Training and private replay do
+// physical work without delivering any additional samples.
 std::string
 FormatReturnMapWork(const RefOrbitReturnMapStats &stats)
 {
     const auto skipped = stats.Repeated + stats.Endpoints;
     const auto interpolated = stats.InterpolationRows + stats.InterpolationBlocks;
-    const auto total = stats.Direct + skipped + stats.Tail;
+    const auto total = stats.Direct + skipped;
     const auto percent = [total](uint64_t steps) {
         return total ? 100.0 * static_cast<double>(steps) / static_cast<double>(total) : 0.0;
     };
 
     std::string work = std::format("\r\nReference steps (excluding Z0) = {}\r\n"
                                    "Ordinary recurrence steps = {} ({:.2f}%)\r\n"
-                                   "Return-map skips = {} ({:.2f}%)\r\n"
-                                   "Perturbation tail steps = {} ({:.2f}%)\r\n",
+                                   "Return-map skips = {} ({:.2f}%)\r\n",
                                    total,
                                    stats.Direct,
                                    percent(stats.Direct),
                                    skipped,
-                                   percent(skipped),
-                                   stats.Tail,
-                                   percent(stats.Tail));
+                                   percent(skipped));
     if (!skipped && stats.PolynomialLevels.empty() && stats.InterpolationLengths.empty())
         return work;
 
@@ -112,7 +109,6 @@ FormatPolynomialFits(const RefOrbitReturnMapStats &stats)
         const auto &fit = level.Training;
         info += std::format("\r\nLevel {} starting at Z{} (length {})\r\n"
                             "Protected prefix / total steps = {} / {}\r\n"
-                            "Tail steps = {}\r\n"
                             "Pieces / fitting threads = {} / {}\r\n"
                             "Training rows (CPU / CUDA / shared) = {} / {} / {}\r\n"
                             "CUDA pieces = {}\r\n"
@@ -123,7 +119,6 @@ FormatPolynomialFits(const RefOrbitReturnMapStats &stats)
                             level.Length,
                             level.ProtectedPrefix,
                             level.ProtectedSteps,
-                            level.Tail,
                             level.Pieces,
                             level.Threads,
                             fit.Rows - fit.DeviceRows,
@@ -189,7 +184,7 @@ FormatAdaptiveRefOrbitDetails(const RefOrbitReturnMapStats &stats)
                         stats.Repeated,
                         stats.Endpoints,
                         stats.Replayed);
-    if (!mapped && !stats.Tail)
+    if (!mapped)
         info += std::format("Block selection = {}\r\n", stats.Reason);
     if (stats.CpuSteps)
         info += std::format("CPU steps (ST / MT2 / MT3) = {} / {} / {}\r\n",
@@ -197,7 +192,8 @@ FormatAdaptiveRefOrbitDetails(const RefOrbitReturnMapStats &stats)
                             stats.Mt2Steps,
                             stats.Mt3Steps);
     if (stats.CpuUpdates)
-        info += std::format("CPU recurrence updates including recovery = {}\r\n", stats.CpuUpdates);
+        info += std::format("CPU updates including training history and recovery = {}\r\n",
+                            stats.CpuUpdates);
     if (stats.GpuSamples)
         info += std::format("GPU steps (Direct / NTT) = {} / {}\r\n"
                             "GPU samples including lookahead = {}\r\n",
@@ -220,13 +216,13 @@ FormatAdaptiveRefOrbitDetails(const RefOrbitReturnMapStats &stats)
     // GPU counts. Logical ordinary steps and skipped interiors count
     // only the rows published to the renderer.
     if (stats.HistoryCpuUpdates || stats.HistoryGpuSamples)
-        info += std::format("History scan (CPU updates / GPU samples) = {} / {}\r\n",
+        info += std::format("Training history (CPU updates / GPU samples) = {} / {}\r\n",
                             stats.HistoryCpuUpdates,
                             stats.HistoryGpuSamples);
     if (stats.FitWork.Rows || stats.Levels)
         info += "\r\nPolynomial preparation:\r\n";
     if (stats.FitWork.Rows)
-        info += std::format("Polynomial fitting (ms) = {:.3f}\r\n"
+        info += std::format("Polynomial preparation including history (ms) = {:.3f}\r\n"
                             "Coefficient rows trained / reused = {} / {}\r\n"
                             "CPU scalar products in coefficient updates = {}\r\n",
                             stats.FitNanoseconds / 1.0e6,

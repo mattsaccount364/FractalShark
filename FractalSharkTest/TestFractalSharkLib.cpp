@@ -5265,9 +5265,10 @@ TEST(RenderDetails_AdaptiveBreakdown)
 
     // A zoom near View 35. The two protected prefixes make the nominal
     // lengths times the number of applications a substantial overestimate.
-    stats.Direct = 2'994'254;
-    stats.Tail = 242'480;
+    stats.Direct = 3'236'734;
+    stats.HistoryCpuUpdates = 52'833;
     stats.Replayed = 81;
+    stats.CpuUpdates = stats.Direct - 1 + stats.HistoryCpuUpdates + stats.Replayed;
     stats.GpuSamples = 4'000'000; // Physical lookahead must not enter the denominator.
     const auto addLevel = [&](uint64_t start, uint64_t length, uint64_t prefix, uint64_t applications) {
         auto &level = stats.PolynomialLevels.emplace_back();
@@ -5296,9 +5297,11 @@ TEST(RenderDetails_AdaptiveBreakdown)
     const auto summary = Fractal::FormatRenderDetails(*view, false, false);
     ASSERT_TRUE(summary.Reference.contains("Reference source = Cached"));
     ASSERT_TRUE(summary.Reference.contains("Reference steps (excluding Z0) = 5585889"));
-    ASSERT_TRUE(summary.Reference.contains("Ordinary recurrence steps = 2994254 (53.60%)"));
+    ASSERT_TRUE(summary.Reference.contains("Ordinary recurrence steps = 3236734 (57.94%)"));
     ASSERT_TRUE(summary.Reference.contains("Return-map skips = 2349155 (42.06%)"));
-    ASSERT_TRUE(summary.Reference.contains("Perturbation tail steps = 242480 (4.34%)"));
+    ASSERT_TRUE(summary.Reference.contains("Training history (CPU updates / GPU samples) = 52833 / 0"));
+    ASSERT_TRUE(
+        summary.Reference.contains("CPU updates including training history and recovery = 3289647"));
     ASSERT_TRUE(summary.Reference.contains("Level 5 starting at Z452276"));
     ASSERT_TRUE(summary.Reference.contains("2067241"));
     ASSERT_TRUE(summary.Reference.contains("Training rows (CPU / CUDA / shared) = 0 / 52858 / 0"));

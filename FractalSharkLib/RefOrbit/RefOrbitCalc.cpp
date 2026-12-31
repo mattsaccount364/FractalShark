@@ -246,7 +246,7 @@ void
 ReportReturnMap(const RefOrbitReturnMapStats &stats)
 {
     const auto mapped = stats.Repeated + stats.Endpoints;
-    if (!mapped && !stats.Tail && stats.MinimumBits == stats.MaximumBits) {
+    if (!mapped && stats.MinimumBits == stats.MaximumBits) {
         const char *engine = stats.GpuTarget  ? (stats.Transform ? "GPU NTT" : "GPU Direct")
                              : stats.Mt3Steps ? "CPU MT3"
                              : stats.Mt2Steps ? "CPU MT2"
@@ -258,8 +258,8 @@ ReportReturnMap(const RefOrbitReturnMapStats &stats)
     }
     Log::LogLine(__FILE__, __LINE__)
         << "Adaptive return map ordinary=" << stats.Direct << " mapped=" << mapped
-        << " tail=" << stats.Tail << " replayed=" << stats.Replayed
-        << " exact_returns=" << stats.ExactReturns << " gpu_samples=" << stats.GpuSamples;
+        << " replayed=" << stats.Replayed << " exact_returns=" << stats.ExactReturns
+        << " gpu_samples=" << stats.GpuSamples;
 }
 
 // Local to one generation, including a failed reuse attempt. Only the
@@ -409,6 +409,93 @@ constexpr RefOrbitSampleFormat AdaptiveRefOrbitFormat =
     : std::is_same_v<T, HDRFloat<double>> ? RefOrbitSampleFormat::Hdr64
                                           : RefOrbitSampleFormat::Hdr32;
 
+// Forecast a near-return from the product of the previously published
+// 2 Z_j. Each prefix row is read at most once, irrespective of how many
+// opportunities were rejected. The estimate never enters a fit or a gate.
+class RefOrbitPrefixResponse {
+public:
+    template <class T>
+    void
+    Append(const T &x, const T &y)
+    {
+        ++m_Size;
+        if (!m_Valid)
+            return;
+        const auto convert = [&](const T &v) {
+            const HDRFloat<double> part{v};
+            constexpr auto range = INT32_MAX / 3;
+            if (part.getMantissa() == 0)
+                return HDRFloat<double>{0, 0.0};
+            if (part.getExp() < -range || part.getExp() > range) {
+                m_Valid = false;
+                return HDRFloat<double>{0, 0.0};
+            }
+            return HDRFloat<double>{part.getExp() + 1, part.getMantissa()};
+        };
+        const auto real = convert(x);
+        const auto imag = convert(y);
+        if (!m_Valid)
+            return;
+        m_Response *= HDRFloatComplex<double>{real, imag};
+        m_Response.Reduce();
+        m_Valid = m_Response.getExp() > -INT32_MAX / 2 && m_Response.getExp() < INT32_MAX / 2;
+    }
+
+    size_t
+    Size() const
+    {
+        return m_Size;
+    }
+
+    // Set a = H_p times the product of 2 H_j, 1 <= j < p. The scaled
+    // leading approximation has the recurrence v -> v^2 + a. Check
+    // v1, v2 and v3 before paying to rebuild a shallow CPU prefix.
+    // Escape here can only postpone training. An unavailable forecast
+    // leaves the proposal intact.
+    bool
+    MayRepeat(mpf_srcptr real, mpf_srcptr imag) const
+    {
+        if (!m_Valid)
+            return true;
+        // Use a wider exponent while combining the long response and
+        // tiny return. Convert to binary64 only for the radius-two test.
+        using Component = HDRFloat<double, HDROrder::Left, int64_t>;
+        const auto widen = [](HDRFloat<double> part) {
+            return Component{part.getExp(), part.getMantissa()};
+        };
+        const auto dx = widen(m_Response.getRe()), dy = widen(m_Response.getIm());
+        const auto u = widen(ProjectRefOrbitSample<HDRFloat<double>>(real).Control);
+        const auto v = widen(ProjectRefOrbitSample<HDRFloat<double>>(imag).Control);
+        const auto coordinate = [](Component part) {
+            HdrReduce(part);
+            if (part.getExp() > 4)
+                return std::copysign(16.0, part.getMantissa());
+            return part.getExp() < std::numeric_limits<double>::min_exponent - 1
+                       ? 0.0
+                       : static_cast<double>(part);
+        };
+        const double a = coordinate(dx * u + (dy * v).negate());
+        const double b = coordinate(dx * v + dy * u);
+        if (!std::isfinite(a) || !std::isfinite(b))
+            return true;
+        constexpr unsigned forecastReturns = 3;
+        double x = a, y = b;
+        for (unsigned i = 0; i < forecastReturns; ++i) {
+            if (x * x + y * y > 4.0)
+                return false;
+            const auto next = x * x - y * y + a;
+            y = 2 * x * y + b;
+            x = next;
+        }
+        return true;
+    }
+
+private:
+    bool m_Valid{true};
+    HDRFloatComplex<double> m_Response{0, 1.0, 0.0};
+    size_t m_Size{};
+};
+
 // Ordinary ST never enters this loop. A failed attempt cannot publish a
 // partially filled orbit into the cache.
 template <bool Benchmark, class Results, class StorageBuilder, class Observer>
@@ -422,6 +509,7 @@ GenerateAdaptiveRefOrbit(RefOrbitAdaptiveGenerator &engine,
                          Observer &&observe)
 {
     using T = typename Results::Type;
+    RefOrbitPrefixResponse response;
     ReturnMapScratchRows<RefOrbitProjectedPoint<T>> projected;
     const bool raw = results.GetOrbitStorage().Method == RefOrbitStorageMode::Uncompressed;
 
@@ -480,6 +568,34 @@ GenerateAdaptiveRefOrbit(RefOrbitAdaptiveGenerator &engine,
             if (publish({ProjectRefOrbitSample<T>(sample.X).Published,
                          ProjectRefOrbitSample<T>(sample.Y).Published}))
                 break;
+            if (sample.Next == RefOrbitAdaptiveSample::CpuAction::PreviewReturn && delivered < limit) {
+                while (response.Size() + 1 < delivered) {
+                    const auto offset = response.Size();
+                    if ((offset & (AbortMonitor::AbortCheckInterval - 1)) == 0 &&
+                        AbortMonitor::GetStopCalculatingGlobal())
+                        return std::nullopt;
+                    if (raw) {
+                        const auto &entry = results.GetOrbitData()[offset + 1];
+                        response.Append<T>(entry.x, entry.y);
+                    } else {
+                        const auto pair = projected.Get(offset);
+                        response.Append(pair.X, pair.Y);
+                    }
+                }
+                if (!response.MayRepeat(sample.X, sample.Y))
+                    engine.DeferCpuFit();
+            }
+            if (sample.Next == RefOrbitAdaptiveSample::CpuAction::Stream && delivered < limit) {
+                auto output = [&](mpf_srcptr x, mpf_srcptr y) {
+                    return cancelled() || publish({ProjectRefOrbitSample<T>(x).Published,
+                                                   ProjectRefOrbitSample<T>(y).Published});
+                };
+                if (engine.StreamCpu(delivered + 1, output)) {
+                    if (cancelled())
+                        return std::nullopt;
+                    break;
+                }
+            }
             continue;
         }
 

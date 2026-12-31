@@ -8,6 +8,7 @@
 #include "RefOrbit/RefOrbitMT2.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace FractalShark {
 
@@ -199,11 +200,111 @@ public:
         return radius.IsFinite();
     }
 
-    bool
-    ParallelHostStage(uint32_t bits) const
+    // Feed an independent training interval with the same MPIR destinations
+    // as the starting CPU engine. MT3 explicitly copies each square operand
+    // and doubles the rounded cross product. Never substitute the ST order.
+    void
+    ReplayCpuProduct(ScopedMpirComplex &z, ScopedMpirComplex &next, ScopedMpirComplex &temp) const
     {
-        return Route(bits, false) == RefOrbitProductRoute::Cpu &&
-               (ParallelCpu(bits) || m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT3);
+        if (m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT3) {
+            temp.Set(z);
+            mpf_mul(temp.Real(), temp.Real(), temp.Real());
+            mpf_mul(temp.Imag(), temp.Imag(), temp.Imag());
+            mpf_mul(next.Imag(), z.Real(), z.Imag());
+            mpf_mul_ui(next.Imag(), next.Imag(), 2);
+            mpf_add(next.Imag(), next.Imag(), m_Cy);
+            mpf_sub(next.Real(), temp.Real(), temp.Imag());
+            mpf_add(next.Real(), next.Real(), m_Cx);
+        } else {
+            mpf_add(temp.Real(), z.Real(), z.Imag());
+            mpf_sub(temp.Imag(), z.Real(), z.Imag());
+            mpf_mul(next.Real(), temp.Real(), temp.Imag());
+            mpf_add(next.Real(), next.Real(), m_Cx);
+            mpf_mul_2exp(temp.Real(), z.Real(), 1);
+            mpf_mul(next.Imag(), temp.Real(), z.Imag());
+            mpf_add(next.Imag(), next.Imag(), m_Cy);
+        }
+        z.Swap(next);
+    }
+
+    // An ordinary CPU operand is already the exact reference when every
+    // previous step landed on the target grid. Reading the live operands
+    // avoids rounding away a carry limb in an intermediate mpf_set. The
+    // caller must finish publication before the next Prepare or Resume.
+    const ScopedMpirComplex *
+    ExactCpuState() const
+    {
+        if (m_Stats.GpuTarget || m_Capture.Active() || m_LastBits != m_Full ||
+            m_Anchor.Bits() != m_Full || !m_Error.IsZero())
+            return nullptr;
+        return &m_Anchor;
+    }
+
+    // A scan borrows only fixed-width CPU operands. The bounds and the
+    // product schedule do not change during an interval. In particular
+    // the current state remains in the same MPIR descriptors on exit.
+    struct CpuRun {
+        mpf_ptr X{}, Y{}, Sum{}, Difference{}, NextY{};
+        mpf_srcptr Cx{}, Cy{};
+        RefOrbitMT2Worker *Worker{};
+
+        template <bool parallel>
+        void
+        Advance() const
+        {
+            if constexpr (parallel) {
+                // Start takes a private copy of 2*x before returning.
+                Worker->Start(NextY, X, Y, Cy);
+            } else {
+                mpf_mul_2exp(Sum, X, 1);
+                mpf_mul(NextY, Sum, Y);
+                mpf_add(NextY, NextY, Cy);
+            }
+            mpf_add(Sum, X, Y);
+            mpf_sub(Difference, X, Y);
+            mpf_mul(X, Sum, Difference);
+            mpf_add(X, X, Cx);
+            if constexpr (parallel)
+                Worker->Join();
+            mpf_swap(Y, NextY);
+        }
+    };
+
+    void
+    ReviewCpuOperand()
+    {
+        m_CpuPending = false;
+    }
+
+    CpuRun
+    BeginCpuRun()
+    {
+        if (!m_CpuPending || !ExactCpuState() || m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT3)
+            return {};
+        m_CpuUndo = false;
+        m_CpuNext.SetWorkingBits(m_Full);
+        m_CpuTemp.SetWorkingBits(m_Full);
+        const bool parallel = ParallelCpu(m_Full);
+        if (parallel && !m_ProductWorker)
+            m_ProductWorker.emplace(*m_Workers);
+        return {m_Anchor.Real(),
+                m_Anchor.Imag(),
+                m_CpuTemp.Real(),
+                m_CpuTemp.Imag(),
+                m_CpuNext.Imag(),
+                m_Cx,
+                m_Cy,
+                parallel ? &*m_ProductWorker : nullptr};
+    }
+
+    // A very small return can erase inherited error on the *next* product.
+    // Check a common rounding cell only at the same near returns eligible
+    // for a fit. A full-width destination alone cannot erase any error.
+    void
+    CheckNextCpuReturn(ReturnMapErrorBound upper)
+    {
+        m_CheckNextCpu = !m_Stats.GpuTarget && !m_Error.IsZero() && !upper.IsZero() &&
+                         upper.IsFinite() && upper.BinaryExponent() < -MinimumReturnMapDepth;
     }
 
     // MT2 and MT3 hold their batch lock between products. Give the team
@@ -228,7 +329,7 @@ public:
     {
         Drain();
         m_Capture.Stop();
-        m_Widen = m_CpuUndo = m_CpuPending = false;
+        m_CheckNextCpu = m_Widen = m_CpuUndo = m_CpuPending = false;
     }
 
     // Source for the next ordinary stretch following a completed block.
@@ -289,7 +390,15 @@ public:
             m_CpuPending = false;
             if (Route(requested, false) != RefOrbitProductRoute::Cpu)
                 return Resume(index - 1, m_Anchor, m_Error, requested);
+            const bool exact =
+                std::exchange(m_CheckNextCpu, false) && requested == m_Full &&
+                RefOrbitAdaptiveRounding::SameNextInput(m_Anchor, m_Error, m_Cx, m_Cy, m_Full, nullptr);
             CpuAdvance(requested);
+            if (exact) {
+                ++m_Stats.ExactReturns;
+                m_Error = {};
+                SaveExact(index, m_Anchor, false);
+            }
             return true;
         }
         if (m_Widen && !Restore(index, scratch))
@@ -717,6 +826,7 @@ private:
     bool m_CpuUndo{};
     bool m_Widen{};
     bool m_CpuPending{};
+    bool m_CheckNextCpu{};
     RefOrbitProductRoute m_LastRoute{};
     uint32_t m_LastBits{};
     // Join before any pair borrowed by a worker is destroyed.

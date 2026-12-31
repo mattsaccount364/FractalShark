@@ -544,6 +544,103 @@ theorem prefix_addresses {start q j : ℕ} (past : q ≤ start)
     j - 1 < start ∧ j - 1 < start + j - 1 ∧ start + j < start + q ∧
     start + (j - 1) + 1 = start + j := by omega
 
+/-! ### Deferred history in a run of unshifted blocks
+
+Live includes the frozen fit, the incoming endpoint disk and any stopping
+state. The proposal state cannot influence an accepted link. A declined
+link ends the run before the next decision. Endpoint rows may be tagged
+to request a new candidate before observing the last return. -/
+namespace Deferred
+
+variable {Live Row Forecast Word Driver : Type}
+
+/-- Keep one full endpoint per accepted link. Fuel permits stopping after
+any number of links, including zero. -/
+def endpoints (link : Live → Option (Live × Row)) : ℕ → Live → Live × List Row
+  | 0, s => (s, [])
+  | n + 1, s =>
+    match link s with
+    | none => (s, [])
+    | some (next, e) =>
+      let rest := endpoints link n next
+      (rest.1, e :: rest.2)
+
+/-- Eager history records each copied row (including its enlarged radius)
+and then the distinct endpoint. Forecast may include the history itself. -/
+def eager (link : Live → Option (Live × Row)) (body : List Row)
+    (observe : Forecast → Row → Forecast) : ℕ → Live → Forecast → Live × Forecast
+  | 0, s, hints => (s, hints)
+  | n + 1, s, hints =>
+    match link s with
+    | none => (s, hints)
+    | some (next, e) => eager link body observe n next (observe (body.foldl observe hints) e)
+
+/-- Expanding the saved endpoints before a decision recovers *the same*
+live state, history and forecast. No associativity, exact real arithmetic
+or invertibility is required of the rounded observation update. -/
+theorem expand_eq_eager (link : Live → Option (Live × Row)) (body : List Row)
+    (observe : Forecast → Row → Forecast) (n : ℕ) (s : Live) (hints : Forecast) :
+    let run := endpoints link n s
+    (run.1, (run.2.flatMap fun e => body ++ [e]).foldl observe hints) =
+      eager link body observe n s hints := by
+  induction n generalizing s hints with
+  | zero => rfl
+  | succ n ih =>
+    cases h : link s with
+    | none => simp [endpoints, eager, h]
+    | some pair =>
+      obtain ⟨next, e⟩ := pair
+      simpa [endpoints, eager, h, List.foldl_append] using
+        ih next (observe (body.foldl observe hints) e)
+
+/-- If publication stops, the endpoint log omits every interior observation,
+including the unfinished last block. This counts history rows only, not
+publication, arithmetic for the fit or the cost of later expansion. -/
+theorem omitted_rows (body saved finalPrefix : List Row) :
+    ((saved.flatMap fun e => body ++ [e]) ++ finalPrefix).length =
+      saved.length + (saved.length * body.length + finalPrefix.length) := by
+  induction saved with
+  | nil => simp
+  | cons e es ih =>
+    rw [List.flatMap_cons, List.append_assoc, List.length_append, ih, List.length_cons,
+      List.length_append, Nat.add_mul]
+    simp only [List.length_cons, List.length_nil, Nat.one_mul]
+    omega
+
+/-- The raw vector has the extra origin. Appends during a batch cannot
+change a previously validated source word, including its HDR exponent. -/
+theorem raw_offset (origin : Word) (prior suffix : List Word) {i : ℕ}
+    (past : i < prior.length) :
+    (origin :: (prior ++ suffix))[i + 1]? = prior[i]? := by
+  simpa using (List.getElem?_append_left (l₂ := suffix) past)
+
+/-- The offer starts at a one-based position k within a block starting
+after Z_start. A partially consumed offer cannot reach the endpoint or
+publish beyond the iteration cap. -/
+theorem interior_offer {start p k limit extra : ℕ} (past : p ≤ start)
+    (inside : 0 < k ∧ k < p) (available : start + k ≤ limit)
+    (used : extra ≤ min (p - k - 1) (limit - (start + k))) :
+    k - 1 + extra < start ∧ start + k + extra < start + p ∧
+    start + k + extra ≤ limit := by omega
+
+/-- The driver holds the delivered prefix, derivative and stop status.
+Once it stops, subsequent words do nothing. Grouping accepted repeats
+preserves the entire state even when a block ends early. -/
+def publish (stop : Driver → Bool) (step : Driver → Word → Driver)
+    (s : Driver) (words : List Word) : Driver :=
+  words.foldl (fun d w => if stop d then d else step d w) s
+
+theorem publish_batches (stop : Driver → Bool) (step : Driver → Word → Driver)
+    (batches : List (List Word)) (s : Driver) :
+    batches.foldl (publish stop step) s = publish stop step s batches.flatten := by
+  induction batches generalizing s with
+  | nil => rfl
+  | cons head tail ih =>
+    rw [List.foldl_cons, ih]
+    simp [publish, List.foldl_append]
+
+end Deferred
+
 /-- One attempted shorter fit per occupied binary length scale. Charging
 even unsuccessful fits in full, the total of their scanned lengths is
 less than twice the next power of two. Earlier levels need no rescans

@@ -661,6 +661,36 @@ the enlarged disk (\code{nested\_disk}, \code{nested\_keys}).
 \code{promoted\_repeat} checks when the recaptured word can
 stand for a previously issued word.
 
+For an unshifted run, \code{Deferred.expand\_eq\_eager} models a
+fixed list of interior rows, each carrying its enlarged radius.
+Each successful application supplies a new live state and an
+endpoint row. Induction on the allowed number of applications
+shows that expanding the endpoint list before the next decision
+recovers the same live state, history and forecast as observing
+every row immediately. The proof preserves the order of operations
+even for rounded, nonassociative forecast updates. It assumes that
+the fit and source rows stay fixed, that link acceptance is
+independent of the deferred observations and that saving and
+loading an endpoint preserves its limbs and error radius.
+For \(b\) completed blocks of length \(p\) and a final partial
+interior of length \(r\), \code{Deferred.omitted\_rows} counts
+\(b(p-1)+r\) history rows omitted if publication ends here.
+In View~28 the 55 saved endpoints replace the need to record
+882,420 additional interior rows. The count excludes publication
+work and any later expansion.
+
+\code{Deferred.raw\_offset} checks the index shift for the stored
+origin under append. \code{Deferred.interior\_offer} bounds a
+consumed run by the available source, the last interior and the
+iteration cap. \code{Deferred.publish\_batches} equates grouped
+and scalar publication of the same words for a driver that freezes
+at the first stop. The driver state can include all issued words,
+the derivative and the stopping index. These results establish
+equivalence of the bookkeeping under the existing acceptance
+tests. They assume faithful storage and the same per-word driver
+and leave the component bound of \cref{subsec:proof-adaptive-accuracy}
+unchanged.
+
 For a tail displacement \(d\) approximating \(D=X-S\), use
 \[
  (2S+D)D-(2H+d)d

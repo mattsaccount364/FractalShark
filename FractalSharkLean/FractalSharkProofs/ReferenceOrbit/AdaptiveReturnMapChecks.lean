@@ -80,6 +80,26 @@ example : 4538868 - 1 < 13610031 ∧
 #print axioms endpoint_chain
 #print axioms shortened_chain
 #print axioms prefix_addresses
+-- View 28's last block starts after Z882475. A single offer covers
+-- the remaining interior but leaves Z898520 to the endpoint check.
+example : 1 - 1 + 16043 < 882475 ∧ 882475 + 1 + 16043 < 882475 + 16045 ∧
+    882475 + 1 + 16043 ≤ 898520 :=
+  Deferred.interior_offer (start := 882475) (p := 16045) (k := 1)
+    (limit := 898520) (extra := 16043) (by decide) ⟨by decide, by decide⟩
+    (by decide) (by decide)
+
+-- All 55 endpoints, and no unfinished block. Only the 55 endpoint
+-- rows are saved, while the driver still publishes all 882475 words.
+example {α : Type} (body saved : List α) (h : body.length = 16044) (k : saved.length = 55) :
+    (saved.flatMap fun e => body ++ [e]).length = 55 + 882420 := by
+  simpa only [List.append_nil, List.length_nil, h, k, Nat.add_zero] using
+    Deferred.omitted_rows body saved []
+
+#print axioms Deferred.expand_eq_eager
+#print axioms Deferred.omitted_rows
+#print axioms Deferred.raw_offset
+#print axioms Deferred.interior_offer
+#print axioms Deferred.publish_batches
 #print axioms shorter_training_work
 #print axioms leading_upper
 #print axioms prefix_distance

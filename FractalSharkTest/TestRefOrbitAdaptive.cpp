@@ -26,8 +26,11 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -199,9 +202,10 @@ CompareExpectedSamples(const HighPrecision &cx,
     ASSERT_EQ(expectedFailure, 0u);
     const auto stats = adaptive.FinishRefOrbit();
     ASSERT_EQ(stats.CpuSteps + stats.DirectSteps + stats.TransformSteps, stats.Direct);
-    // A real-axis run can stay exact throughout without a training tape.
+    // Real-axis runs can stay exact without a training tape. A terminal
+    // polynomial run stores its endpoints, but aliases the source interiors.
     if (mpf_sgn(cy.backend()))
-        ASSERT_TRUE(stats.ScratchBytes >= count * sizeof(uint64_t));
+        ASSERT_TRUE(stats.ScratchBytes >= (count - stats.Repeated) * sizeof(uint64_t));
     ASSERT_TRUE(stats.MinimumHeadroom > 0);
     ASSERT_EQ(stats.FailureIndex, 0u);
     ASSERT_EQ(stats.Direct + stats.Repeated + stats.Endpoints + stats.Tail, count);
@@ -2209,6 +2213,171 @@ CheckReturnMapPixels(RefOrbitBackend experiment)
     check(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv2, RefOrbitStorageMode::Uncompressed);
     check(RenderAlgorithmEnum::GpuHDRx64PerturbedLAv3, RefOrbitStorageMode::LosslessFmaBitmap);
 }
+
+// View 28 uses a 320-bit ST reference, even though its pixel renderer uses
+// paired floats. Exercise the original HDR double source and the actual
+// converted render separately so LA, conversion and PNG time cannot hide a
+// regression in the publication of a long run of accepted blocks.
+constexpr uint32_t View28Side = 1080;
+constexpr uint32_t View28Block = 16'045;
+constexpr uint32_t View28Applications = 55;
+constexpr uint32_t View28Period = (View28Applications + 1) * View28Block;
+
+void
+ConfigureView28(Fractal &camera)
+{
+    camera.GetRenderPool()->Drain();
+    camera.SetResultsAutosave(AddPointOptions::EnableWithoutSave);
+    camera.View(28, false);
+    camera.SetIterType(IterTypeEnum::Bits32);
+    camera.ResetDimensions(View28Side, View28Side, 1);
+    ASSERT_EQ(camera.GetNumIterations<uint32_t>(), 1'658'880'000u);
+    ASSERT_TRUE(camera.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::GpuHDRx2x32PerturbedLAv3)));
+    camera.SetOrbitStorage({RefOrbitStorageMode::Uncompressed});
+}
+
+void
+CheckView28Blocks(const RefOrbitReturnMapStats &stats)
+{
+    CheckReturnMapBreakdown(stats);
+    ASSERT_EQ(stats.FailureIndex, 0u);
+    ASSERT_EQ(stats.Replayed, 0u);
+    ASSERT_EQ(stats.Tail, 0u);
+    ASSERT_EQ(stats.Direct, View28Block);
+    ASSERT_EQ(stats.CpuSteps, View28Block);
+    ASSERT_EQ(stats.PolynomialLevels.size(), 1u);
+    const auto &level = stats.PolynomialLevels.front();
+    ASSERT_EQ(level.Start, View28Block);
+    ASSERT_EQ(level.Length, View28Block);
+    ASSERT_EQ(level.Applications, View28Applications);
+    ASSERT_EQ(level.Skipped, View28Period - View28Block);
+    ASSERT_EQ(stats.Repeated, View28Applications * (View28Block - 1));
+    ASSERT_EQ(stats.Endpoints, View28Applications);
+    ASSERT_EQ(stats.MinimumBits, 320u);
+    ASSERT_EQ(stats.MaximumBits, 320u);
+    // A complete run needs just its first passage and endpoints. Even a
+    // duplicate tape of packed HDR source pairs would exceed this budget.
+    ASSERT_TRUE(stats.ScratchBytes < View28Period * sizeof(RefOrbitSampleWords));
+}
+
+// Keep the full little-endian word streams only when explicitly generating
+// baselines. This also permits a byte comparison between two Release builds.
+void
+CheckView28Words(const std::string &name, std::span<const uint8_t> bytes)
+{
+    RenderTests::CheckChecksum(name, bytes);
+    if (TestFramework::CurrentOptions().GenerateGoldens) {
+        std::ofstream output(name + ".bin", std::ios::binary);
+        output.write(reinterpret_cast<const char *>(bytes.data()),
+                     static_cast<std::streamsize>(bytes.size()));
+        output.close();
+        ASSERT_TRUE(output.good());
+    }
+}
+
+void
+CheckAdaptiveView28Orbit()
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveReturnMap_View28Orbit"};
+    MPIRPrecision precision{320};
+    Fractal camera{View28Side, View28Side, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+    ConfigureView28(camera);
+    const auto &view = camera.GetPtz();
+    const auto build = [&](RefOrbitBackend backend, int round) {
+        const bool adaptive = backend == RefOrbitBackend::AdaptiveReturnMap;
+        // Each build owns a fresh cache. Use the renderer's normal precision
+        // policy and disk-backed storage, leaving the stopping probe enabled.
+        RefOrbitCalc calculator{camera, UINT64_MAX};
+        calculator.SetOptions(AddPointOptions::EnableWithoutSave);
+        calculator.SetPerturbationAlg(backend);
+        const auto start = std::chrono::steady_clock::now();
+        const auto *result =
+            calculator.GetAndCreateUsefulPerturbationResults<uint32_t,
+                                                             HDRFloat<double>,
+                                                             double,
+                                                             PerturbExtras::Disable,
+                                                             RefOrbitCalc::Extras::None>(view);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        ASSERT_TRUE(result != nullptr);
+        const auto &key = result->GetReferencePrecisionKey();
+        ASSERT_EQ(key.WorkingBits, 320u);
+        ASSERT_EQ(result->GetPeriodMaybeZero(), View28Period + 1);
+        ASSERT_EQ(result->GetCountOrbitEntries(), View28Period + 1);
+        ASSERT_TRUE(key.Generator == (adaptive ? backend : RefOrbitBackend::STPeriodicity));
+        ASSERT_EQ(key.ReturnMap.has_value(), adaptive);
+        if (adaptive)
+            CheckView28Blocks(*key.ReturnMap);
+        Log::LogLine(__FILE__, __LINE__)
+            << "View28 round=" << round << " producer=" << (adaptive ? "Adaptive" : "Auto")
+            << " build_ms=" << result->GetBenchmarkOrbit()
+            << " wall_ms=" << std::chrono::duration<double, std::milli>(elapsed).count()
+            << " fit_ms=" << (adaptive ? key.ReturnMap->FitNanoseconds / 1.e6 : 0.)
+            << " scratch=" << (adaptive ? key.ReturnMap->ScratchBytes : 0);
+        if (round)
+            return;
+
+        // Avoid hashing alignment padding in HDRFloat. Include the exact
+        // exponent of each component and the synthetic origin.
+        static_assert(sizeof(RefOrbitSampleWords) == 2 * sizeof(double) + 2 * sizeof(int32_t));
+        GrowableVector<uint8_t> canonical{AddPointOptions::EnableWithoutSave, L""};
+        canonical.MutableResize((View28Period + 1) * sizeof(RefOrbitSampleWords));
+        const auto *rows = result->GetOrbitData();
+        for (size_t i = 0; i <= View28Period; ++i) {
+            const auto pair = RefOrbitSampleWords::Capture(rows[i].x, rows[i].y);
+            std::memcpy(canonical.GetData() + i * sizeof(pair), &pair, sizeof(pair));
+        }
+        CheckView28Words(adaptive ? "View28_Adaptive_HDR64" : "View28_Auto_HDR64",
+                         {canonical.GetData(), canonical.GetSize()});
+    };
+    // Round zero validates both outputs and warms the CUDA context. Timing
+    // is opt-in and never a pass/fail condition on a shared test machine.
+    const int pairs = Platform::EnvironmentVariable("FS_RETURN_MAP_VIEW28_BENCH") == "1" ? 8 : 0;
+    for (int round = 0; round <= pairs; ++round) {
+        const auto ordinary = RefOrbitBackend::Auto;
+        const auto adaptive = RefOrbitBackend::AdaptiveReturnMap;
+        build(round % 2 ? adaptive : ordinary, round);
+        build(round % 2 ? ordinary : adaptive, round);
+    }
+}
+
+void
+CheckAdaptiveView28Pixels()
+{
+    RenderTests::ScopedDirectory scratch{"AdaptiveReturnMap_View28Pixels"};
+    MPIRPrecision precision{320};
+    for (const auto backend : {RefOrbitBackend::Auto, RefOrbitBackend::AdaptiveReturnMap}) {
+        const bool adaptive = backend == RefOrbitBackend::AdaptiveReturnMap;
+        Fractal camera{View28Side, View28Side, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
+        ConfigureView28(camera);
+        camera.SetPerturbationAlg(backend);
+        camera.CalcFractal(true);
+        const auto *file = adaptive ? L"adaptive.png" : L"ordinary.png";
+        ASSERT_EQ(camera.SaveCurrentFractal(file, true, SaveOverwritePolicy::SkipExisting), 0);
+        camera.CleanupThreads(true);
+        camera.GetRenderPool()->Drain();
+        RefOrbitDetails details;
+        camera.GetSomeDetails(details);
+        ASSERT_EQ(details.InternalPeriodMaybeZero, View28Period + 1);
+        ASSERT_TRUE(details.LASize > 0);
+        ASSERT_EQ(details.ReturnMap.has_value(), adaptive);
+        if (adaptive)
+            CheckView28Blocks(*details.ReturnMap);
+        std::vector<uint32_t> counts;
+        counts.reserve(View28Side * View28Side);
+        for (size_t y = 0; y < View28Side; ++y)
+            for (size_t x = 0; x < View28Side; ++x)
+                counts.push_back(static_cast<uint32_t>(camera.GetCurIters().GetItersArrayValSlow(x, y)));
+        CheckView28Words(
+            adaptive ? "View28_Adaptive_HDR2x32_LAv3" : "View28_Auto_HDR2x32_LAv3",
+            {reinterpret_cast<const uint8_t *>(counts.data()), counts.size() * sizeof(uint32_t)});
+    }
+}
+
+const bool adaptiveView28Orbit = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_View28Orbit", CheckAdaptiveView28Orbit, true, "", true);
+const bool adaptiveView28Pixels = TestFramework::RegisterCase(
+    "AdaptiveReturnMap_View28Pixels", CheckAdaptiveView28Pixels, true, "", true);
 
 void
 CheckAdaptiveView32Capture()

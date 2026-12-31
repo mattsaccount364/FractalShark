@@ -11,8 +11,12 @@ struct GoldenChecksum {
     const char *Crc;
 };
 
-// Shared Windows Release baseline: CRC-64 of decoded RGBA16 PNG bytes or canonical reference text.
-inline constexpr std::array<GoldenChecksum, 2479> GoldenChecksums{{
+// Windows Release CRC-64 of decoded pixels, reference data or iteration counts.
+inline constexpr std::array<GoldenChecksum, 2483> GoldenChecksums{{
+    {"View28_Auto_HDR64", "dce88287214b4171"},
+    {"View28_Adaptive_HDR64", "dce88287214b4171"},
+    {"View28_Auto_HDR2x32_LAv3", "55d1a2885a256851"},
+    {"View28_Adaptive_HDR2x32_LAv3", "55d1a2885a256851"},
     {"RenderGolden_Antialiasing_Gpu1x32_View0_Bits32_Store0_Ref2_AA1_Step1_Comp20_LA0_Threads1_Load0",
      "1c7ed65ad0ad3996"},
     {"RenderGolden_Antialiasing_Gpu1x32_View0_Bits32_Store0_Ref2_AA2_Step1_Comp20_LA0_Threads1_Load0",

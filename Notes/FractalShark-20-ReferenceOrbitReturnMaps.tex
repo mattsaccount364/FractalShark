@@ -499,6 +499,31 @@ input. When assembling a larger prefix the history retains the
 variation of each copied row. Assigning the original row's smaller
 radius to a later visit could invalidate a second level.
 
+\paragraph{Deferring work during consecutive returns.}
+Once an unshifted map has passed the interior test, only the
+current endpoint disk and the fixed fit enter the next application.
+Updating the precision forecast for every copy can cost more than
+the recurrence it replaces at small working widths. Adaptive keeps
+the fitted prefix fixed and records one full endpoint disk per
+completed block. For \(b\) applications of a length-\(p\) map, the
+additional history then has \(b\) rows instead of \(bp\). The
+driver still publishes each sample in order. It can consume a run
+of consecutive interior offsets in one request, updating the
+derivative, periodicity and escape tests for each pair and stopping
+even partway through the run. The endpoint is always separate.
+
+If the driver stops, no further prediction is needed. If a later
+decision needs the history, Adaptive visits each block in order,
+appends its \(p-1\) interior rows with the enlarged radii from
+\eqref{eq:hybrid-fit-error}, then appends its saved endpoint.
+The same rounded forecast updates run in the same order before
+the next fit, width selection or tail. This costs up to \(bp\)
+metadata updates without repeating high-precision recurrence
+steps. A return outside the domain is still considered for a
+shorter fit before its forecast update. Protected prefixes need
+the forecast during the run and keep updating it immediately.
+The ordering argument appears in \cref{subsec:proof-hybrid-return}.
+
 \paragraph{Protecting a sensitive prefix.}
 A close return can place a tiny product across a rounding boundary
 when added to \(c_\star\). The resulting low bits can dominate the
@@ -934,8 +959,12 @@ pairs, training history and sparse records. Full-grid checkpoints
 and transfer windows cover a small number of batches. A CUDA fit
 stages the current batch and returns one coefficient set per piece.
 The optional linear worker uses two tiles. The active scratch limits
-do not bound the file sizes. The driver retains one rounded pair at each
-logical successor for repeat lookups even with compressed output.
+do not bound the file sizes. For uncompressed storage the driver
+looks up repeat offset \(i\) directly in output row \(i+1\), since
+row zero is the origin. For packed and lossy storage the driver keeps
+a separate exact pair for each successor. A repeat can then use
+the original projection independently of any storage rounding or
+an unfinished compressed block.
 While training is deferred, the probe stores two binary64 words and
 two 32-bit exponents per successor, a total of 24 bytes. It derives
 magnitudes from these words when forecasting a reduction.
@@ -943,7 +972,8 @@ Promotion to a training history can cost much more. For example,
 two 12,288-bit significands occupy 3,072 bytes before any metadata
 or partially filled limbs. A repeated row can share earlier limbs.
 The reported scratch bytes count logical data, including sparse
-anchors. They measure neither peak allocation nor resident memory.
+anchors and any deferred endpoints still held at the observation.
+They measure neither peak allocation nor resident memory.
 The output orbit, device workspace and LA tables are separate
 allocations.
 

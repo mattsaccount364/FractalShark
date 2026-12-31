@@ -395,8 +395,8 @@ FindCachedReference(Calculator &cache,
 }
 
 // Adaptive uses the same checked, rounded pair for stopping and publication.
-// Keep a single typed pair for absolute repeat offsets. It is independent
-// of the storage builder, which may discard samples or compress lossily.
+// Repeat offsets start at Z1. The ordinary vector already contains every
+// rounded pair, but a packed or lossy builder needs a separate exact tape.
 template <class T> struct RefOrbitProjectedPoint {
     T X;
     T Y;
@@ -423,26 +423,20 @@ GenerateAdaptiveRefOrbit(RefOrbitAdaptiveGenerator &engine,
 {
     using T = typename Results::Type;
     ReturnMapScratchRows<RefOrbitProjectedPoint<T>> projected;
+    const bool raw = results.GetOrbitStorage().Method == RefOrbitStorageMode::Uncompressed;
 
     const T one{1.0}, two{2.0}, bailout{256.0};
     T dx{1}, dy{0};
-    for (uint64_t i = 0; i < limit; ++i) {
-        if ((i & (AbortMonitor::AbortCheckInterval - 1)) == 0 &&
-            AbortMonitor::GetStopCalculatingGlobal())
-            return std::nullopt;
-        const auto sample = engine.NextRefOrbitSample(i + 1);
-        if (sample.From == RefOrbitAdaptiveSource::Cancelled)
-            return std::nullopt;
-        if (sample.From == RefOrbitAdaptiveSource::Restart)
-            return engine.FinishRefOrbit();
-
-        const auto pair = sample.From == RefOrbitAdaptiveSource::Repeat
-                              ? projected.Get(sample.Offset)
-                              : RefOrbitProjectedPoint<T>{ProjectRefOrbitSample<T>(sample.X).Published,
-                                                          ProjectRefOrbitSample<T>(sample.Y).Published};
-        projected.Append(pair);
+    uint64_t delivered = 0;
+    const auto cancelled = [&] {
+        return (delivered & (AbortMonitor::AbortCheckInterval - 1)) == 0 &&
+               AbortMonitor::GetStopCalculatingGlobal();
+    };
+    const auto publish = [&](const RefOrbitProjectedPoint<T> &pair) {
+        if (!raw)
+            projected.Append(pair);
         builder.Append(pair.X, pair.Y);
-        observe(i + 1);
+        observe(++delivered);
         T x = pair.X, y = pair.Y;
 
         // Apply the usual derivative, period and bailout rules to the same
@@ -459,7 +453,7 @@ GenerateAdaptiveRefOrbit(RefOrbitAdaptiveGenerator &engine,
             if constexpr (!Benchmark) {
                 results.SetPeriodMaybeZero(
                     static_cast<typename Results::LocalIterType>(results.GetCountOrbitEntries()));
-                break;
+                return true;
             }
         } else {
             const T previous = dx;
@@ -471,7 +465,49 @@ GenerateAdaptiveRefOrbit(RefOrbitAdaptiveGenerator &engine,
         const T a = x + cx, b = y + cy;
         T size = a * a + b * b;
         HdrReduce(size);
-        if (HdrCompareToBothPositiveReducedGT(size, bailout))
+        return HdrCompareToBothPositiveReducedGT(size, bailout);
+    };
+
+    while (delivered < limit) {
+        if (cancelled())
+            return std::nullopt;
+        const auto sample = engine.NextRefOrbitSample(delivered + 1);
+        if (sample.From == RefOrbitAdaptiveSource::Cancelled)
+            return std::nullopt;
+        if (sample.From == RefOrbitAdaptiveSource::Restart)
+            return engine.FinishRefOrbit();
+        if (sample.From != RefOrbitAdaptiveSource::Repeat) {
+            if (publish({ProjectRefOrbitSample<T>(sample.X).Published,
+                         ProjectRefOrbitSample<T>(sample.Y).Published}))
+                break;
+            continue;
+        }
+
+        // Only the generator dispatch is batched. Even a certified map can
+        // stop inside a block, before its high-precision endpoint is used.
+        // Never retain an orbit reference across a potentially growing append.
+        if (sample.Offset >= delivered || sample.FollowingRepeats >= delivered - sample.Offset ||
+            sample.FollowingRepeats >= limit - delivered)
+            throw FractalSharkSeriousException("Invalid adaptive reference repeat range");
+        size_t extra = 0;
+        bool stopped;
+        for (;;) {
+            const auto offset = sample.Offset + extra;
+            if (raw) {
+                const auto &entry = results.GetOrbitData()[offset + 1];
+                stopped = publish({entry.x, entry.y});
+            } else {
+                stopped = publish(projected.Get(offset));
+            }
+            if (stopped || extra == sample.FollowingRepeats)
+                break;
+            if (cancelled())
+                return std::nullopt;
+            ++extra;
+        }
+        if (extra)
+            engine.ConsumeRefOrbitRepeats(extra);
+        if (stopped)
             break;
     }
     auto stats = engine.FinishRefOrbit();

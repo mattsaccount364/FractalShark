@@ -394,8 +394,21 @@ public:
             CountJump(stats.InterpolationLengths, m_JumpLength, m_JumpOffset);
         if (m_Sparse)
             stats.SparseBytes = m_Sparse->Bytes();
-        stats.ScratchBytes = m_History.Bytes() + (m_Probe ? m_Probe->Bytes() : 0) + stats.SparseBytes;
+        stats.ScratchBytes = m_History.Bytes() + (m_Probe ? m_Probe->Bytes() : 0) + stats.SparseBytes +
+                             (m_DeferredEndpoints ? m_DeferredEndpoints->Bytes() : 0);
         return stats;
+    }
+
+    void
+    ConsumeRepeats(size_t count)
+    {
+        // An unshifted map has already checked the entire interior. Only
+        // its cursor and the number of published words advance here.
+        if (m_Phase != Phase::Blocks || !m_Offset || m_Map->Plan().Shift ||
+            count >= m_Stats.Block - m_Offset)
+            throw FractalSharkSeriousException("Adaptive repeat exceeds its accepted interior");
+        m_Offset += count;
+        m_Stats.Repeated += count;
     }
 
     RefOrbitAdaptiveSample
@@ -440,6 +453,10 @@ private:
         if (m_Stats.FailureIndex)
             return {RefOrbitAdaptiveSource::Restart, 0, nullptr, nullptr};
         if (m_Cancelled)
+            return CancelledSample();
+        // A return outside the fitted domain can itself start a shorter
+        // map. Only scan its history if the stopping driver asks for more.
+        if (m_ConsiderDeferred && !ExpandDeferredBlocks())
             return CancelledSample();
         if (m_Pending) {
             // A period may stop on the candidate. Fit only if the caller
@@ -502,8 +519,12 @@ private:
         if (m_Phase == Phase::Blocks) {
             if (m_Offset != 0 || std::exchange(m_PreparedEndpoint, false) ||
                 PrepareBlock(m_Limit - index + 1))
-                return EmitBlock();
+                return EmitBlock(index);
 
+            // The next precision decision and any tail refit must see the
+            // same rows and rounded forecast as an eager traversal.
+            if (!ExpandDeferredBlocks())
+                return CancelledSample();
             // If the next ordinary step still needs GPU precision, avoid a
             // long MPIR perturbation at that width. The completed endpoint
             // is a checkpoint, even when it was produced by a smaller map.
@@ -1145,29 +1166,74 @@ private:
         return true;
     }
 
-    RefOrbitAdaptiveSample
-    EmitBlock()
+    // During a run of unshifted blocks the input disk and the frozen
+    // polynomial alone determine the next endpoint. History and precision
+    // hints are consumers of that run, never inputs to its acceptance.
+    // Store one wide endpoint per completed block. If another decision
+    // needs the run, replay the metadata in exactly the original order,
+    // without recomputing a recurrence, a fit or a published sample.
+    bool
+    ExpandDeferredBlocks()
     {
+        if (!m_DeferredEndpoints)
+            return true;
+        ScopedMpirComplex endpoint(WorkBits());
+        const auto count = m_DeferredEndpoints->Size();
+        for (size_t block = 0; block < count; ++block) {
+            for (size_t j = 0; j + 1 < m_Stats.Block; ++j) {
+                if (StopRequested(m_History.Size()))
+                    return false;
+                // Repeat adds the stored variation to the original radius.
+                // A later, longer fit must not see the smaller source disk.
+                m_Hints.Observe(m_History.Repeat(j));
+            }
+            const auto radius = m_DeferredEndpoints->Load(block, endpoint);
+            const auto norm = ReturnMapMagnitude(endpoint);
+            m_History.Append(endpoint, radius, norm);
+            const auto z = ReturnMapErrorBound::Add(norm, radius);
+            if (m_ConsiderDeferred && block + 1 == count)
+                Consider(m_History.Size(), z);
+            else
+                m_Hints.Observe(z);
+        }
+        m_ConsiderDeferred = false;
+        m_DeferredEndpoints.reset();
+        return true;
+    }
+
+    RefOrbitAdaptiveSample
+    EmitBlock(uint64_t index)
+    {
+        const bool deferred = !m_Map->Plan().Shift;
         if (++m_Offset == m_Stats.Block) {
             ++m_Stats.Endpoints;
             ++m_LevelEndpoints;
             m_Offset = 0;
             const auto norm = ReturnMapMagnitude(m_Return);
-            m_History.Append(m_Return, m_ReturnError, norm);
             const auto z = ReturnMapErrorBound::Add(norm, m_ReturnError);
-            if (ReturnMapErrorBound::Less(z, m_Map->Plan().Domain)) {
-                m_Hints.Observe(z);
+            const bool inside = ReturnMapErrorBound::Less(z, m_Map->Plan().Domain);
+            if (deferred) {
+                if (!m_DeferredEndpoints)
+                    m_DeferredEndpoints.emplace();
+                m_DeferredEndpoints->Append(m_Return, m_ReturnError, norm);
+                m_ConsiderDeferred = !inside;
             } else {
-                // A return can leave this domain while remaining an
-                // excellent start for a shorter map. Offer it before
-                // advancing the predictor or starting a new recurrence.
-                Consider(m_History.Size(), z);
+                // Protected prefixes read the hints on their next ordinary
+                // step, so maintain that history eagerly.
+                m_History.Append(m_Return, m_ReturnError, norm);
+                if (inside)
+                    m_Hints.Observe(z);
+                else
+                    Consider(m_History.Size(), z);
             }
             return {RefOrbitAdaptiveSource::Endpoint, 0, m_Return.Real(), m_Return.Imag()};
         }
         ++m_Stats.Repeated;
-        m_Hints.Observe(m_History.Repeat(m_Offset - 1));
-        return {RefOrbitAdaptiveSource::Repeat, m_Offset - 1, nullptr, nullptr};
+        if (!deferred)
+            m_Hints.Observe(m_History.Repeat(m_Offset - 1));
+        const auto following =
+            deferred ? std::min<uint64_t>(m_Stats.Block - m_Offset - 1, m_Limit - index) : 0;
+        return {RefOrbitAdaptiveSource::Repeat, m_Offset - 1, nullptr, nullptr, following};
     }
 
     void
@@ -1345,6 +1411,10 @@ private:
     size_t m_JumpLength{}, m_JumpOffset{};
     bool m_MaybeJump{}, m_ResumeJump{};
     ReturnMapHistory m_History;
+    // The source prefix (including its variation bounds) stays immutable
+    // until all these endpoints have been expanded or the caller stops.
+    std::optional<ReturnMapHistory> m_DeferredEndpoints;
+    bool m_ConsiderDeferred{};
     ReturnMapArithmetic m_Math;
     ScopedMpirComplex m_H, m_Base, m_Return, m_Output, m_TwoH, m_Temp, m_Delta, m_NextDelta;
     ReturnMapErrorBound m_BaseError, m_ReturnError, m_DeltaError, m_StateNorm, m_OutputRadius;
@@ -1373,6 +1443,12 @@ RefOrbitAdaptiveSample
 RefOrbitAdaptiveGenerator::NextRefOrbitSample(uint64_t index)
 {
     return m_State->Next(index);
+}
+
+void
+RefOrbitAdaptiveGenerator::ConsumeRefOrbitRepeats(size_t count)
+{
+    m_State->ConsumeRepeats(count);
 }
 
 RefOrbitReturnMapStats

@@ -52,6 +52,19 @@ within a protected prefix. Agreement to within a spacing of a
 rounded control is a regression check. The strict bound against the
 finite unprojected state has separate arithmetic premises.
 
+\code{AdaptiveReturnMap\_\allowbreak View28Orbit} checks the
+320-bit reference for View~28 with both Auto selections. The
+checksums include both HDR binary64 significands and both
+exponents, including the origin. Adaptive must complete 55
+applications of the 16,045-step map and stop at \(Z_{898520}\)
+without a restart or a duplicate full projection buffer.
+\code{AdaptiveReturnMap\_\allowbreak View28Pixels} checks the
+iteration counts after conversion to HDR paired binary32 and
+LA~v3 rendering at \(1080\times1080\) with one sample per pixel.
+Setting \code{FS\_RETURN\_MAP\_VIEW28\_BENCH=1} adds eight
+alternating pairs of fresh reference builds after the correctness
+pass. Timing does not affect the verdict.
+
 \code{AdaptiveReturnMap\_\allowbreak DevicePolynomial} checks the
 CUDA coefficient calculations independently against a high-precision
 host calculation. The distinction matters because correctly rounded

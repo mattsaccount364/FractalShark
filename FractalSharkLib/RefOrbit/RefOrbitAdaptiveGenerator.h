@@ -17,6 +17,10 @@ struct RefOrbitAdaptiveSample {
     size_t Offset;
     mpf_srcptr X;
     mpf_srcptr Y;
+    // Additional consecutive offsets in this accepted interior, excluding
+    // the endpoint. Scalar readers may ignore the offer. No row is counted
+    // until the publisher has applied its own stopping rule.
+    size_t FollowingRepeats{};
 };
 
 // Independent of the ordinary publishing loops. Check projected words
@@ -37,6 +41,9 @@ public:
     // One-based sequential input. Pointers are borrowed until the next call.
     // Restart discards the unpublished prefix and has no sample coordinates.
     RefOrbitAdaptiveSample NextRefOrbitSample(uint64_t index);
+    // Commit only the extra repeats actually consumed from the last offer.
+    // The next sample index advances by this count as well as the first word.
+    void ConsumeRefOrbitRepeats(size_t count);
     RefOrbitReturnMapStats FinishRefOrbit() const;
 
 private:

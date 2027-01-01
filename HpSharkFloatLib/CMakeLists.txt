@@ -60,6 +60,7 @@ target_sources(HpSharkFloatLib PRIVATE
     DirectConvolutionReference.cu
     DirectConvolutionFeatureFinder.cu
     FractalViewPresets.cpp
+    LargeCoords36.h
     HighPrecision.cpp
     LAParameters.cpp
     MpirComplex.cpp

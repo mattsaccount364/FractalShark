@@ -84,6 +84,7 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::SaveRefOrbitImagExact:
         case FractalCommand::DiffRefOrbitImagMax:
         case FractalCommand::CurrentSettings:
+        case FractalCommand::PinReferenceOrbit:
         case FractalCommand::FailOnAdaptiveRestart:
             return CommandEffect::Plain;
         case FractalCommand::SquareView:
@@ -165,6 +166,10 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::Iterations32Bit:
         case FractalCommand::Iterations64Bit:
         case FractalCommand::OverrideReferenceOrbitPrecision:
+        case FractalCommand::ReferencePrecisionAuto:
+        case FractalCommand::AdaptiveGuardAuto:
+        case FractalCommand::AdaptiveGuardOff:
+        case FractalCommand::AdaptiveGuardCustom:
         case FractalCommand::LaMultithreaded:
         case FractalCommand::LaSinglethreaded:
         case FractalCommand::LaStandard:
@@ -291,8 +296,17 @@ PortableCommandHandlers::ReferencePrecisionOverrideError()
 }
 
 void
-PortableCommandHandlers::ApplyReferencePrecisionOverride(uint64_t bits)
+PortableCommandHandlers::ApplyReferencePrecisionOverride(bool guard, uint64_t bits)
 {
+    if (guard) {
+        const RefOrbitGuard value{bits ? RefOrbitGuardMode::Custom : RefOrbitGuardMode::Off,
+                                  static_cast<uint32_t>(bits)};
+        QueueEdit(GetFractal(),
+                  FractalCommand::AdaptiveGuardCustom,
+                  "set adaptive guard bits",
+                  [value](Fractal &f) { f.SetAdaptiveGuard(value); });
+        return;
+    }
     QueueEdit(GetFractal(),
               FractalCommand::OverrideReferenceOrbitPrecision,
               "override reference orbit precision",
@@ -500,6 +514,11 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
         case FractalCommand::SquareView:
             QueueEdit(GetFractal(), cmd, "square view", [](Fractal &f) { f.SquareCurrentView(); });
             return;
+        case FractalCommand::PinReferenceOrbit:
+            QueueEdit(GetFractal(), cmd, "toggle reference orbit pin", [](Fractal &f) {
+                f.ToggleReferenceOrbitPin();
+            });
+            return;
         case FractalCommand::FailOnAdaptiveRestart:
             QueueEdit(GetFractal(), cmd, "toggle Adaptive restart policy", [](Fractal &f) {
                 f.SetFailOnAdaptiveRestart(!f.FailOnAdaptiveRestart());
@@ -639,9 +658,51 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
             return;
 
         // ---- Perturbation ----
-        case FractalCommand::OverrideReferenceOrbitPrecision:
-            OnOverrideReferenceOrbitPrecision();
+        case FractalCommand::ReferencePrecisionAuto:
+            ApplyReferencePrecisionOverride(false, 0);
             return;
+        case FractalCommand::AdaptiveGuardAuto:
+            QueueEdit(GetFractal(), cmd, "automatic adaptive guard bits", [](Fractal &f) {
+                f.SetAdaptiveGuard({});
+            });
+            return;
+        case FractalCommand::AdaptiveGuardOff:
+            ApplyReferencePrecisionOverride(true, 0);
+            return;
+        case FractalCommand::OverrideReferenceOrbitPrecision:
+        case FractalCommand::AdaptiveGuardCustom: {
+            auto &fractal = GetFractal();
+            const auto *pool = fractal.GetRenderPool();
+            const auto view = pool ? pool->GetCurrentSettings() : std::nullopt;
+            const auto requested = fractal.GetReferencePrecisionOverride();
+            // Do not read the UI thread's MPIR default or fold previously
+            // applied guard bits back into the coordinate precision.
+            const uint64_t base = requested ? requested
+                                  : view && view->Facts.ReferencePlan.Precision.BaseBits
+                                      ? view->Facts.ReferencePlan.Precision.BaseBits
+                                  : view ? view->Facts.CoordinateBits
+                                         : 0;
+            if (cmd == FractalCommand::OverrideReferenceOrbitPrecision) {
+                OnOverrideReferenceOrbitPrecision({false, requested, base});
+                return;
+            }
+            auto backend = fractal.GetRequestedPerturbationAlg();
+            if (!RefOrbitBackendPolicy::IsAdaptive(backend))
+                backend = RefOrbitBackend::AdaptiveReturnMap;
+            const auto automatic =
+                RefOrbitBackendPolicy::PlanAdaptive(backend,
+                                                    requested,
+                                                    {},
+                                                    base,
+                                                    view ? view->NumIterations : 0,
+                                                    !fractal.GpuBypassed(),
+                                                    Platform::LogicalProcessorCount());
+            const auto fill = automatic.Precision.ExtraBits;
+            const auto guard = fractal.GetAdaptiveGuard();
+            OnOverrideReferenceOrbitPrecision(
+                {true, guard.Mode == RefOrbitGuardMode::Auto ? fill : guard.Bits, fill});
+            return;
+        }
         case FractalCommand::PerturbClearAll:
             QueueEdit(GetFractal(), cmd, "clear all perturbation results", [](Fractal &f) {
                 f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All);

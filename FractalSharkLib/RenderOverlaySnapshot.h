@@ -25,6 +25,9 @@ struct RenderOverlayLine {
 // back to feature summaries, reference orbits, or the mutable high-precision view.
 struct RenderOverlaySnapshot {
     std::vector<RenderOverlayPoint> ReferencePoints;
+    // Strokes for forced reuse warnings stay with the displayed counts
+    // through palette changes. They never enter iteration or PNG buffers.
+    std::vector<RenderOverlayLine> PinWarningLines;
     std::vector<RenderOverlayLine> FeatureLines;
     std::vector<RenderOverlayPoint> FeatureCenters;
 

@@ -31,11 +31,31 @@ enum class FeatureFinderBackend {
     AdaptiveGpuNtt
 };
 
+// Record what executed, including a change of GPU product on a later
+// pass. The menu and the final precision alone cannot recover that fact.
+struct FeatureFinderExecution {
+    FeatureFinderBackend Selection{FeatureFinderBackend::Auto};
+    FeatureFinderBackend First{FeatureFinderBackend::Auto};
+    FeatureFinderBackend Last{FeatureFinderBackend::Auto};
+    uint64_t Switches{};
+
+    void
+    Observe(FeatureFinderBackend engine)
+    {
+        if (First == FeatureFinderBackend::Auto)
+            First = engine;
+        else if (engine != Last)
+            ++Switches;
+        Last = engine;
+    }
+};
+
 // This value-only record can be copied to a presented frame. Physical work
 // counts every attempt. Skips count only committed main-pass intervals.
 // The final unaccelerated scan is included in the hardware totals.
 struct FeatureFinderAdaptiveStats {
     FeatureFinderBackend Choice{FeatureFinderBackend::AdaptiveReturnMap};
+    FeatureFinderExecution Execution{};
     uint64_t Period{};
     uint64_t GoalBits{};
     uint64_t CpuSteps{};

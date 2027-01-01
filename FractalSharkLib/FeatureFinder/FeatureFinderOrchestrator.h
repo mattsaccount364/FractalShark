@@ -69,6 +69,12 @@ public:
         return m_FeatureSummaries;
     }
 
+    FeatureFinderExecution
+    GetLastExecution() const
+    {
+        return m_LastExecution;
+    }
+
     std::optional<FeatureFinderAdaptiveStats>
     GetLastFeatureFinderAdaptiveStats() const
     {
@@ -94,6 +100,7 @@ private:
     Platform::TaskWorkers m_RefinementWorkers;
     std::vector<std::unique_ptr<FeatureSummary>> m_FeatureSummaries;
     FeatureFinderBackend m_FeatureFinderBackend = FeatureFinderBackend::Auto;
+    FeatureFinderExecution m_LastExecution{};
     std::optional<FeatureFinderAdaptiveStats> m_LastAdaptiveFeatureFinder;
 };
 

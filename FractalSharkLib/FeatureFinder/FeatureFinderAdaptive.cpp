@@ -8,6 +8,7 @@
 #include "FeatureFinder/FeatureFinderAdaptive.h"
 #include "FeatureFinder/FeatureSummary.h"
 #include "FeatureFinder/RefOrbitEndpointEvaluator.h"
+#include "FeatureFinderPolynomialFit.h"
 #include "MpirOrbitEval.h"
 #include "ScopedMpir.h"
 
@@ -250,7 +251,12 @@ InitializeFeatureFinderSolve(const PeriodicPointCandidate &candidate,
     // accurate. If |Z| is about 2^-r and |D| about 2^s, one step is
     // about 2^-(s+r) and the quadratic residual in parameter units is
     // about 2^-(s+2r). Avoid spending the full feature scale on each
-    // early pass. A missing residual carries no such information.
+    // early pass. A bare seed has no residual. Once the estimated
+    // slope alone exceeds the mixed polynomial grid, starting every
+    // pass at the final goal prevents both early precision reductions
+    // and reuse. Give this seed zero predicted residual bits, keeping
+    // one guard limb as usual. A very close seed can still require
+    // a fresh full-goal evaluation through the normal retry path.
     // At intermediate widths the first-pass training floor prevents
     // shrinking the arithmetic. Keep the larger goal there for a reusable
     // bivariate fit. On short operands a smaller goal can unlock the
@@ -258,11 +264,15 @@ InitializeFeatureFinderSolve(const PeriodicPointCandidate &candidate,
     // This is only a starting bid. The correction, retry and independent
     // guarded scan below never treat the search arithmetic as evidence.
     const auto residual = candidate.residual2;
+    const auto slope = (estimate + 1) / 2;
+    const bool observed = std::isfinite(residual.getMantissa()) && residual.getMantissa() > 0;
+    const bool wideSeed = residual.getMantissa() == 0 &&
+                          slope > HpShark::FeatureFinderFitDigit::MaxBits &&
+                          data.period >= 2 * MinimumReturnMapBlock;
     if ((state->Full > HpShark::DirectConvolution::Policy::AutoMinimumBits ||
          state->Full <= FeatureFinderFitWorkspace::ShortBits) &&
-        estimate > 0 && std::isfinite(residual.getMantissa()) && residual.getMantissa() > 0) {
-        const auto slope = (estimate + 1) / 2;
-        const auto twiceGain = std::max<int64_t>(0, -int64_t(residual.getExp()));
+        estimate > 0 && (observed || wideSeed)) {
+        const auto twiceGain = observed ? std::max<int64_t>(0, -int64_t(residual.getExp())) : 0;
         state->Goal = std::min(state->Goal, FeatureFinderCorrectionGoal(bits, slope + twiceGain));
     }
     if (std::filesystem::exists(FeatureFinderAdaptiveCheckpointFor(stats.Choice))) {
@@ -392,6 +402,13 @@ public:
             curvature.IsZero() ? int64_t(bits) : 2 * useful - (curvature.BinaryExponent() - slope);
         state.Goal =
             std::max(state.Goal, FeatureFinderCorrectionGoal(bits, std::max(useful, predicted)));
+        // A slope error is multiplied by the next displacement in the
+        // Newton residual. If that displacement costs n bits, a t-bit
+        // correction asks for t-n relative bits of slope. In particular a
+        // tiny value remainder alone does not justify dropping mixed terms.
+        // The actual quotient and the stored displacement are checked above.
+        const auto incoming = static_cast<uint32_t>(std::clamp<int64_t>(useful, 0, state.Goal));
+        state.SlopeGoal = state.Goal - incoming;
         // When the applied step still costs more than a target unit,
         // a small curvature term alone can send an unfinished solve
         // through two scans. Keep using the available maps until the
@@ -571,7 +588,8 @@ FeatureFinderAdaptive::RefineAdaptiveCandidate(FeatureSummary &feature) const
                 << stats.DeviceFitJoins << " CUDA joins in " << stats.DeviceFitRounds << " rounds, "
                 << stats.FitFallbacks << " fit fallbacks, expanded " << stats.ExpandedInteriors << " of "
                 << stats.DeferredInteriors << " deferred interiors, " << stats.TableDivisions
-                << " table divisions, " << stats.DeferredTables << " tables deferred.";
+                << " table divisions, " << stats.DeferredTables << " tables deferred, peak "
+                << stats.MaxNodes << " table nodes.";
         return true;
     };
     while (!FeatureRefinementCancelled()) {

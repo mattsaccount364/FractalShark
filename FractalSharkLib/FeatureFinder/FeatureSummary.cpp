@@ -22,6 +22,7 @@ FeatureSummary::SetFound(const HighPrecision &foundX,
                          const HighPrecision &intrinsicRadius)
 {
     Refined = false;
+    m_Execution = {};
     m_AdaptiveStats.reset();
     FoundX = foundX;
     FoundY = foundY;
@@ -39,6 +40,7 @@ FeatureSummary::SetFound(const HighPrecision &foundX,
 void
 FeatureSummary::ClearCandidate()
 {
+    m_Execution = {};
     m_AdaptiveStats.reset();
     m_candidate = nullptr;
 }
@@ -54,6 +56,7 @@ FeatureSummary::SetCandidate(std::unique_ptr<PeriodicPointCandidate> cand)
 {
     // A refinement belongs to one seed, period, search radius and goal.
     Refined = false;
+    m_Execution = {};
     m_AdaptiveStats.reset();
     m_candidate = std::move(cand);
 }
@@ -340,6 +343,7 @@ FeatureSummary::ComputeZoomFactor(const PointZoomBBConverter &ptz) const
 void
 FeatureSummary::SetRefined()
 {
+    m_Execution = {};
     m_AdaptiveStats.reset();
     Refined = true;
 }
@@ -347,6 +351,7 @@ FeatureSummary::SetRefined()
 void
 FeatureSummary::SetAdaptive(const FeatureFinderAdaptiveStats &stats)
 {
+    m_Execution = stats.Execution;
     m_AdaptiveStats = stats;
     Refined = true;
 }

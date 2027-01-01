@@ -21,6 +21,11 @@ struct FeatureFinderFitWorkspace {
     bool UseDevice(uint64_t length, size_t degree, uint32_t bits, bool entranceOnly) const;
     uint32_t HistoryBits{};
     ReturnMapHistory History;
+    // Wide GPU fits retain one scalar batch and its right endpoint.
+    // History[0] still identifies the parameter and its input disk.
+    // A published coefficient checkpoint names the last row of Window
+    // when nonempty, and History[FittedLength-1] otherwise.
+    ReturnMapHistory Window;
     // A single coefficient checkpoint follows the scalar tape. It can
     // seed a longer fit even when that fit needs fewer diagonals. A fit
     // remains responsible for its own domain and omitted tail.
@@ -31,6 +36,11 @@ struct FeatureFinderFitWorkspace {
     // propagated coordinate disks. These belong to a single parameter.
     ReturnMapScratchRows<uint64_t> AnchorIndices;
     ReturnMapHistory Anchors;
+    // When several jumps left gaps wider than a CUDA batch, build a
+    // temporary denser index at the current training width. Never mix
+    // these replayed disks with observations from the main trajectory.
+    ReturnMapScratchRows<uint64_t> CutIndices;
+    ReturnMapHistory Cuts;
     // These two bounded staging mappings survive between batches.
     // Their logical contents are overwritten before each submission.
     ReturnMapScratchBuffer<uint8_t> Grids, Digits;
@@ -98,7 +108,13 @@ private:
 // into the ordinates before fitting.
 class FeatureFinderDerivativeTable {
 public:
-    static constexpr size_t MaxNodes = 8;
+    // Counts include the critical entrance. Reserve indices only. The
+    // wide nodes and coefficients are allocated on successful insertion.
+    static constexpr size_t InitialNodes = 8;
+    // Only an unresolved analytic remainder can open another tier.
+    // Unlike a reference fit, the table includes the critical entrance
+    // in its count and retains one divided-difference diagonal.
+    static constexpr size_t MaxNodes = 128;
     explicit FeatureFinderDerivativeTable(uint32_t bits);
     ~FeatureFinderDerivativeTable();
     bool Append(const FeatureFinderJet &node,
@@ -119,6 +135,13 @@ private:
 };
 
 enum class FeatureFinderJumpKind { None, Polynomial, Interpolation };
+
+// Both exponents are measured in bits. Value is an absolute error goal
+// in parameter units, Slope is a relative target for omitted terms.
+struct FeatureFinderMapGoal {
+    uint32_t Value;
+    uint32_t Slope;
+};
 
 struct FeatureFinderMapJump {
     uint64_t Length{};
@@ -153,7 +176,7 @@ public:
     uint64_t Boundary() const;
     FeatureFinderMapJump Try(uint64_t index,
                              const FeatureFinderJet &state,
-                             uint32_t goal,
+                             FeatureFinderMapGoal goal,
                              FeatureFinderJet &out);
     size_t Bytes() const;
 

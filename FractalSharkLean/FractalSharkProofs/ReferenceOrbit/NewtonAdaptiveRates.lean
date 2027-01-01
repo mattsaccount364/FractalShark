@@ -77,6 +77,34 @@ theorem center (path : Path a start p d l x e) (w : Delivered m a b x e tol) :
     ⟨(norm_nonneg _).trans hz, (norm_nonneg _).trans hd, (norm_nonneg _).trans hq⟩
   exact ⟨w.separated x inside, le_rfl, le_rfl⟩
 
+/-- The entrance-only model omits the mixed terms. Its slope reserve
+must cover the difference between the next absolute target t and
+the incoming displacement exponent n. The fixed floor is two MPIR
+limbs. Both exponents are in bits, independently of the work grid. -/
+def mixedBits (t n : ℕ) := max (2*64) (t-n)
+
+theorem mixed_minimum (b t n : ℕ) :
+    mixedBits t n ≤ b ↔ 128 ≤ b ∧ t ≤ n+b := by
+  unfold mixedBits
+  omega
+
+/-- The weighted mixed remainder contributes M/r to the slope disk
+and nothing to the value. This gives the slope premise shared by
+newton and halley after addition of the other transported errors.
+The product conclusion requires an actual displacement bound. A
+forecast of that size is insufficient for accepting a correction. -/
+theorem mixed_slope {r M D rest other step : ℝ}
+    (radius : 0 < r) (nonneg : 0 ≤ M) (scale : 0 ≤ D)
+    (fit : M ≤ D * r * dyadic (mixedBits t n))
+    (prior : AtBits rest other (t-n)) (small : AtBits step ρ n) :
+    let bill := rest + (NewtonAdaptiveAxes.derivatives r M).d
+    AtBits bill (other+D) (t-n) ∧ AtBits (bill*step) ((other+D)*ρ) t := by
+  have cost : AtBits (M/r) D (mixedBits t n) := by
+    refine ⟨div_nonneg nonneg radius.le, scale, (div_le_iff₀ radius).mpr ?_⟩
+    exact fit.trans_eq (mul_right_comm _ _ _)
+  have combined := prior.plus (cost.weaken (le_max_right _ _))
+  exact ⟨combined, (combined.times small).weaken (by omega)⟩
+
 /-- The value and stored displacement use the outgoing precision.
 For a full doubling, the derivative needs only the incoming precision. -/
 theorem newton (path : Path a start p d l x e) (w : Delivered .newton a b x e tol)

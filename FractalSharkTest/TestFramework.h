@@ -26,6 +26,9 @@ struct TestCase {
     bool RequiresGpu{};
     std::string DisabledReason;
     bool Golden{};
+    // Multi-minute or multi-hour jobs must stay dormant even in a GPU sweep,
+    // a golden generation run or an exact --filter match.
+    bool ExplicitOnly{};
 };
 
 inline std::vector<TestCase> &
@@ -54,6 +57,13 @@ RegisterCase(std::string name,
     return true;
 }
 
+inline bool
+RegisterLongGpuCase(std::string name, std::function<void()> function)
+{
+    Registry().push_back({std::move(name), std::move(function), true, {}, false, true});
+    return true;
+}
+
 [[noreturn]] inline void
 Fail(const char *file, int line, const std::string &msg)
 {
@@ -74,6 +84,7 @@ struct RunOptions {
     bool GenerateGoldens{};
     bool ExportCpuProofTraces{};
     std::string OutputDirectory;
+    std::string LongTest;
 };
 
 inline RunOptions &
@@ -126,6 +137,8 @@ Matches(std::string_view pattern, std::string_view name)
 inline bool
 IsSelected(std::string_view name, const RunOptions &options)
 {
+    if (!options.LongTest.empty())
+        return name == options.LongTest;
     bool included = options.Filters.empty();
     for (const auto &pattern : options.Filters) {
         included = included || Matches(pattern, name);
@@ -160,7 +173,8 @@ ParseArguments(int argc, const char *const *argv, RunOptions &options, std::stri
         } else {
             const auto equals = argument.find('=');
             const auto option = argument.substr(0, equals);
-            if (option != "--filter" && option != "--exclude" && option != "--output-dir") {
+            if (option != "--filter" && option != "--exclude" && option != "--output-dir" &&
+                option != "--run-long") {
                 error = "unknown argument: " + std::string{argument};
                 return false;
             }
@@ -174,13 +188,25 @@ ParseArguments(int argc, const char *const *argv, RunOptions &options, std::stri
                 error = std::string{option} + " requires a nonempty pattern";
                 return false;
             }
-            if (option == "--output-dir") {
+            if (option == "--run-long") {
+                if (!options.LongTest.empty() || value.find_first_of("*?") != std::string_view::npos) {
+                    error = "--run-long requires exactly one literal test name";
+                    return false;
+                }
+                options.LongTest = value;
+            } else if (option == "--output-dir") {
                 options.OutputDirectory = value;
             } else {
                 auto &patterns = option == "--filter" ? options.Filters : options.Exclusions;
                 patterns.emplace_back(value);
             }
         }
+    }
+    if (!options.LongTest.empty() &&
+        (!options.UseGpu || !options.Filters.empty() || !options.Exclusions.empty() ||
+         options.GenerateGoldens || options.ExportCpuProofTraces)) {
+        error = "--run-long requires --use-gpu and cannot be combined with filters or generation";
+        return false;
     }
     return true;
 }
@@ -193,6 +219,7 @@ PrintHelp(std::ostream &output)
               "                        [--use-gpu] [--generate-goldens] [--output-dir PATH]\n"
               "                        [--export-cpu-proof-traces]\n"
               "GPU cases require --use-gpu; disabled incomplete cases never execute.\n"
+              "Long GPU cases (minutes to hours) require Release and --use-gpu --run-long EXACT_NAME.\n"
               "CRC baseline cases run only in Release builds.\n"
               "Generation writes candidate CRCs and retains images; it does not validate goldens.\n"
               "Patterns match full names case-sensitively: * matches any sequence, ? one character.\n"
@@ -217,7 +244,13 @@ RunTests(std::span<const TestCase> tests,
     size_t generated = 0;
     size_t selected = 0;
     for (const auto &test : tests) {
-        selected += IsSelected(test.name, options);
+        if (!IsSelected(test.name, options))
+            continue;
+        if (!options.LongTest.empty() && !test.ExplicitOnly) {
+            errors << "error: --run-long requires a long GPU case\n";
+            return 2;
+        }
+        ++selected;
     }
     if (selected == 0) {
         errors << "error: no tests selected (" << tests.size() << " registered)\n";
@@ -233,6 +266,8 @@ RunTests(std::span<const TestCase> tests,
                 if (!test.DisabledReason.empty()) {
                     output << " [disabled: " << test.DisabledReason << ']';
                 }
+                if (test.ExplicitOnly)
+                    output << " [disabled unless --run-long " << test.name << ", minutes to hours]";
                 output << '\n';
             }
         }
@@ -250,12 +285,23 @@ RunTests(std::span<const TestCase> tests,
             ++disabled;
             continue;
         }
+        if (test.ExplicitOnly && (options.LongTest != test.name || !options.UseGpu ||
+                                  options.GenerateGoldens || options.ExportCpuProofTraces)) {
+            output << "  DISABLED: " << test.name << " - requires --use-gpu --run-long " << test.name
+                   << " (minutes to hours)\n";
+            ++disabled;
+            continue;
+        }
         // CRC baselines come from Release builds. Debug CUDA uses different
         // optimization and floating-point settings, so bit-for-bit agreement
         // is not guaranteed. These tests also take fucking forever in Debug.
         // Preserve sanity: validate CRCs in Release instead of maintaining
         // a separate set of Debug goldens.
 #if defined(_DEBUG) || !defined(NDEBUG)
+        if (test.ExplicitOnly) {
+            errors << "error: --run-long requires a Release build\n";
+            return 2;
+        }
         if (test.Golden) {
             output << "  SKIP: " << test.name << " - CRC baseline tests run only in Release\n";
             ++skipped;

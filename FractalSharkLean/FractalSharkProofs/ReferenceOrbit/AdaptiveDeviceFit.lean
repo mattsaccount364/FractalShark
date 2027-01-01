@@ -32,8 +32,8 @@ variable [cfg : Layout]
 abbrev radix : ℤ := match cfg with | .orbit => 16777216 | .derivative | .entrance => 4194304
 abbrev half : ℤ := match cfg with | .orbit => 8388608 | .derivative | .entrance => 2097152
 abbrev digitBits : ℤ := match cfg with | .orbit => 24 | .derivative | .entrance => 22
-abbrev capacityDigits : ℕ := match cfg with | .orbit => 240 | .derivative => 559 | .entrance => 1676
-abbrev productBudget : ℕ := match cfg with | .orbit => 10 | .derivative => 42 | .entrance => 14
+abbrev capacityDigits : ℕ := match cfg with | .orbit => 240 | .derivative => 559 | .entrance => 3631
+abbrev productBudget : ℕ := match cfg with | .orbit => 10 | .derivative => 42 | .entrance => 16
 
 theorem radix_pos : 0 < radix := by cases cfg <;> decide
 

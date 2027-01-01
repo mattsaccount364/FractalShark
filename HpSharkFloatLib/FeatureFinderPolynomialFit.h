@@ -13,12 +13,18 @@ struct FeatureFinderFitDigit {
     static constexpr int Radix = 1 << Bits;
     static constexpr int MaxBits = 12'288;
     static constexpr int MaximumDigits = (MaxBits + Bits - 1) / Bits;
-    // A pure entrance coefficient has k-1 nonlinear summands. The
-    // bivariate triangle has up to eighteen in a single output column.
-    static constexpr int WideDegree = 5;
-    static constexpr int WideBits = 3 * MaxBits;
-    static constexpr int WideDigits = (WideBits + Bits - 1) / Bits;
     static constexpr int MaxDegree = 7;
+    // A pure k-th power has k-1 nonlinear products plus the doubled
+    // linear one, each with two real products per component. Folded
+    // digits are bounded by three radix units. Spend the available
+    // signed-column range, rounding down to a whole 32-limb tile.
+    static constexpr int WideDegree = MaxDegree;
+    static constexpr int WideProducts = 2 * (WideDegree + 1);
+    static constexpr int ColumnRoom = (1 << (63 - 2 * Bits)) - 1;
+    static constexpr int SafeDigits = ColumnRoom / (9 * WideProducts);
+    static constexpr int TileBits = 32 * 32;
+    static constexpr int WideBits = (SafeDigits * Bits / TileBits) * TileBits;
+    static constexpr int WideDigits = (WideBits + Bits - 1) / Bits;
     static constexpr int MaxTerms = MaxDegree * (MaxDegree + 3) / 2;
 };
 

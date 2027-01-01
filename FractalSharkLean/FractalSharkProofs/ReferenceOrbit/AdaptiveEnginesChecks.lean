@@ -223,6 +223,79 @@ example : slot (.pin .ntt) ≠ slot (.pin .gpuDirect) := by decide
 #print axioms AdaptiveReference.Path.protected_repair
 #print axioms AdaptiveReference.Path.twice_reused
 #print axioms AdaptiveReference.auto
+#print axioms AdaptiveReference.guard_size
+#print axioms AdaptiveReference.guard_u64
+example : AdaptiveReference.guardBits (2^31-2) = 384 ∧
+    AdaptiveReference.guardBits (2^31-1) = 384 ∧
+    AdaptiveReference.guardBits (2^31) = 448 ∧
+    AdaptiveReference.guardBits (2^32) = 448 ∧
+    AdaptiveReference.guardBits (2^63-2) = 448 ∧
+    AdaptiveReference.guardBits (2^63-1) = 448 ∧
+    AdaptiveReference.guardBits (2^63) = 512 ∧
+    AdaptiveReference.guardBits (2^64-1) = 512 := by decide
+#print axioms AdaptiveReference.limbCeil_spec
+#print axioms AdaptiveReference.interpolation_spend
+#print axioms AdaptiveReference.auto_spend
+#print axioms AdaptiveReference.start_preserved
+#print axioms AdaptiveReference.auto_manual
+#print axioms AdaptiveReference.auto_geometry
+#print axioms AdaptiveReference.custom_plan
+#print axioms AdaptiveReference.spend_monotone
+#print axioms AdaptiveReference.reserve_noise
+#print axioms AdaptiveReference.guard_charge_iff
+#print axioms AdaptiveReference.guard_minimal
+#print axioms AdaptiveReference.spend_maximal
+#print axioms AdaptiveReference.charge_sum
+#print axioms AdaptiveReference.summed_charge_iff
+#print axioms AdaptiveReference.guard_bit_slack
+#print axioms AdaptiveReference.guard_limb_slack
+#print axioms AdaptiveReference.charge_spacing
+#print axioms AdaptiveReference.guard_obstruction
+#print axioms AdaptiveReference.guardCharge_pos
+#print axioms AdaptiveReference.GuardStage.split_push
+#print axioms AdaptiveReference.GuardStage.uncharged_iff
+#print axioms AdaptiveReference.GuardStage.exhausted
+#print axioms AdaptiveReference.GuardStage.required_bits
+#print axioms AdaptiveReference.GuardStage.budget_iff
+#print axioms AdaptiveReference.GuardStage.checked_chain
+#print axioms AdaptiveReference.GuardStage.room_iff
+#print axioms AdaptiveReference.GuardStage.fits_iff
+#print axioms AdaptiveReference.GuardStage.headroom_admits
+#print axioms AdaptiveReference.GuardStage.guarded_chain
+#print axioms AdaptiveReference.nearest_screen
+#print axioms AdaptiveReference.endpoint_work
+#print axioms AdaptiveReference.earlier_first
+#print axioms AdaptiveReference.worker_partition
+
+private def wideReference : AdaptiveReference.GuardRequest :=
+  ⟨1080512,2147483646,.ntt,false,true,true⟩
+
+-- Match the native escape test. If only the low word reaches the
+-- planner, the count fails the minimum sparse-passage requirement.
+example : ({ wideReference with base := 80000, iterations := 2^32 + 512 }).plan .auto =
+    some (.ntt,80448) := by decide
+example : ({ wideReference with base := 80000, iterations := 512 }).plan .auto =
+    some (.ntt,80000) := by decide
+example : wideReference.plan .auto = some (.ntt,1080896) := by decide
+example : wideReference.plan .off = some (.ntt,1080512) := by decide
+example : wideReference.plan (.custom 65) = some (.ntt,1080640) := by decide
+example : ({ wideReference with manualBase := true }).plan .auto = some (.ntt,1080512) := by decide
+example : ({ wideReference with sameTransform := false }).plan .auto = some (.ntt,1080512) := by decide
+example : ({ wideReference with base := 131072, start := .gpuDirect }).plan (.custom 1) = none := by decide
+example : ({ wideReference with base := 131072 }).plan (.custom 1) = some (.ntt,131136) := by decide
+example : AdaptiveReference.activeWindow 1080896 = 33778 ∧
+    AdaptiveReference.storageWords 1080896 = 65536 := by decide
+example : AdaptiveReference.activeWindow 10000000 = 312500 ∧
+    AdaptiveReference.storageWords 10000000 = 524288 := by decide
+example : AdaptiveReference.interpolationBits 2147483646 128 = 0 ∧
+    AdaptiveReference.interpolationBits 2147483646 320 = 65 ∧
+    AdaptiveReference.interpolationBits 2147483646 384 = 128 := by decide
+#print axioms AdaptiveReference.guarded_noise
+#print axioms AdaptiveReference.guarded_interpolation
+#print axioms AdaptiveReference.guarded_contract
+example : AdaptiveReference.guardBits 2147483646 = 384 := by decide
+example : AdaptiveReference.storageWords (86848 + AdaptiveReference.guardBits 2147483646) =
+    AdaptiveReference.storageWords 86848 := by decide
 #print axioms AdaptiveReference.st
 #print axioms AdaptiveReference.mt2
 #print axioms AdaptiveReference.mt3

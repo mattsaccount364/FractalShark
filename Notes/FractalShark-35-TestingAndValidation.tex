@@ -14,6 +14,9 @@ regressions, including explicitly selected CUDA cases.
 \code{HpSharkFloatTest} checks the high-precision GPU arithmetic
 that supplies reference samples (\cref{subsec:ref-orbit-gpu}).
 The final image checks how those pieces work together.
+The Windows Release measurements in \cref{sec:adaptive-measurements}
+pair the timing results with independent checks on reference words,
+pixel counts and refined coordinates.
 
 \paragraph{Locating a discrepancy.}
 A comparison is meaningful only after the inputs and observation
@@ -65,6 +68,12 @@ Setting \code{FS\_RETURN\_MAP\_VIEW28\_BENCH=1} adds eight
 alternating pairs of fresh reference builds after the correctness
 pass. Timing does not affect the verdict.
 
+\code{AdaptiveReturnMap\_\allowbreak ArithmeticGuard} checks
+the width decision in \cref{par:hybrid-guard}. It exercises a
+storage boundary, fixed precision, manual products, a short
+iteration limit and an actual automatic publication. The
+nominal MPIR precision must survive the widened computation.
+
 \code{AdaptiveReturnMap\_\allowbreak DevicePolynomial} checks the
 CUDA coefficient calculations independently against a high-precision
 host calculation. The distinction matters because correctly rounded
@@ -94,8 +103,8 @@ For View~32,
 \code{FS\_RETURN\_MAP\_VIEW32\_WIDE=1} compares the fixed prefix
 with ST at the preset precision. The separate
 \code{FS\_RETURN\_MAP\_VIEW32\_FULL=1} test constructs complete
-HDR binary64 references with Adaptive and ordinary GPU generation.
-It checks the period, counts, longest repeated run, presence of
+HDR binary64 references using Adaptive and an ordinary GPU
+control at the same arithmetic width. It checks the period, counts, longest repeated run, presence of
 actual jumps, and every projected pair. It reports unequal pairs
 and permits adjacent values after aligning HDR exponents. The
 ordinary GPU comparison alone cannot establish the unprojected bound
@@ -112,6 +121,98 @@ first disagree and fail the gate at \(35{,}452\), while the
 cubic passes through that index. The independent exact-parameter
 calculation in \cref{subsec:proof-return-replay} explains why
 so many earlier matching samples leave the result undecided.
+
+\paragraph{Iteration limits and arithmetic guards.}
+The CPU test exercises both renderer ceilings. It also
+checks the full unsigned input to the planner in
+\code{AdaptiveReturnMap\_\allowbreak GuardPolicy},
+including each side of \(2^{31}\) and \(2^{63}\).
+For a fixed, eligible NTT allocation it checks the proposed
+reserve, effective width and available interpolation bits
+without constructing a reference of that length. The GPU test
+\code{AdaptiveReturnMap\_\allowbreak ArithmeticGuard} generates
+a short escaping reference with both counter sizes. A 64-bit
+limit of \(2^{32}+512\) must deliver 448 extra bits to the
+published reference. Truncation to the low word would give a
+limit of 512 and suppress the reserve entirely. The proof for
+the entire input range is in \cref{par:proof-adaptive-guard}.
+
+\paragraph{Wide interpolation and the View~33 regression.}
+\code{AdaptiveReturnMap\_\allowbreak InterpolationNodeBudget}
+keeps a synthetic history fixed while changing precision. The
+proposals exercise all five order ranges in \cref{subsec:hybrid-jumps}.
+An insufficient history and a shorter span with too little work
+allowance must both avoid endpoint evaluation. The
+\code{InterpolationMiddleHistory} test puts the useful observations
+outside both chronological windows and repeats the experiment with
+those deep returns removed. The clustered-node test compares serial
+and parallel sums through 128 nonzero nodes against a separate dyadic
+oracle. It covers mixed product widths, an exact node hit,
+cancellation and collisions.
+
+Two additional Release GPU jobs require the exact name after
+\code{-{}-use-gpu -{}-run-long}. The
+\code{AdaptiveReturnMap\_\allowbreak MultiMillionDigits} job checks
+a short NTT prefix against MPIR at ten million bits and checks a
+17-term endpoint at that width. It also evaluates all 128 nonzero
+terms at 2,200,000 bits. A separate quadratic calculation on a
+wider grid supplies the exact dyadic target in both cases.
+These checks measure arithmetic capacity. A complete deep
+render can require far more time and storage. \code{View33\_Reference}
+constructs the complete HDR binary64 source at the preset center
+with automatic guards. It checks the stop, a jump above eight
+nonzero inputs, physical device work and the absence of replay.
+Allow many minutes and several GiB of working space. The optional
+\code{FS\_RETURN\_MAP\_VIEW33\_WORDS} variable names an earlier
+native \code{RefOrbitSampleWords} trace including \(Z_0\).
+The comparison counts unequal pairs and checks adjacency after
+exponent alignment. Two Adaptive runs agreeing does not establish
+the absolute error of either.
+
+\paragraph{The four long View~36 checks.}
+\label{par:testing-view36}
+The period \(30{,}283{,}355\) example separates refinement from
+the reference built for the final image. Each test can take
+minutes to hours on a CUDA workstation. All four remain disabled
+in ordinary runs, including GPU runs and exact name filters.
+Select one literal name in a Release build, for example
+\begin{lstlisting}
+Release\FractalSharkTest.exe --use-gpu --run-long View36_Reference
+\end{lstlisting}
+The runner rejects wildcard names, multiple long selections,
+inclusion or exclusion filters, golden generation and proof
+trace export with this option. Each case uses its own scratch
+directory. The fixtures include the saved dyadic inputs, so an
+interactive checkpoint is unnecessary.
+\begin{description}
+ \item[\code{View36\_FreshSolve}.] Start at the stored seed
+ with no search residual. Require the correct period, an accepted
+ result and both coordinates within \(2^{-86958}\) of the saved
+ center. Mapped steps must outnumber ordinary correction steps,
+ excluding a separate validation scan. Replay must be zero.
+ \item[\code{View36\_LastCorrection}.] Apply the same requirements
+ after writing a checkpoint at correction 9 with the production
+ writer. The orbit starts again at zero with no trained maps.
+ A successful result must report a resume.
+ \item[\code{View36\_Reference}.] Compare every HDR binary64
+ component from automatic and pinned Adaptive NTT with the same ordinary GPU engine at the guarded
+ width. Allow the same or an adjacent rounded word. Check the
+ period with the origin included, require a majority of mapped
+ steps and fewer than half a period of physical GPU samples,
+ and reject a restart or replay.
+ \item[\code{View36\_Pixels}.] Render independent automatic
+ Adaptive, pinned Adaptive NTT and ordinary Auto sessions at \(1080\times1080\)
+ with \(4\times4\) samples per pixel, HDR paired binary32,
+ uncompressed orbits and LA~v3. The ordinary run uses the
+ original precision. Check the stop and all \(18{,}662{,}400\)
+ iteration counts before coloring.
+\end{description}
+The two orbit comparisons have different controls for the
+reason given in \cref{subsec:proof-hybrid-pipeline}. A separate
+\code{RefinementStudy} using a saved seed and
+\code{FS\_NEWTON\_CHECK\_SCAN} can also check the reported
+bounded result by full traversal (\cref{subsec:testing-adaptive-finder}). Timings
+and actual differences appear in \cref{subsec:measure-wide-hybrid}.
 
 \subsection{Testing work selection and recovery in Adaptive references}
 \label{subsec:testing-adaptive-reference}
@@ -249,6 +350,47 @@ and a \(35{,}452\)-step prefix of View~32. The wider prefix test
 retains the same dyadic seed. It exercises a different arithmetic
 width without searching the entire preset.
 
+\paragraph{Wide coefficient and trajectory checks.}
+\code{InterpolationIndependentValue} revisits a stored scalar
+label with a changed derivative and a large curvature uncertainty.
+It checks the value independently while retaining both derivative
+errors. \code{InterpolationCapacity} exercises all 128 entries,
+a rejected insertion and a known value, slope and second
+derivative. \code{InterpolationGrowth} feeds an enclosed affine
+example to the production scheduler. It varies the requested
+accuracy to exercise all five visit limits and a case where even
+the largest table cannot supply the requested gain. It also
+crosses scheduled endpoints without observing them and checks
+the last useful request at the exact cutoff and one step beyond.
+A second query at a different weight must return the known
+triple without any additional divided differences.
+\code{LateReturnDiscovery} places nine self-admissible
+entrances in one length range after the visit cutoff. One
+prefix scan must suffice for all nine.
+\code{CudaPieces} checks the device coefficient arithmetic.
+\code{StreamedFit} extends a short fit by complete windows
+of \(16{,}384\) updates and a partial window, then extends it
+again from the saved disk. Two gaps spanning three windows add
+47 intermediate cuts. In a second case both gaps fit together
+inside one window and still add 15 cuts. An original anchor
+lies exactly on a handoff in each case. The test
+checks scalar and coefficient counts, storage reuse, and overlap
+of the resulting value, slope and curvature disks with a serial
+MPIR calculation (\cref{par:proof-newton-stream}).
+
+\code{AdaptiveReturnMap\_\allowbreak MillionDecimal} and
+\code{AdaptiveNewton\_\allowbreak MillionDecimal} exercise NTT
+arithmetic at \(3{,}322{,}240\) bits. The first compares eight
+HDR binary64 samples with an independent MPIR recurrence. The
+second refines a perturbation of the period-two center \(c=-1\)
+and checks the known root. These short cases establish that the
+paths can use this width. They give no timing estimate for a
+long orbit at a million decimal places. The separate opt-in
+\code{AdaptiveNewton\_\allowbreak MultiMillionDigits} case requests
+\(10{,}000{,}000\) bits for that period-two solve and for a
+nine-node derivative table with known answers. Run it with
+\code{--use-gpu --run-long AdaptiveNewton\_MultiMillionDigits}.
+
 \paragraph{Reproducing a search.}
 The opt-in \code{AdaptiveNewton\_RefinementStudy} case reads
 \code{FS\_NEWTON\_BENCHMARK} as \code{auto} or \code{adaptive}.
@@ -268,7 +410,12 @@ to target a smaller bulb beside the central component.
 Omit the click to use a prescribed candidate on View~5, 15,
 28 or the prefix of View~32. For that prefix,
 \code{FS\_NEWTON\_WIDE} raises the working precision to
-\(98{,}304\) bits after reading the same dyadic seed.
+\(98{,}304\) bits after reading the same dyadic seed. For any of
+these prescribed candidates, \code{FS\_NEWTON\_TARGET\_BITS}
+selects a target at least as wide as the seed and takes precedence
+over \code{FS\_NEWTON\_WIDE}. The test copies the original dyadic
+values exactly before refining. Its output includes the number of
+accepted table jumps, peak node count and divisions.
 Alternatively, \code{FS\_NEWTON\_SEED} names an \emph{Auto -- Adaptive}
 checkpoint. The test reads its original seed and search
 parameters from a private copy, discards all refinement

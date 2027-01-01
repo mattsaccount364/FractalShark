@@ -53,11 +53,11 @@ theorem representative_exact {k i a j : ℕ} (aPos : 0 < a) (proper : a < k)
   omega
 
 /-- The pure entrance series has k-1 ordered nonlinear products.
-Reducing their count permits tripling the coefficient width at the
-same radix. This bound also covers the one Horner constant product. -/
-theorem entrance_budget {k : ℕ} (pos : 0 < k) (deg : k ≤ 5) :
-    4 + 2*decompositions k k + 2 ≤ @productBudget .entrance := by
-  change 4 + 2*decompositions k k + 2 ≤ 14
+There is no parameter injection in this algebra. The same bound
+covers the extra constant product in the Horner reduction. -/
+theorem entrance_budget {k : ℕ} (pos : 0 < k) (deg : k ≤ 7) :
+    4 + 2*decompositions k k ≤ @productBudget .entrance := by
+  change 4 + 2*decompositions k k ≤ 16
   simp [decompositions]
   omega
 
@@ -65,13 +65,13 @@ section Grids
 variable [cfg : Layout]
 
 def Shape (k i : ℕ) : Prop :=
-  cfg = .derivative ∨ (cfg = .entrance ∧ i = k ∧ k ≤ 5)
+  cfg = .derivative ∨ (cfg = .entrance ∧ i = k)
 
 theorem shape_budget {k i : ℕ} (pos : 0 < k) (deg : k ≤ 7) (slot : i ≤ k)
-    (mode : Shape k i) : 4 + 2*decompositions k i + 2 ≤ productBudget := by
-  rcases mode with rfl | ⟨rfl, rfl, small⟩
-  · exact (budget pos deg slot).2
-  · exact entrance_budget pos small
+    (mode : Shape k i) : 4 + 2*decompositions k i ≤ productBudget := by
+  rcases mode with rfl | ⟨rfl, rfl⟩
+  · exact le_trans (Nat.le_add_right _ 2) (budget pos deg slot).2
+  · exact entrance_budget pos deg
 
 /-- Adding one to the real column at exponent zero is a product of
 two one-digit real units. Make the zero imaginary part explicit, to
@@ -138,7 +138,7 @@ def target (h t : Pair) (xs : List (Pair × Pair)) (inject : Bool) :=
 overflow safety, the two discarded guard columns, and the top digit. -/
 theorem row {k i : ℕ} (pos : 0 < k) (deg : k ≤ 7) (slot : i ≤ k)
     (mode : Shape k i) (h t : Pair) (xs : List (Pair × Pair)) (cost : xs.length ≤ decompositions k i)
-    (inject : Bool) (e : ℤ) (n : ℕ)
+    (inject : Bool) (mixed : inject = true → cfg = .derivative) (e : ℤ) (n : ℕ)
     (size : ‖target h t xs inject‖ ≤ (2:ℝ)^(e+1)) :
     let c := updated h t xs inject
     let off := top e - (↑(n+1):ℤ)
@@ -149,7 +149,10 @@ theorem row {k i : ℕ} (pos : 0 < k) (deg : k ≤ 7) (slot : i ≤ k)
   have h₃ : ∃ l, l ≤ productBudget ∧ (updated h t xs inject).exact l (target h t xs inject) := by
     cases inject
     · exact ⟨4 + 2*xs.length,by omega,by simpa [updated, target] using h₁⟩
-    · exact ⟨4 + 2*xs.length + 2,by omega,by simpa [updated, target] using Columns.sum h₁ unit_exact⟩
+    · have price : 4 + 2*decompositions k i + 2 ≤ @productBudget cfg := by
+        rw [mixed rfl]
+        exact (budget pos deg slot).2
+      exact ⟨4 + 2*xs.length + 2,by omega,by simpa [updated, target] using Columns.sum h₁ unit_exact⟩
   obtain ⟨l,le,cert⟩ := h₃
   exact ⟨fun p => ⟨cert.1.safe le p,cert.2.safe le p⟩,(Columns.fold cert le e n size).some.bound⟩
 
@@ -158,42 +161,71 @@ end Grids
 /-- CUDA computes the quotient without a floating reciprocal. The
 ceil reciprocal in the launch arguments is exact for all valid work
 indices, including a partially occupied final group of warps. -/
-theorem quotient {w t : ℕ} (ht : 0 < t) (shape : (t ≤ 19 ∧ w < 35*t) ∨ (t ≤ 56 ∧ w < 5*t)) :
-    w * ((65536+t-1)/t) / 65536 = w/t := by
-  let r := (65536+t-1)/t
-  have below : r*t ≤ 65536+t-1 := Nat.div_mul_le_self _ _
-  have above : 65536+t-1 < (r+1)*t := by
+theorem quotient {w t : ℕ} (ht : 0 < t) (shape : (t ≤ 19 ∧ w < 35*t) ∨ (t ≤ 122 ∧ w < 7*t)) :
+    w * ((131072+t-1)/t) / 131072 = w/t := by
+  let r := (131072+t-1)/t
+  have below : r*t ≤ 131072+t-1 := Nat.div_mul_le_self _ _
+  have above : 131072+t-1 < (r+1)*t := by
     apply (Nat.div_lt_iff_lt_mul ht).mp
     exact Nat.lt_succ_self r
-  have lower : 65536 ≤ r*t := by rw [add_mul,one_mul] at above; omega
-  have excess : w*t < 65536 := by
+  have lower : 131072 ≤ r*t := by rw [add_mul,one_mul] at above; omega
+  have excess : w*t < 131072 := by
     rcases shape with ⟨tiles,small⟩|⟨tiles,small⟩
     · have h := Nat.mul_le_mul (show w ≤ 664 by omega) tiles
       omega
-    · have h := Nat.mul_le_mul (show w ≤ 279 by omega) tiles
+    · have h := Nat.mul_le_mul (show w ≤ 853 by omega) tiles
       omega
   have head : w < (w/t+1)*t := (Nat.div_lt_iff_lt_mul ht).mp (Nat.lt_succ_self _)
-  have h₁ : w/t ≤ w*r/65536 := by
-    apply (Nat.le_div_iff_mul_le (by decide : 0 < 65536)).mpr
+  have h₁ : w/t ≤ w*r/131072 := by
+    apply (Nat.le_div_iff_mul_le (by decide : 0 < 131072)).mpr
     calc
       _ ≤ w/t*(r*t) := Nat.mul_le_mul_left _ lower
       _ = w/t*t*r := by ring
       _ ≤ w*r := Nat.mul_le_mul_right _ (Nat.div_mul_le_self w t)
-  have h₂ : w*r/65536 < w/t+1 := by
-    apply (Nat.div_lt_iff_lt_mul (by decide : 0 < 65536)).mpr
+  have h₂ : w*r/131072 < w/t+1 := by
+    apply (Nat.div_lt_iff_lt_mul (by decide : 0 < 131072)).mpr
     apply lt_of_mul_lt_mul_right _ (Nat.zero_le t)
     calc
       w*r*t = w*(r*t) := by ring
-      _ ≤ w*(65536+t) := Nat.mul_le_mul_left _ (by omega)
-      _ < (w+1)*65536 := by rw [mul_add,add_mul,one_mul]; omega
-      _ ≤ (w/t+1)*t*65536 := Nat.mul_le_mul_right _ head
-      _ = (w/t+1)*65536*t := by ring
-  change w*r/65536 = w/t
+      _ ≤ w*(131072+t) := Nat.mul_le_mul_left _ (by omega)
+      _ < (w+1)*131072 := by rw [mul_add,add_mul,one_mul]; omega
+      _ ≤ (w/t+1)*t*131072 := Nat.mul_le_mul_right _ head
+      _ = (w/t+1)*131072*t := by ring
+  change w*r/131072 = w/t
   omega
 
+/-- The launch accepts at most 79,872 entrance bits. Even when the
+final digit and warp tile are partial, every quotient fits the proved
+shape. The pure series has no parameter injection. -/
+theorem entrance_launch {bits degree w : ℕ} (positive : 0 < bits)
+    (width : bits ≤ 79872) (deg : degree ≤ 7)
+    (work : w < degree * (((bits+21)/22+29)/30)) :
+    (bits+21)/22 ≤ @capacityDigits .entrance ∧
+      9 * @productBudget .entrance * @capacityDigits .entrance < 2^19 ∧
+      (let tiles := ((bits+21)/22+29)/30
+       w * ((131072+tiles-1)/tiles) / 131072 = w/tiles) := by
+  refine ⟨?_, by decide, ?_⟩
+  · change (bits+21)/22 ≤ 3631
+    omega
+  · let t := ((bits+21)/22+29)/30
+    have pos : 0 < t := by unfold t; omega
+    have upper : t ≤ 122 := by unfold t; omega
+    exact quotient pos (.inr ⟨upper, work.trans_le (Nat.mul_le_mul_right t deg)⟩)
+
+/-- Even the product before the shift fits the signed work-index type.
+Use the largest triangle with the widest scalar tile count as an envelope. -/
+theorem reciprocal_fits {w t : ℕ} (ht : 0 < t) (tiles : t ≤ 122) (work : w < 35*t) :
+    w * ((131072+t-1)/t) < 2^31 := by
+  have small : (131072+t-1)/t ≤ 131072 := by
+    apply Nat.le_of_lt_succ
+    rw [Nat.div_lt_iff_lt_mul ht]
+    omega
+  have maxWork : w ≤ 35*122 := by omega
+  exact lt_of_le_of_lt (Nat.mul_le_mul maxWork small) (by decide)
+
 theorem writer {stride width i : ℕ} (digit : i < width) (fits : width ≤ stride)
-    (cap : stride ≤ 1676) :
-    i/30 < (stride+29)/30 ∧ (stride+29)/30 ≤ 56 ∧ (stride ≤ 559 → (stride+29)/30 ≤ 19) ∧
+    (cap : stride ≤ 3631) :
+    i/30 < (stride+29)/30 ∧ (stride+29)/30 ≤ 122 ∧ (stride ≤ 559 → (stride+29)/30 ≤ 19) ∧
     ∀ t lane : ℕ, 2 ≤ lane → lane < 32 → 30*t+lane = i+2 →
       t = i/30 ∧ lane = i%30+2 := by
   refine ⟨by omega,by omega,by omega,?_⟩

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GPU_Types.h"
+#include "RenderOverlaySnapshot.h"
 
 #include <span>
 #include <string>
@@ -16,6 +17,11 @@ struct Point {
 
 std::string Grouped(uint64_t value);
 double Length(std::string_view text);
+
+void AppendPinWarnings(RenderOverlaySnapshot &overlay,
+                       std::span<const std::string> warnings,
+                       size_t width,
+                       size_t height);
 
 struct Canvas {
     std::span<Color16> Pixels;

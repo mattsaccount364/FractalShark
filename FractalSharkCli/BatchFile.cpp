@@ -54,6 +54,8 @@ IsKnownKey(std::string_view key)
                                          "la-storage",
                                          "la-acceptance",
                                          "clear-reference-orbits",
+                                         "reference-precision",
+                                         "adaptive-guard-bits",
                                          "allow-adaptive-restart",
                                          "palette-map",
                                          "palette-depth",

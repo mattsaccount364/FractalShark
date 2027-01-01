@@ -279,22 +279,37 @@ public:
         }
     }
 
+    void
+    TrackAdaptive(const RefOrbitAdaptiveGenerator &engine)
+    {
+        m_Adaptive = &engine;
+    }
+
     template <class Results>
     void
     Observe(uint64_t steps, const Results &results, mpf_srcptr working)
     {
-        if (steps != m_Next || !m_Progress)
+        if (!m_Progress || steps < m_Next)
             return;
         const auto now = std::chrono::steady_clock::now();
         const auto stride = FractalShark::RefOrbitProgress::CpuStride(steps - m_Last, now - m_LastTime);
         m_Last = steps;
         m_LastTime = now;
-        m_Next = steps + stride;
+        // A whole mapped block can publish in a few milliseconds. Do not
+        // extrapolate that rate into the next wide GPU or MPIR recurrence.
+        constexpr uint64_t adaptiveProbeLimit = 1024;
+        m_Next = steps + (m_Adaptive ? std::min(stride, adaptiveProbeLimit) : stride);
         // The logical count includes z0. The physical vector can contain
         // just the absolute waypoints for a simple-compression reference.
         const auto completed = static_cast<uint64_t>(results.GetCountOrbitEntries()) - 1;
-        const auto limbs =
-            static_cast<uint32_t>((static_cast<uint64_t>(mpf_get_prec(working)) + 31) / 32);
+        auto limbs = static_cast<uint32_t>((static_cast<uint64_t>(mpf_get_prec(working)) + 31) / 32);
+        if (m_Adaptive) {
+            const auto [engine, bits] = m_Adaptive->CurrentProgress();
+            if (bits) {
+                limbs = (bits + 31) / 32;
+                m_Backend = RefOrbitBackendPolicy::ProgressBackend(engine);
+            }
+        }
         m_Progress->BatchOrbit(results, m_Backend, limbs, completed, m_Limit, completed >= m_Limit, now);
     }
 
@@ -305,6 +320,7 @@ private:
     uint64_t m_Limit;
     uint64_t m_Last{}, m_Next{};
     std::chrono::steady_clock::time_point m_LastTime{};
+    const RefOrbitAdaptiveGenerator *m_Adaptive{};
     std::optional<FractalShark::RefOrbitProgress> m_Progress;
 };
 
@@ -322,6 +338,61 @@ ReferenceRadiusForView(const HighPrecision &height)
     } else {
         return T{height} / T{2.0f};
     }
+}
+
+// LA tables can be replaced without changing generation. A converted
+// 2x32 orbit can also keep working when only its source table is rebuilt.
+template <class Results>
+size_t
+ReferenceSourceGeneration(const Results &results)
+{
+    const size_t source = results.GetConversionSourceGeneration();
+    return source ? source : results.GetGenerationNumber();
+}
+
+// Use exactly the normal geometry tests to explain an explicit pin.
+// Collect all applicable reasons on the selected frame. Ordinary cache
+// scans never allocate diagnostics or change their stopping policy.
+template <class Results>
+bool
+ReferenceCoversView(const Fractal &fractal, const Results &results, std::vector<std::string> *warnings)
+{
+    using Coordinate = typename Results::Type;
+    const bool inside = results.GetHiX() >= fractal.GetMinX() && results.GetHiX() <= fractal.GetMaxX() &&
+                        results.GetHiY() >= fractal.GetMinY() && results.GetHiY() <= fractal.GetMaxY();
+    if (!inside) {
+        if (!warnings)
+            return false;
+        warnings->emplace_back("Reference center outside view");
+    }
+    if (!results.GetPeriodMaybeZero())
+        return inside;
+
+    // A periodic stop at the larger generation radius may be premature
+    // for a smaller view, even if it still contains the original center.
+    auto viewRadius = ReferenceRadiusForView<Coordinate>(fractal.GetMaxY() - fractal.GetMinY());
+    auto generationRadius = results.GetMaxRadius();
+    HdrReduce(viewRadius);
+    HdrReduce(generationRadius);
+    const auto positive = [](const Coordinate &radius) {
+        if constexpr (requires { radius.getMantissa(); }) {
+            // A saved HDR zero can carry a non-canonical exponent.
+            return radius.getMantissa() > typename Coordinate::TemplateSubType{};
+        } else {
+            return radius > Coordinate{};
+        }
+    };
+    if (!positive(viewRadius) || !positive(generationRadius)) {
+        if (warnings)
+            warnings->emplace_back("Periodic stop radius unavailable");
+        return false;
+    }
+    if (!HdrCompareToBothPositiveReducedGE(viewRadius, generationRadius)) {
+        if (warnings)
+            warnings->emplace_back("View smaller than periodic stop radius");
+        return false;
+    }
+    return inside;
 }
 
 // The orbit lookup checks geometry, precision and storage first. Both
@@ -871,6 +942,7 @@ void
 RefOrbitCalc::AddPerturbationReferencePoint(const FractalShark::RefOrbitDecision &decision,
                                             const PointZoomBBConverter &ptz)
 {
+    ScopedRefOrbitPhase phase(m_ProgressSink, RefOrbitPhase::Advancing);
     if (!m_HasPerturbationGuess) {
         m_PerturbationGuessCalcX = (ptz.GetMaxX() + ptz.GetMinX()) / HighPrecision(2);
         m_PerturbationGuessCalcY = (ptz.GetMaxY() + ptz.GetMinY()) / HighPrecision(2);
@@ -882,6 +954,8 @@ RefOrbitCalc::AddPerturbationReferencePoint(const FractalShark::RefOrbitDecision
     // Select a concrete producer before entering any generation loop. Neither
     // ordinary ST nor ordinary GPU rendering owns experimental engine state.
     if (RefOrbitBackendPolicy::IsAdaptive(decision.Backend)) {
+        if (decision.Precision.Error)
+            throw RefOrbitRenderError(decision.Precision.Error);
         if (RefOrbitBackendPolicy::IsGpu(decision.Backend) && m_Fractal.GpuBypassed())
             throw FractalSharkSeriousException("Forced adaptive GPU generation requires CUDA");
         if (decision.Gpu)
@@ -1287,16 +1361,32 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
             m_RefOrbitOptions, GetNextGenerationNumber());
         pending.Track(*results);
         InitResults<IterType, T, decltype(*results), PExtras, reuse>(decision, *results, ptz, cx, cy);
-        const auto bits = CpuReferencePrecisionBits(*results, reuse);
+        // Use the same nominal grid quoted by the policy and cache. A wider
+        // coordinate left over from refinement must not deepen the return.
+        const auto bits = decision.Precision.BaseBits;
 
         std::unique_ptr<MPIRBoundedAllocator> boundedAllocator;
         std::unique_ptr<MPIRBumpAllocator> bumpAllocator;
         InitAllocatorsIfNeeded<reuse>(boundedAllocator, bumpAllocator);
         MpirTlsScope callerTls(MpirTlsScope::Mode::Bounded);
-        ScopedMpirTemporaries<mpf_t, 2> operands(bits);
+        ScopedMpirTemporaries<mpf_t, 2> operands(bits + decision.Precision.ExtraBits);
         auto &[real, imag] = operands.Operands();
-        mpf_set(real, cx.backend());
-        mpf_set(imag, cy.backend());
+        if (decision.Precision.ExtraBits) {
+            // Quantize once on the nominal grid before widening. In particular
+            // a more precise Newton result must not contribute new low bits.
+            ScopedMpirTemporaries<mpf_t, 1> nominal(bits);
+            auto &[frozen] = nominal.Operands();
+            mpf_set(frozen, cx.backend());
+            mpf_set(real, frozen);
+            mpf_set(frozen, cy.backend());
+            mpf_set(imag, frozen);
+            Log::LogLine(__FILE__, __LINE__)
+                << "Adaptive reference uses " << decision.Precision.ExtraBits
+                << " arithmetic guard bits, fixed parameter at " << mpf_get_prec(frozen) << " bits.";
+        } else {
+            mpf_set(real, cx.backend());
+            mpf_set(imag, cy.backend());
+        }
         workingBits = mpf_get_prec(real);
 
         CpuRefOrbitProgress progress{benchmark ? nullptr : m_ProgressSink,
@@ -1304,7 +1394,9 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
                                      limit};
         RefOrbitStorageBuilder builder{*results,
                                        m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low)};
-        RefOrbitAdaptiveGenerator engine(real, imag, limit, format, decision, &m_Mt3Workers);
+        RefOrbitAdaptiveGenerator engine(
+            real, imag, limit, format, decision, &m_Mt3Workers, benchmark ? nullptr : m_ProgressSink);
+        progress.TrackAdaptive(engine);
         const auto stats = GenerateAdaptiveRefOrbit<benchmark>(
             engine,
             *results,
@@ -1325,8 +1417,8 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
         if (decision.Gpu) {
             // A low-width adaptive run may never create a device session.
             // Report a GPU bucket only when the attempt actually used it.
-            origin.ActiveLimbs = stats->GpuSamples ? decision.Gpu->ActiveLimbs : 0;
-            origin.StorageLimbs = stats->GpuSamples ? decision.Gpu->StorageLimbs : 0;
+            origin.ActiveLimbs = stats->GpuTarget ? decision.Gpu->ActiveLimbs : 0;
+            origin.StorageLimbs = stats->GpuTarget ? decision.Gpu->StorageLimbs : 0;
         }
         results->SetReferencePrecisionKey(origin);
         results->template CompleteResults<reuse>(nullptr);
@@ -1381,10 +1473,8 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
                 "Adaptive GPU check failed and the pinned ordinary GPU engine requires HDR output");
         }
     } else if (stats->GpuTarget && decision.Gpu && gpuOutput) {
-        replacement = RefOrbitBackendPolicy::PlanGpu(PerturbationAlg::Auto,
-                                                     decision.RequestedBits,
-                                                     HighPrecision::defaultPrecisionInBits(),
-                                                     limit);
+        replacement =
+            RefOrbitBackendPolicy::PlanGpu(PerturbationAlg::Auto, workingBits, workingBits, limit);
     } else {
         replacement.Backend = decision.Backend == PerturbationAlg::AdaptiveCpuMT3
                                   ? PerturbationAlg::MTPeriodicity3
@@ -1393,17 +1483,28 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
                                   : PerturbationAlg::STPeriodicity;
         replacement.Gpu.reset();
     }
+    // Explicitly permitted restarts use the same frozen parameter and
+    // arithmetic width. Record the original request again after publication.
+    HighPrecision frozenX{HighPrecision::SetPrecision::True, decision.Precision.BaseBits};
+    HighPrecision frozenY{HighPrecision::SetPrecision::True, decision.Precision.BaseBits};
+    frozenX.setFrom(cx);
+    frozenY.setFrom(cy);
+    const bool guarded = decision.Precision.ExtraBits != 0;
+    if (guarded)
+        replacement.RequestedBits = workingBits;
+    const auto &restartX = guarded ? frozenX : cx;
+    const auto &restartY = guarded ? frozenY : cy;
     Log::LogLine(__FILE__, __LINE__)
         << "Adaptive restarting from Z0 with " << replacement.PlannedName() << " (ordinary arithmetic).";
     if (replacement.Gpu) {
         if constexpr (gpuOutput) {
             if (!AddPerturbationReferencePointGPU<IterType, T, true, BenchmarkState, PExtras, reuse>(
-                    replacement, ptz, cx, cy))
+                    replacement, ptz, restartX, restartY))
                 return;
         }
     } else if (replacement.Backend == PerturbationAlg::MTPeriodicity3) {
         AddPerturbationReferencePointMT3<IterType, T, SubType, true, BenchmarkState, PExtras, reuse>(
-            replacement, ptz, cx, cy);
+            replacement, ptz, restartX, restartY);
     } else if (replacement.Backend == PerturbationAlg::MTPeriodicity2) {
         AddPerturbationReferencePointST<IterType,
                                         T,
@@ -1412,7 +1513,7 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
                                         BenchmarkState,
                                         PExtras,
                                         reuse,
-                                        true>(replacement, ptz, cx, cy);
+                                        true>(replacement, ptz, restartX, restartY);
     } else {
         AddPerturbationReferencePointST<IterType,
                                         T,
@@ -1421,13 +1522,14 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
                                         BenchmarkState,
                                         PExtras,
                                         reuse,
-                                        false>(replacement, ptz, cx, cy);
+                                        false>(replacement, ptz, restartX, restartY);
     }
     if (AbortMonitor::GetStopCalculatingGlobal())
         return;
     auto *completed = GetLast<IterType, T, PExtras>();
     auto origin = completed->GetReferencePrecisionKey();
     // Match subsequent manual lookups without renaming the actual generator.
+    origin.RequestedBits = decision.RequestedBits;
     origin.Backend = decision.Backend;
     origin.ReturnMap = stats;
     completed->SetReferencePrecisionKey(origin);
@@ -3230,17 +3332,32 @@ RefOrbitCalc::IsPerturbationResultUsefulHere(size_t i,
         }
     }
 
+    const bool pinned = !Authoritative && m_RenderPin != 0;
+    if (pinned && ReferenceSourceGeneration(*results) != m_RenderPin)
+        return false;
     const auto &key = results->GetReferencePrecisionKey();
     // An opt-in restart may have cached an ordinary replacement under
     // this request. Strict mode must surface a new failure on the same view.
     if (FailOnAdaptiveRestart() && key.ReturnMap && key.ReturnMap->FailureIndex)
         return false;
+    // Compare the effective grid as well as the selection. The iteration
+    // limit or viewport can change Auto's guard with no settings mutation.
+    if (key.ReturnMap && !key.ReturnMap->Precision.Matches(decision.Precision)) {
+        // A pin can outlive the automatic width of the viewport. Explicit
+        // user settings and invalid precision requests still take precedence.
+        if (!pinned || decision.Precision.Error ||
+            key.ReturnMap->Precision.Guard != decision.Precision.Guard)
+            return false;
+    }
     // A manual comparison must run the experimental producer even at the
     // default precision. A deliberately imported orbit has no producer.
     if (decision.RequestedBits != 0 || (key.Generator != PerturbationAlg::Auto &&
                                         (RefOrbitBackendPolicy::IsAdaptive(decision.Backend) ||
                                          RefOrbitBackendPolicy::IsAdaptive(key.Backend)))) {
-        if (key.RequestedBits != decision.RequestedBits || key.Backend != decision.Backend)
+        const bool automaticPin = pinned && decision.Requested == PerturbationAlg::AdaptiveReturnMap &&
+                                  RefOrbitBackendPolicy::IsAdaptive(key.Backend);
+        if (key.RequestedBits != decision.RequestedBits ||
+            (!automaticPin && key.Backend != decision.Backend))
             return false;
     }
 
@@ -3253,30 +3370,7 @@ RefOrbitCalc::IsPerturbationResultUsefulHere(size_t i,
     if constexpr (Authoritative) {
         return results->GetAuthoritativePrecisionInBits() != 0;
     } else {
-        if (results->GetHiX() < m_Fractal.GetMinX() || results->GetHiX() > m_Fractal.GetMaxX() ||
-            results->GetHiY() < m_Fractal.GetMinY() || results->GetHiY() > m_Fractal.GetMaxY()) {
-            return false;
-        }
-        if (results->GetPeriodMaybeZero() == 0) {
-            return true;
-        }
-
-        // The periodicity stop depends on the generation radius. A short
-        // orbit from a wider view can hide detail on zoom-in at the same center.
-        auto viewRadius = ReferenceRadiusForView<T>(m_Fractal.GetMaxY() - m_Fractal.GetMinY());
-        auto generationRadius = results->GetMaxRadius();
-        HdrReduce(viewRadius);
-        HdrReduce(generationRadius);
-        const auto positiveRadius = [](const T &radius) {
-            if constexpr (requires { radius.getMantissa(); }) {
-                // HDR zero can carry a non-canonical exponent in saved data.
-                return radius.getMantissa() > typename T::TemplateSubType{};
-            } else {
-                return radius > T{};
-            }
-        };
-        return positiveRadius(viewRadius) && positiveRadius(generationRadius) &&
-               HdrCompareToBothPositiveReducedGE(viewRadius, generationRadius);
+        return pinned || ReferenceCoversView(m_Fractal, *results, nullptr);
     }
 }
 
@@ -3318,8 +3412,20 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
     // Trim before any lookup so a later lookup during double-float conversion
     // cannot evict the source orbit selected earlier in this call.
     if (m_C.size() > MaxStoredOrbits) {
-        ResetLastUsedOrbit();
-        m_C.erase(m_C.begin());
+        // The pinned source and its projection can be at opposite ends.
+        // Do not drop either half when trimming the oldest cached entry.
+        const auto pin = m_PinnedSource.load();
+        const auto oldest = std::find_if(m_C.begin(), m_C.end(), [&](const auto &entry) {
+            return !pin || std::visit(
+                               [&](const auto &data) {
+                                   return !data || ReferenceSourceGeneration(*data) != pin;
+                               },
+                               entry);
+        });
+        if (oldest != m_C.end()) {
+            ResetLastUsedOrbit();
+            m_C.erase(oldest);
+        }
     }
 
     constexpr bool IsHdrDblflt = std::is_same<ConvertTType, HDRFloat<CudaDblflt<MattDblflt>>>::value;
@@ -3352,6 +3458,12 @@ RefOrbitCalc::GetAndCreateUsefulPerturbationResults(const PointZoomBBConverter &
         }
     }
     if (!results) {
+        // Never silently launch a new multi-minute orbit when the requested
+        // pin cannot represent this renderer or supply enough iterations.
+        if (m_RenderPin)
+            throw RefOrbitRenderError(
+                "Pinned reference unavailable for these settings. Check the point format, storage, "
+                "precision and iteration limit, or uncheck Pin reference orbit.");
         // A replay reads only the intermediate stream, so an anchor stored
         // alongside either layout can serve any of the five destinations.
         // Scaled arithmetic needs fresh underflow flags from its own generator.
@@ -3588,6 +3700,7 @@ void
 RefOrbitCalc::ClearPerturbationResultsLocked()
 {
     m_C.clear();
+    m_PinnedSource.store(0);
     m_PreferredImport = 0;
 
     ResetGuess();
@@ -3735,6 +3848,41 @@ RefOrbitCalc::SetPerturbationAlg(PerturbationAlg alg)
 }
 
 void
+RefOrbitCalc::PinReferenceOrbit(size_t generation)
+{
+    std::lock_guard lock(m_PerturbationMutex);
+    if (!generation) {
+        m_PinnedSource.store(0);
+        return;
+    }
+    for (const auto &entry : m_C) {
+        const auto source = std::visit(
+            [&](const auto &data) -> size_t {
+                if (!data || data->GetGenerationNumber() != generation)
+                    return 0;
+                return ReferenceSourceGeneration(*data);
+            },
+            entry);
+        if (source) {
+            m_PinnedSource.store(source);
+            return;
+        }
+    }
+    throw RefOrbitRenderError("The displayed reference has already been removed from the cache.");
+}
+
+void
+RefOrbitCalc::SetAdaptiveGuard(RefOrbitGuard guard)
+{
+    if (guard.Mode == RefOrbitGuardMode::Custom &&
+        (!guard.Bits || guard.Bits > FractalLimits::MaxPrecisionBits))
+        throw FractalSharkSeriousException("Invalid Adaptive guard bits.");
+    // The precision key rejects incompatible generated entries. Retain
+    // imported orbits and ordinary references when editing a dormant option.
+    m_AdaptiveGuard.store(guard);
+}
+
+void
 RefOrbitCalc::SetReferencePrecisionOverride(uint64_t bits)
 {
     if (bits > MaxReferencePrecisionOverrideBits) {
@@ -3747,6 +3895,8 @@ RefOrbitCalc::SetReferencePrecisionOverride(uint64_t bits)
     }
     // The same reference location can be regenerated at the new width.
     m_C.clear();
+    m_PinnedSource.store(0);
+    m_PreferredImport = 0;
     ResetLastUsedOrbit();
     m_LastDynamicPrecisionStats.reset();
     m_ReferencePrecisionOverride.store(bits, std::memory_order_relaxed);
@@ -3775,8 +3925,11 @@ RefOrbitCalc::SetMT9DiagnosticObserver(FractalShark::RefOrbitMT9DiagnosticObserv
 FractalShark::RefOrbitDecision
 RefOrbitCalc::GetBackendDecision() const
 {
-    return FractalShark::RefOrbitBackendPolicy::Resolve(
-        GetRequestedPerturbationAlg(), GetReferencePrecisionOverride(), m_Fractal, m_NumCpuCores);
+    return FractalShark::RefOrbitBackendPolicy::Resolve(GetRequestedPerturbationAlg(),
+                                                        GetReferencePrecisionOverride(),
+                                                        GetAdaptiveGuard(),
+                                                        m_Fractal,
+                                                        m_NumCpuCores);
 }
 
 RefOrbitCalc::PerturbationAlg
@@ -3870,6 +4023,16 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
                    LASize,
                    std::move(algStr),
                    arg->GetHiZoomFactor()};
+        using Coordinate = typename std::remove_pointer_t<std::decay_t<decltype(arg)>>::Type;
+        details.PointFormat = std::is_same_v<Coordinate, float>              ? "32-bit float"
+                              : std::is_same_v<Coordinate, double>           ? "64-bit double"
+                              : std::is_same_v<Coordinate, HDRFloat<float>>  ? "HDR 32-bit float"
+                              : std::is_same_v<Coordinate, HDRFloat<double>> ? "HDR 64-bit double"
+                              : std::is_same_v<Coordinate, CudaDblflt<MattDblflt>>
+                                  ? "2 x 32-bit float"
+                                  : "HDR 2 x 32-bit float";
+        details.RequestedBits = origin.RequestedBits;
+        details.Dynamic = origin.Dynamic;
         details.ReturnMap = origin.ReturnMap;
         if (const auto *table = arg->GetLaReference()) {
             details.LADeduplicated = table->UsesDeduplication();
@@ -3922,6 +4085,30 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
         details.ReplayAnchorBits = origin.ReplayAnchorBits;
         details.ActiveLimbs = origin.ActiveLimbs;
         details.StorageLimbs = origin.StorageLimbs;
+        if (m_RenderPin && ReferenceSourceGeneration(*arg) == m_RenderPin) {
+            details.Pinned = true;
+            auto &warnings = details.PinWarnings;
+            ReferenceCoversView(m_Fractal, *arg, &warnings);
+            const auto current = GetBackendDecision();
+            if (origin.ReturnMap) {
+                const auto &original = origin.ReturnMap->Precision;
+                if (original.BaseBits != current.Precision.BaseBits)
+                    warnings.emplace_back("Automatic base precision changed");
+                if (original.ExtraBits != current.Precision.ExtraBits)
+                    warnings.emplace_back("Automatic guard bits changed");
+                if (original.Start != current.Precision.Start)
+                    warnings.emplace_back("Automatic starting engine changed");
+            } else if (!origin.RequestedBits && origin.WorkingBits &&
+                       origin.WorkingBits < HighPrecision::defaultPrecisionInBits()) {
+                warnings.emplace_back("Reference below current precision");
+            }
+            if (!warnings.empty()) {
+                Log::LogLine(__FILE__, __LINE__)
+                    << "Pinned reference " << m_RenderPin << " may miss detail. " << warnings.front();
+                for (size_t i = 1; i < warnings.size(); ++i)
+                    Log::Write(warnings[i], __FILE__, __LINE__);
+            }
+        }
     };
 
     std::visit(lambda, m_LastUsedRefOrbit);
@@ -4524,6 +4711,8 @@ RefOrbitCalc::LoadOrbit(ImaginaSettings imaginaSettings,
         << imagFilename;
     auto lambda = [&](auto &ptr) -> const PerturbationResultsBase * {
         const auto *retval = ptr.get();
+        // A successful explicit load replaces the navigation reference.
+        m_PinnedSource.store(0);
         // Location-only files have no orbit to publish. Do not insert a null
         // reference into the cache traversed by subsequent render requests.
         if (retval == nullptr) {

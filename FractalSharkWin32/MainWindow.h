@@ -84,7 +84,7 @@ public:
     void OnDiffRefOrbitImagMax() override;
     void OnLoadLocation() override;
     void OnLoadEnterLocation() override;
-    void OnOverrideReferenceOrbitPrecision() override;
+    void OnOverrideReferenceOrbitPrecision(FractalShark::ReferencePrecisionEdit settings) override;
     void OnLoadRefOrbitImagMax() override;
     void OnLoadRefOrbitImagMaxSaved() override;
     void OnLoadCustomPalette() override;

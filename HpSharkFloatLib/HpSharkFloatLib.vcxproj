@@ -54,6 +54,7 @@
     <ClInclude Include="PrecisionCalculator.h" />
     <ClCompile Include="AbortMonitor.cpp" />
     <ClCompile Include="FractalViewPresets.cpp" />
+    <ClInclude Include="LargeCoords36.h" />
     <ClCompile Include="PointZoomBBConverter.cpp" />
     <ClCompile Include="PrecisionCalculator.cpp" />
     <ClCompile Include="BenchmarkTimer.cpp">

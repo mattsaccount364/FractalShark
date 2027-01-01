@@ -382,6 +382,12 @@ ViewAtPrecision(uint64_t requestedBits)
 class CommandFixture : public FractalShark::PortableCommandHandlers {
 public:
     explicit CommandFixture(Fractal &fractal) : m_Fractal(fractal) {}
+    FractalShark::ReferencePrecisionEdit Editor{};
+    void
+    AcceptBits(uint64_t bits)
+    {
+        ApplyReferencePrecisionOverride(Editor.Guard, bits);
+    }
 
 protected:
     Fractal &
@@ -484,8 +490,9 @@ protected:
     }
 
     void
-    OnOverrideReferenceOrbitPrecision() override
+    OnOverrideReferenceOrbitPrecision(FractalShark::ReferencePrecisionEdit settings) override
     {
+        Editor = settings;
     }
     void
     OnLoadRefOrbitImagMax() override
@@ -934,7 +941,7 @@ TEST(ReferenceOrbitView_CpuProducersPublishBeforeCancellation)
                 frames.Push(std::move(frame));
                 abort.SetStopCalculating(true);
             }};
-        RefOrbitCalc::ProgressScope observer{calculator, &sink};
+        RefOrbitCalc::RenderScope observer{calculator, &sink, false};
         calculator.AddPerturbationReferencePoint<uint64_t,
                                                  HDRFloat<double>,
                                                  double,
@@ -1528,9 +1535,9 @@ TEST(RefOrbitAuto_PrecisionBoundaries)
         SelectionCase{640, RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
         SelectionCase{641, RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
         SelectionCase{4'095, RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
-        SelectionCase{4'096, RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3},
-        SelectionCase{4'097, RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3},
-        SelectionCase{8'191, RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3},
+        SelectionCase{4'096, RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
+        SelectionCase{4'097, RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
+        SelectionCase{8'191, RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
         SelectionCase{8'192, RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision},
         SelectionCase{8'193, RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision},
         SelectionCase{12'287, RefOrbitCalc::PerturbationAlg::MTPeriodicity9KaratsubaDynamicPrecision},
@@ -1564,8 +1571,8 @@ TEST(RefOrbitAuto_LogicalProcessorEligibility)
         SelectionCase{639, RefOrbitCalc::PerturbationAlg::STPeriodicity},
         SelectionCase{640, RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
         SelectionCase{4'095, RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
-        SelectionCase{4'096, RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3},
-        SelectionCase{8'191, RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3}};
+        SelectionCase{4'096, RefOrbitCalc::PerturbationAlg::MTPeriodicity3},
+        SelectionCase{8'191, RefOrbitCalc::PerturbationAlg::MTPeriodicity3}};
 
     // Inject capacities instead of restricting the test process or relying on the host CPU.
     // In particular, eight workers still need a ninth logical CPU for the calling thread.
@@ -1682,20 +1689,13 @@ TEST(RefOrbitKaratsuba_AutoSelectionAndExplicitOverride)
         ASSERT_TRUE(fractal.RecenterViewCalc(ViewAtPrecision(bits)));
         if (bits >= 8'192) {
             ASSERT_TRUE(fractal.GetPerturbationAlg() == expectedHighPrecision);
-        } else if (bits >= 4'096) {
-            ASSERT_TRUE(fractal.GetPerturbationAlg() ==
-                        RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3);
         } else if (bits >= 640) {
             ASSERT_TRUE(fractal.GetPerturbationAlg() == RefOrbitCalc::PerturbationAlg::MTPeriodicity3);
         } else {
             ASSERT_TRUE(fractal.GetPerturbationAlg() == RefOrbitCalc::PerturbationAlg::STPeriodicity);
         }
         const auto selected = fractal.GetPerturbationAlg();
-        const uint64_t reusePadding =
-            bits >= 4'096 && bits < 8'192
-                ? AuthoritativeReuseExtraPrecisionInBits - AuthoritativeMinExtraPrecisionInBits
-                : 0;
-        ASSERT_EQ(fractal.GetPrecision(), bits + reusePadding);
+        ASSERT_EQ(fractal.GetPrecision(), bits);
         ASSERT_TRUE(fractal.GetPerturbationAlg() == selected);
 
         // Explicit GPU selection is also preserved even when runtime CUDA is disabled;
@@ -1931,7 +1931,8 @@ TEST(RefOrbitPrecisionOverride_MenuAndParsing)
     const auto command = FractalShark::FractalCommand::OverrideReferenceOrbitPrecision;
     const auto *node = FindNode(menu, FractalShark::IdmFromCommand(command));
     ASSERT_TRUE(node != nullptr);
-    ASSERT_TRUE(node->checkKind == FractalShark::CheckKind::None);
+    ASSERT_TRUE(node->checkKind == FractalShark::CheckKind::Radio);
+    ASSERT_TRUE(node->radioGroup == FractalShark::RadioGroup::ReferencePrecision);
     const auto parse = FractalShark::PortableCommandHandlers::ParseReferencePrecisionOverride;
     ASSERT_TRUE(parse("0") == 0);
     ASSERT_TRUE(parse(" 214 ") == 214);
@@ -1941,6 +1942,50 @@ TEST(RefOrbitPrecisionOverride_MenuAndParsing)
     for (const auto *text : {"", "auto", "-1", "214.5", "214 bits", "999999999999999999999"}) {
         ASSERT_FALSE(parse(text).has_value());
     }
+}
+
+TEST(RefOrbitPrecisionOverride_IndependentControls)
+{
+    Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    CommandFixture commands(fractal);
+    const FractalShark::MenuState state(fractal);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    const auto invoke = [&](FractalCommand command) {
+        commands.ExecuteCommand(command);
+        pool.Drain();
+    };
+    // A headless pool has no initial window settings. Publish the same
+    // immutable view snapshot used by the native editors before opening one.
+    fractal.EnqueueMutation("publish initial settings", [](Fractal &) {}).Wait();
+    const auto settings = pool.GetCurrentSettings();
+    ASSERT_TRUE(settings && settings->Facts.CoordinateBits > 0);
+    invoke(FractalCommand::OverrideReferenceOrbitPrecision);
+    ASSERT_FALSE(commands.Editor.Guard);
+    ASSERT_EQ(commands.Editor.Bits, 0u);
+    ASSERT_EQ(commands.Editor.FillBits, settings->Facts.CoordinateBits);
+    commands.AcceptBits(1024);
+    pool.Drain();
+    invoke(FractalCommand::AdaptiveGuardCustom);
+    ASSERT_TRUE(commands.Editor.Guard);
+    ASSERT_EQ(commands.Editor.FillBits, 0u); // Auto respects the override.
+    commands.AcceptBits(65);
+    pool.Drain();
+    invoke(FractalCommand::PerturbationAuto);
+    invoke(FractalCommand::PerturbationAdaptiveReturnMap);
+    ASSERT_EQ(fractal.GetReferencePrecisionOverride(), 1024u);
+    ASSERT_EQ(fractal.GetAdaptiveGuard().Bits, 65u);
+    ASSERT_EQ(state.GetRadioSelection(RadioGroup::AdaptiveGuard),
+              IdmFromCommand(FractalCommand::AdaptiveGuardCustom));
+    invoke(FractalCommand::OverrideReferenceOrbitPrecision);
+    ASSERT_EQ(commands.Editor.FillBits, 1024u); // Does not include the extra 128.
+    invoke(FractalCommand::ReferencePrecisionAuto);
+    ASSERT_EQ(fractal.GetReferencePrecisionOverride(), 0u);
+    ASSERT_EQ(fractal.GetAdaptiveGuard().Bits, 65u);
+    invoke(FractalCommand::AdaptiveGuardOff);
+    ASSERT_TRUE(fractal.GetAdaptiveGuard().Mode == RefOrbitGuardMode::Off);
+    invoke(FractalCommand::AdaptiveGuardAuto);
+    ASSERT_TRUE(fractal.GetAdaptiveGuard().Mode == RefOrbitGuardMode::Auto);
 }
 
 TEST(RefOrbitPrecisionOverride_FixedCpuAndCache)

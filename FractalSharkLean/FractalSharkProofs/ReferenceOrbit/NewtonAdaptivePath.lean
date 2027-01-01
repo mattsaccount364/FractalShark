@@ -188,6 +188,205 @@ theorem half_bound (hr : 0 ≤ r) (hR : 0 < R) (t : Jet) {xs : List Jet}
     linarith only [mul_le_mul_of_nonneg_left hz pos]
 
 
+/-- Norms of the jet modulo h, h², and h³. The domain remains the
+whole weighted disk. Only the numerators in the error calculation shrink. -/
+inductive JetPart
+  | value
+  | slope
+  | all
+
+def JetPart.measure (p : JetPart) (r : ℝ) (x : Jet) : ℝ :=
+  match p with
+  | .value => ‖x.z‖
+  | .slope => ‖x.z‖ + r * ‖x.d‖
+  | .all => size r x
+
+def JetPart.radius (p : JetPart) (r : ℝ) (e : Radii) : ℝ :=
+  match p with
+  | .value => e.z
+  | .slope => e.z + r * e.d
+  | .all => e.weight r
+
+theorem JetPart.bounds (p : JetPart) (hr : 0 ≤ r) (x : Jet) :
+    0 ≤ p.measure r x ∧ p.measure r x ≤ size r x := by
+  cases p with
+  | value => exact ⟨norm_nonneg _, NewtonHybridNorm.value hr _⟩
+  | slope =>
+    simp only [measure, size]
+    exact ⟨by positivity, le_add_of_nonneg_right (by positivity)⟩
+  | all => exact ⟨nonneg hr x, le_rfl⟩
+
+theorem JetPart.observed (p : JetPart) (hr : 0 ≤ r) (h : e.Holds x y) :
+    p.measure r (x-y) ≤ p.radius r e := by
+  cases p with
+  | value => simpa [measure,radius,sub_value] using h.1
+  | slope =>
+    rw [sub_data]
+    simp only [measure,plus,neg,← sub_eq_add_neg,radius]
+    exact add_le_add h.1 (mul_le_mul_of_nonneg_left h.2.1 hr)
+  | all => exact h.weighted hr
+
+theorem JetPart.reverse (p : JetPart) (r : ℝ) (z w : Jet) :
+    p.measure r (z-w) = p.measure r (w-z) := by
+  cases p <;> simp only [measure, sub_data, plus, neg, size, ← sub_eq_add_neg,
+    norm_sub_rev z.z w.z, norm_sub_rev z.d w.d, norm_sub_rev z.q w.q]
+
+theorem JetPart.product (p : JetPart) (hr : 0 ≤ r) (x y : Jet) :
+    p.measure r (x*y) ≤ p.measure r x * p.measure r y := by
+  cases p with
+  | value => simp [measure, mul_data, times]
+  | slope =>
+    have d := norm_add_le (x.d*y.z) (x.z*y.d)
+    simp only [norm_mul] at d
+    rw [mul_data]
+    simp only [measure, times, norm_mul]
+    have extra : 0 ≤ r^2 * ‖x.d‖ * ‖y.d‖ := by positivity
+    linarith only [extra, mul_le_mul_of_nonneg_left d hr]
+  | all => exact NewtonHybridNorm.product hr x y
+
+/-- Convert three bounds in value units back to true derivative units.
+The factor two belongs to the second derivative alone. -/
+def unscaleParts (r : ℝ) (b : JetPart → ℝ) : Radii :=
+  ⟨b .value, b .slope / r, 2 * b .all / r^2⟩
+
+theorem part_components (hr : 0 < r) {b : JetPart → ℝ}
+    (bound : ∀ p : JetPart, p.measure r (x-y) ≤ b p) :
+    (unscaleParts r b).Holds x y := by
+  have z := bound .value
+  have d := bound .slope
+  have q := (unweight hr (bound .all)).2.2
+  rw [sub_data] at z d
+  simp only [JetPart.measure,plus,neg,← sub_eq_add_neg] at z d
+  refine ⟨z,?_,q⟩
+  change ‖x.d-y.d‖ ≤ b .slope/r
+  rw [le_div_iff₀ hr, mul_comm]
+  exact (le_add_of_nonneg_left (norm_nonneg _)).trans d
+
+/-- A common sensitivity multiplier transports each prefix at a fixed
+parameter. The two operands are bounded on the original full disk. -/
+theorem part_move (D : Domain a c k r R U) (p : JetPart)
+    (hx : size r x ≤ R) (hy : size r y ≤ R)
+    (entry : p.measure r (x-y) ≤ E) {j : ℕ} (hj : j ≤ k) :
+    p.measure r (response c x j - response c y j) ≤ gain a (magnitude R U) j * E := by
+  induction j with
+  | zero =>
+    rw [response,response,gain,one_mul,add_sub_add_left_eq_sub]
+    exact entry
+  | succ j ih =>
+    have h : j ≤ k := by omega
+    have b := (triangle D.pos.le _ _).trans
+      (add_le_add ((tube D).magnitude (a := c) (by simp) hx h)
+                  ((tube D).magnitude (a := c) (by simp) hy h))
+    rw [← two_mul,base,on_scalar] at b
+    rw [response,response,add_sub_add_right_eq_sub,sq_sub_sq,gain,mul_assoc]
+    exact (p.product D.pos.le _ _).trans
+      (mul_le_mul ((p.bounds D.pos.le _).2.trans b) (ih h) (p.bounds D.pos.le _).1
+        ((nonneg D.pos.le _).trans b))
+
+theorem part_label (D : Domain a c k r R U) {t : Jet}
+    (entry : e.Holds t ((exactJet c s)^2)) (inside : size r t + e.weight r ≤ R)
+    (endpoint : f.Holds x (exactJet c (s+(k+1)))) :
+    (f.merge (unscaleParts r (fun p => gain a (magnitude R U) k * p.radius r e))).Holds
+      x (response c t k) := by
+  have h := entry.weighted D.pos.le
+  have left : size r t ≤ R := (le_add_of_nonneg_right ((nonneg D.pos.le _).trans h)).trans inside
+  have right : size r ((exactJet c s)^2) ≤ R := by
+    refine (add_error D.pos.le _ t).trans ?_
+    rw [NewtonHybridNorm.symm]
+    exact (add_le_add le_rfl h).trans inside
+  refine endpoint.transfer (part_components D.pos fun p => ?_)
+  have same : p.measure r (t - (exactJet c s)^2) ≤ p.radius r e := p.observed D.pos.le entry
+  have m := part_move D p left right same le_rfl
+  rw [response_exact] at m
+  rw [JetPart.reverse]
+  exact m
+
+/-- The old weight is used only for label transfer. Once converted to
+physical errors, the three bounds hold at any new nonnegative weight.
+Using the polynomial at that weight still needs a new domain proof. -/
+theorem reweight_label (D : Domain a c k r R U) {t : Jet} {r' : ℝ} (newScale : 0 ≤ r')
+    (entry : e.Holds t ((exactJet c s)^2)) (inside : size r t + e.weight r ≤ R)
+    (endpoint : f.Holds x (exactJet c (s+(k+1)))) :
+    size r' (x - response c t k) ≤
+      (f.merge (unscaleParts r (fun p => gain a (magnitude R U) k * p.radius r e))).weight r' :=
+  (part_label D entry inside endpoint).weighted newScale
+
+def partProduct (p : JetPart) (r R : ℝ) (t : Jet) : List Jet → ℝ
+  | [] => 1
+  | h::tail => (p.measure r (t-h)*2/R)*partProduct p r R t tail
+
+theorem partProduct_append (p : JetPart) (r R : ℝ) (t : Jet) (xs ys : List Jet) :
+    partProduct p r R t (xs ++ ys) =
+      partProduct p r R t xs * partProduct p r R t ys := by
+  induction xs with
+  | nil => simp [partProduct]
+  | cons a xs ih => simp only [List.cons_append, partProduct, ih, mul_assoc]
+
+/-- A sufficient gain from newly admitted visits, for one derivative
+prefix and the *current* inlet and scale. A bound on the value factors
+alone cannot justify the slope or curvature gains. -/
+theorem extension_gain (p : JetPart) {t : Jet} {xs ys : List Jet} {M B : ℝ}
+    (hr : 0 ≤ r) (hR : 0 < R) (hb : 0 ≤ B) (rate : 0 ≤ ρ)
+    (initial : M * partProduct p r R t xs ≤ B)
+    (close : ∀ z ∈ ys, p.measure r (t-z)*2/R ≤ ρ) :
+    M * partProduct p r R t (xs ++ ys) ≤ B * ρ^ys.length := by
+  have tail : 0 ≤ partProduct p r R t ys ∧ partProduct p r R t ys ≤ ρ^ys.length := by
+    induction ys with
+    | nil => simp [partProduct]
+    | cons z zs ih =>
+      have steps := ih fun a h => close a (List.mem_cons_of_mem _ h)
+      have pos := div_nonneg (mul_nonneg (p.bounds hr (t-z)).1 (show (0:ℝ) ≤ 2 by norm_num)) hR.le
+      rw [partProduct, List.length_cons, pow_succ']
+      exact ⟨mul_nonneg pos steps.1, mul_le_mul (close z List.mem_cons_self) steps.2 steps.1 rate⟩
+  rw [partProduct_append, ← mul_assoc]
+  exact mul_le_mul initial tail.2 tail.1 hb
+
+/-- A matching constant label kills the analytic value error,
+even when the live derivative and the stored derivative differ.
+This statement is about the remainder, not ordinate or arithmetic
+error. No cancellation is claimed for the other components. -/
+theorem part_collision {xs : List Jet} {t z : Jet} (same : t.z = z.z) (seen : z ∈ xs) :
+    partProduct .value r R t xs = 0 := by
+  induction xs with
+  | nil => simp at seen
+  | cons x xs ih =>
+    rw [partProduct]
+    rcases List.mem_cons.mp seen with eq | tail
+    · subst x
+      simp [JetPart.measure, sub_data, plus, neg, same]
+    · rw [ih tail, mul_zero]
+
+/-- Synthetic division uses the full mass and the full denominator.
+Submultiplicativity lets each numerator keep just the required prefix. -/
+theorem part_remainder (p : JetPart) (hr : 0 ≤ r) (hR : 0 < R)
+    {xs : List Jet} {t : Jet} {g : Jet → Jet} {M : ℝ} (target : size r t ≤ R)
+    (half : ∀ y ∈ xs, size r y ≤ R/2) (distinct : xs.Pairwise (fun x y => x.z ≠ y.z))
+    (model : Weighted r R g M) :
+    p.measure r (g t - interpolate xs g t) ≤ M * partProduct p r R t xs := by
+  induction xs generalizing g M with
+  | nil =>
+    simpa [interpolate,partProduct] using (p.bounds hr _).2.trans (model.at_point hr target)
+  | cons z ys ih =>
+    obtain ⟨head,tail⟩ := List.pairwise_cons.mp distinct
+    have hz := half z List.mem_cons_self
+    obtain ⟨q,Q,hq,eq,bq⟩ := model.divide hr (hz.trans (half_lt_self hR).le)
+    have positive := (nonneg hr _).trans (hq.at_point hr target)
+    have bound : Q ≤ M*2/R := by
+      rw [le_div_iff₀ hR]
+      linarith only [bq, nonneg hr (g z), mul_le_mul_of_nonneg_right hz positive]
+    have rem := ih (fun y hy => half y (List.mem_cons_of_mem _ hy)) tail hq
+    have pos : 0 ≤ partProduct p r R t ys := by
+      clear rem ih tail head half distinct
+      induction ys with
+      | nil => simp [partProduct]
+      | cons a l rec =>
+        rw [partProduct]
+        exact mul_nonneg (div_nonneg (mul_nonneg (p.bounds hr _).1 (by norm_num)) hR.le) rec
+    rw [peel t head eq,eq t,add_sub_add_left_eq_sub,← mul_sub,partProduct]
+    refine (p.product hr _ _).trans ((mul_le_mul_of_nonneg_left (rem.trans
+      (mul_le_mul_of_nonneg_right bound pos)) (p.bounds hr _).1).trans ?_)
+    exact le_of_eq (by ring)
+
 /-- Each archived ordinate may have been produced by a different path.
 The only dependency on the visits is a checked bound at the *fixed*
 dyadic labels. The remainder product is checked for the live inlet. -/
@@ -200,7 +399,7 @@ structure Interpolated (c : ℂ) (x : Jet) (e : Radii) (k : ℕ) (out : Jet) (f 
   samples : Jet → Jet
   errors : Jet → Radii
   arithmetic : Radii
-  remainder : ℝ
+  remainder : JetPart → ℝ
   domain : Domain a c k r R U
   present : 2 ≤ xs.length
   half : ∀ z ∈ xs, size r z ≤ R/2
@@ -208,8 +407,9 @@ structure Interpolated (c : ℂ) (x : Jet) (e : Radii) (k : ℕ) (out : Jet) (f 
   fits : ∀ t : Jet, e.Holds x t → size r (t^2) ≤ R
   table : ∀ t : Jet, e.Holds x t →
     NewtonAdaptiveTable.Diagonal (t^2) xs samples errors out arithmetic
-  product : ∀ t : Jet, e.Holds x t → magnitude R U k * halfProduct r R (t^2) xs ≤ remainder
-  charged : (arithmetic.merge (split r remainder)).Dom f
+  product : ∀ t : Jet, e.Holds x t → ∀ p : JetPart,
+    magnitude R U k * partProduct p r R (t^2) xs ≤ remainder p
+  charged : (arithmetic.merge (unscaleParts r remainder)).Dom f
 
 theorem Interpolated.sound (w : Interpolated c x e k y f)
     (state : e.Holds x (exactJet c s)) : f.Holds y (exactJet c (s+(k+1))) := by
@@ -219,14 +419,14 @@ theorem Interpolated.sound (w : Interpolated c x e k y f)
   have ne : w.xs ≠ [] := by
     intro h
     simpa [h] using w.present
-  have inside : ∀ z ∈ w.xs, size w.r z < w.R :=
-    fun z hz => (w.half z hz).trans_lt (half_lt_self hR)
-  have analytic := centered (f := fun t => response c t k) hr (w.fits _ state)
-    inside tab.distinct ne ((tube w.domain).weighted (a := c) (by simp) le_rfl)
-  have rem := analytic.trans ((mul_le_mul_of_nonneg_left (half_bound hr hR _ w.half)
-    (magnitude_pos w.domain le_rfl)).trans (w.product _ state))
-  rw [NewtonHybridNorm.symm,response_exact] at rem
-  exact ((tab.correct w.observed).transfer (unweight w.domain.pos rem)).widen w.charged
+  refine ((tab.correct w.observed).transfer (part_components w.domain.pos
+    (b := w.remainder) ?_)).widen w.charged
+  intro p
+  have analytic := part_remainder p hr hR (w.fits _ state)
+    w.half tab.distinct ((tube w.domain).weighted (a := c) (by simp) le_rfl)
+  rw [translate ne (fun t => response c t k), sub_sub_sub_cancel_right, response_exact] at analytic
+  rw [JetPart.reverse]
+  exact analytic.trans (w.product _ state p)
 
 /-- A retained trajectory. Replacing a discarded suffix starts with
 the previous retained path, never with a failed endpoint. The two work
@@ -272,6 +472,54 @@ theorem Path.sharedJump {used computed last : ℕ} {p : List Term} {arithmetic :
   rw [same] at rounded
   exact .trainJump old
     ⟨a,r,R,U,ρ,used,arithmetic,domain,nonnegative,small,inlet,move,rounded,charged⟩
+
+/-- Reuse only the coefficient part of the fixed-parameter table. The
+label errors may come from another derivative weight via part_label.
+The fold, inlet test, all half-disk checks and each analytic remainder
+belong to the new request. The old query need not even have succeeded. -/
+theorem Path.reweightedJump {xs : List Jet} {samples : Jet → Jet} {errors : Jet → Radii}
+    {coeff : List (Jet × Radii)} {arithmetic : Radii} {remainder : JetPart → ℝ}
+    (old : Path c start s d l x e) (domain : Domain a c k r R U)
+    (present : 2 ≤ xs.length)
+    (half : ∀ z ∈ xs, size r z ≤ R/2)
+    (observed : ∀ z ∈ xs, (errors z).Holds (samples z) (response c z k))
+    (ready : NewtonAdaptiveTable.Prepared xs samples errors coeff)
+    (fits : ∀ t : Jet, e.Holds x t → size r (t^2) ≤ R)
+    (live : ∀ t : Jet, e.Holds x t →
+      NewtonAdaptiveTable.Evaluation (t^2) xs coeff y arithmetic)
+    (product : ∀ t : Jet, e.Holds x t → ∀ p : JetPart,
+      magnitude R U k * partProduct p r R (t^2) xs ≤ remainder p)
+    (charged : (arithmetic.merge (unscaleParts r remainder)).Dom f) :
+    Path c start (s+(k+1)) d (l+(k+1)) y f :=
+  .tableJump old ⟨a,r,R,U,xs,samples,errors,arithmetic,remainder,domain,present,
+    half,observed,fits,fun t h => ready.evaluate (live t h),product,charged⟩
+
+/-- Extending a table changes its rounded diagonal. Check that diagonal
+over all retained visits, including the old ones, and charge the three
+extended remainders separately. Neither an earlier successful jump nor a
+particular capacity tier is needed. The resulting path charges exactly
+one block, even if several smaller tables were considered. -/
+theorem Path.extendedTableJump {xs ys : List Jet} {samples : Jet → Jet} {errors : Jet → Radii}
+    {arithmetic : Radii} {B rate : JetPart → ℝ}
+    (old : Path c start s d l x e) (domain : Domain a c k r R U)
+    (present : 2 ≤ (xs ++ ys).length)
+    (half : ∀ z ∈ xs ++ ys, size r z ≤ R/2)
+    (observed : ∀ z ∈ xs ++ ys, (errors z).Holds (samples z) (response c z k))
+    (fits : ∀ t : Jet, e.Holds x t → size r (t^2) ≤ R)
+    (table : ∀ t : Jet, e.Holds x t →
+      NewtonAdaptiveTable.Diagonal (t^2) (xs ++ ys) samples errors y arithmetic)
+    (pos : ∀ p, 0 ≤ B p ∧ 0 ≤ rate p)
+    (initial : ∀ t : Jet, e.Holds x t → ∀ p : JetPart,
+      magnitude R U k * partProduct p r R (t^2) xs ≤ B p)
+    (close : ∀ t : Jet, e.Holds x t → ∀ p : JetPart, ∀ z ∈ ys,
+      p.measure r (t^2-z)*2/R ≤ rate p)
+    (charged : (arithmetic.merge
+      (unscaleParts r (fun p => B p * rate p ^ ys.length))).Dom f) :
+    Path c start (s+(k+1)) d (l+(k+1)) y f := by
+  refine .tableJump old ⟨a, r, R, U, xs ++ ys, samples, errors, arithmetic,
+    fun p => B p * rate p ^ ys.length, domain, present, half, observed, fits, table, ?_, charged⟩
+  exact fun t h p => extension_gain p domain.pos.le domain.radius (pos p).1 (pos p).2
+    (initial t h p) (close t h p)
 
 theorem Path.sound (p : Path c start s d l x e) : e.Holds x (exactJet c s) := by
   induction p with

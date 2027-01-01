@@ -118,6 +118,45 @@ inductive Diagonal (t : Jet) :
 
 variable {xs : List Jet} {g h : Jet → Jet} {errors : Jet → Radii}
 
+/-- The stored part of a table. Quotient witnesses refer to fixed labels
+and errors in physical component units. There is no query or derivative
+weight in this relation. Only the diagonal is retained at run time. -/
+inductive Prepared :
+    List Jet → (Jet → Jet) → (Jet → Radii) → List (Jet × Radii) → Prop where
+  | empty (g : Jet → Jet) (e : Jet → Radii) : Prepared [] g e []
+  | row {a : Jet} {ys : List Jet} {g q : Jet → Jet} {e u : Jet → Radii} {tail : List (Jet × Radii)}
+      (divide : ∀ y ∈ ys, Triangular (g y-g a) (y-a) (q y) ((e y).merge (e a)) (u y))
+      (ready : Prepared ys q u tail) :
+      Prepared (a::ys) g e ((g a,e a)::tail)
+
+/-- Only a live multiply-add fold is needed at a second query. It must
+include the current inlet and its rounding errors in every row. -/
+inductive Evaluation (t : Jet) : List Jet → List (Jet × Radii) → Jet → Radii → Prop where
+  | empty : Evaluation t [] [] 0 Radii.zero
+  | row {a coef next out : Jet} {ys : List Jet} {tail : List (Jet × Radii)} {e n m v : Radii}
+      (rest : Evaluation t ys tail next n)
+      (rounding : m.Holds out (coef+(t-a)*next))
+      (charge : (m.merge (e.merge (left (t-a) n))).Dom v) :
+      Evaluation t (a::ys) ((coef,e)::tail) out v
+
+theorem Diagonal.factor (d : Diagonal t xs g errors x v) :
+    ∃ coeff, Prepared xs g errors coeff ∧ Evaluation t xs coeff x v := by
+  induction d with
+  | empty => exact ⟨[],.empty _ _,.empty⟩
+  | row divide _ rounding charge ih =>
+    obtain ⟨_,ready,live⟩ := ih
+    exact ⟨_,.row divide ready,.row live rounding charge⟩
+
+theorem Prepared.evaluate {coeff : List (Jet × Radii)} (ready : Prepared xs g errors coeff)
+    (live : Evaluation t xs coeff x v) : Diagonal t xs g errors x v := by
+  induction ready generalizing x v with
+  | empty =>
+    cases live
+    exact .empty _ _
+  | row divide _ ih =>
+    cases live with
+    | row rest rounding charge => exact .row divide (ih rest) rounding charge
+
 theorem Diagonal.distinct (W : Diagonal t xs g errors x v) :
     xs.Pairwise (fun a b => a.z ≠ b.z) := by
   induction W with

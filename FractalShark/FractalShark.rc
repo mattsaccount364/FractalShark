@@ -208,8 +208,9 @@ STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | WS_POPUP | WS_CAPTION | WS_SYSM
 CAPTION "Override Reference Orbit Precision"
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    LTEXT           "Reference orbit precision in bits (0 = Auto)",IDC_STATIC,7,7,207,9
+    LTEXT           "Reference orbit precision in bits (0 = Auto)",IDC_REFERENCE_PRECISION_LABEL,7,7,207,9
     EDITTEXT        IDC_EDIT_REFERENCE_PRECISION,7,19,207,14,ES_AUTOHSCROLL
+    PUSHBUTTON      "Use Current Precision",IDC_REFERENCE_PRECISION_FILL,7,43,96,14
     DEFPUSHBUTTON   "OK",IDOK,110,43,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,164,43,50,14
 END

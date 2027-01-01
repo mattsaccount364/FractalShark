@@ -68,6 +68,19 @@ theorem squared_cluster {x y : ℂ} {r : ℝ} (a : ‖x‖ ≤ r) (b : ‖y‖ �
   rw [norm_mul,norm_mul,← pow_two,← pow_two]
   linarith only [pow_le_pow_left₀ (norm_nonneg _) a 2,pow_le_pow_left₀ (norm_nonneg _) b 2]
 
+/-- The retained history minimizes an upper bound before the target is
+known. Replacing one radius by a smaller one improves the triangle
+envelope for every target, irrespective of the entrance's direction.
+It need not improve the actual distance or the data conditioning. -/
+theorem deep_exchange {ra rb : ℝ} (small : ‖a‖ ≤ ra) (better : ra ≤ rb)
+    (fresh : a ∉ s) (t : ℂ) :
+    (∏ i ∈ insert a s, ‖t-i‖) ≤ (‖t‖+ra) * (∏ i ∈ s, ‖t-i‖) ∧
+    (‖t‖+ra) * (∏ i ∈ s, ‖t-i‖) ≤ (‖t‖+rb) * (∏ i ∈ s, ‖t-i‖) := by
+  rw [Finset.prod_insert fresh]
+  have nn := Finset.prod_nonneg (s := s) (f := fun i => ‖t-i‖) (fun _ _ => norm_nonneg _)
+  exact ⟨mul_le_mul_of_nonneg_right ((norm_sub_le t a).trans (add_le_add le_rfl small)) nn,
+    mul_le_mul_of_nonneg_right (add_le_add le_rfl better) nn⟩
+
 /-- Every bᵢ bits of normalized closeness to node i contribute bᵢ
 bits to the bound. The distances here are between *fixed dyadic*
 abscissas. The uncertainty of those abscissas is paid separately. -/
@@ -81,6 +94,84 @@ theorem gained_bits (bits : ℂ → ℕ) (pos : 0 < R) (distance :
       rw [div_le_div_iff₀ pos (by positivity), one_mul]
       exact distance i hi
     _ = _ := by rw [Finset.prod_div_distrib, Finset.prod_const_one, Finset.prod_pow_eq_pow_sum]
+
+/-- A complementary necessary condition on the *certificate*. If each
+normalized distance is bounded below by 2^(-bits i), even perfect
+ordinate values cannot make the product charge strictly smaller than
+M / 2^q unless the available gains sum to more than q. This gives no
+lower bound on the true interpolation error. -/
+theorem required_gain {q : ℕ} (bits : ℂ → ℕ) (pos : 0 < R) (nn : 0 ≤ M)
+    (distance : ∀ i ∈ s, R ≤ 2*‖t-i‖ * 2^(bits i))
+    (fits : M * (∏ i ∈ s, (2*‖t-i‖/R)) < M / (2:ℝ)^q) :
+    q < ∑ i ∈ s, bits i := by
+  have floor : 1 / (2:ℝ)^(∑ i ∈ s, bits i) ≤ ∏ i ∈ s, (2*‖t-i‖/R) := by
+    calc
+      _ = ∏ i ∈ s, (1 / (2:ℝ)^(bits i)) := by
+        rw [Finset.prod_div_distrib, Finset.prod_const_one, Finset.prod_pow_eq_pow_sum]
+      _ ≤ _ := by
+        apply Finset.prod_le_prod₀ (fun _ _ => by positivity)
+        intro i hi
+        rw [div_le_div_iff₀ (by positivity) pos, one_mul]
+        exact distance i hi
+  by_contra! h
+  have bound := mul_le_mul_of_nonneg_left
+    ((one_div_le_one_div_of_le (by positivity) (pow_le_pow_right₀ (by norm_num) h)).trans floor) nn
+  rw [← mul_div_assoc, mul_one] at bound
+  exact (not_lt.mpr bound) fits
+
+/-- The zero node supplies one factor in addition to at most k nonzero
+observations. A larger arithmetic precision alone cannot improve this
+ceiling while the normalized geometry stays fixed. -/
+theorem order_ceiling {q b k : ℕ} (pos : 0 < R) (nn : 0 ≤ M)
+    (cap : s.card ≤ k + 1) (distance : ∀ i ∈ s, R ≤ 2*‖t-i‖ * 2^b)
+    (fits : M * (∏ i ∈ s, (2*‖t-i‖/R)) < M / (2:ℝ)^q) :
+    q < (k + 1) * b := by
+  have gained := required_gain (fun _ => b) pos nn distance fits
+  rw [show (∑ _i ∈ s, b) = s.card * b by simp] at gained
+  exact gained.trans_le (Nat.mul_le_mul_right b cap)
+
+/-- Count the factor multiplications for k nonzero nodes. Multiplying
+the shared target product costs k multiplies after its initial factor.
+Each term consumes the one shared numerator and k+1 denominator factors.
+The saving excludes residuals, divisions and summation. -/
+theorem shared_products {k : ℕ} (large : 3 ≤ k) :
+    k + k * (k+2) + k*(k-3) = 2*k*k := by
+  calc
+    _ = k * ((k-3) + 3) + k * k := by ring
+    _ = _ := by rw [Nat.sub_add_cancel large]; ring
+
+/-- A necessary span for a shared-product trial which meets both the
+work limit and the analytic remainder budget. Each normalized distance
+can supply at most b bits. The work allowance c is a policy input, not
+an assertion about the time taken by a CPU or a particular GPU. -/
+theorem span_necessary {q b k c p : ℕ} (pos : 0 < R) (nn : 0 ≤ M)
+    (cap : s.card ≤ k + 1) (distance : ∀ i ∈ s, R ≤ 2*‖t-i‖ * 2^b)
+    (fits : M * (∏ i ∈ s, (2*‖t-i‖/R)) < M / (2:ℝ)^q)
+    (bp : 0 < b) (work : c * (k + k * (k+2)) ≤ p) :
+    c * ((q/b) * (q/b+3)) ≤ p := by
+  have need : q/b ≤ k :=
+    Nat.le_of_lt_succ ((Nat.div_lt_iff_lt_mul bp).mpr (order_ceiling pos nn cap distance fits))
+  rw [show k + k * (k+2) = k * (k+3) by ring] at work
+  exact (Nat.mul_le_mul_left c (Nat.mul_le_mul need (Nat.add_le_add_right need 3))).trans work
+
+/-- When can the selector even consider a shared-product fit above
+order k? Both the supply of distinct usable pairs and the normalized
+product allowance must reach k+1, as must the implementation ceiling.
+This equivalence is about eligibility only. It does not assert that
+the data support any particular accuracy. -/
+theorem larger_order_iff {k visits cap c p : ℕ} :
+    (∃ n : ℕ, k < n ∧ n ≤ visits ∧ n ≤ cap ∧ c * (n + n * (n+2)) ≤ p) ↔
+      k < visits ∧ k < cap ∧ c * ((k+1) * (k+4)) ≤ p := by
+  constructor
+  · rintro ⟨n, larger, count, limit, work⟩
+    have steps : k+4 ≤ n+3 := Nat.add_le_add_right larger 3
+    rw [show n + n * (n+2) = n * (n+3) by ring] at work
+    exact ⟨larger.trans_le count, larger.trans_le limit,
+      (Nat.mul_le_mul_left c (Nat.mul_le_mul larger steps)).trans work⟩
+  · rintro ⟨count, limit, room⟩
+    refine ⟨k+1, Nat.lt_succ_self _, count, limit, ?_⟩
+    rw [show k+1 + (k+1) * (k+1+2) = (k+1) * (k+4) by ring]
+    exact room
 
 /-- Uniform sufficient bound where all m nodes have a b-bit advantage.
 No bound on the period or degree of the full polynomial is needed. -/
@@ -185,6 +276,24 @@ theorem candidate_count {D r u round goal : ℝ} {b slack : ℕ}
     (available : r + D / (2:ℝ)^slack + round < goal) : u < goal :=
   added_budget (fun _ => b) pos dist (by simpa using enough)
     nn upper available
+
+/-- A larger candidate window can justify a tighter *total* endpoint bound.
+For a nested fit, charge the old analytic remainder A only once. If the
+fresh nodes contribute g bits, the new data and computation errors may
+grow by less than A - A/2^g before the improvement disappears. Both
+nonanalytic bills must include their own conditioning and roundoff.
+Search tiers need not be nested, so the caller must establish disjointness
+for the actual sets being compared. -/
+theorem extension_saving {extra : Finset ℂ} {oldCost newCost A : ℝ}
+    (bits : ℂ → ℕ) (pos : 0 < R) (fresh : Disjoint s extra)
+    (near : ∀ i ∈ extra, 2*‖t-i‖ * 2^(bits i) ≤ R)
+    (previous : M * (∏ i ∈ s, (2*‖t-i‖/R)) = A) (nn : 0 ≤ A)
+    (cost : newCost - oldCost < A - A / (2:ℝ)^(∑ i ∈ extra, bits i)) :
+    newCost + M * (∏ i ∈ s ∪ extra, (2*‖t-i‖/R)) < oldCost + A := by
+  rw [Finset.prod_union fresh, ← mul_assoc, previous]
+  have charge := mul_le_mul_of_nonneg_left (gained_bits bits pos near) nn
+  rw [← mul_div_assoc, mul_one] at charge
+  linarith only [cost, charge]
 
 /-- If a target is closer to a new node than half the scan radius,
 adding that node reduces a positive analytic bound. It says nothing

@@ -44,6 +44,8 @@ target_sources(FractalSharkTest PRIVATE
     TestMpirOrbitEval.cpp
     TestRefOrbitKaratsuba.cpp
     ReturnMapFixture.h
+    FeatureFinderView36.h
+    TestView36.cpp
     FeatureFinderCertificate.h
     FeatureFinderCertificate.cpp
     TestFeatureFinderAdaptive.cpp

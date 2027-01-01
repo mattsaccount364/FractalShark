@@ -47,6 +47,8 @@ BuildRenderRequest(const CliArgs &args,
     req.Quiet = args.Quiet;
     req.ClearReferenceOrbits = args.ClearReferenceOrbits;
     req.AllowAdaptiveRestart = args.AllowAdaptiveRestart;
+    req.ReferencePrecision = args.ReferencePrecision.value_or(0);
+    req.AdaptiveGuard = args.AdaptiveGuard.value_or(RefOrbitGuard{});
     req.Storage = args.Storage.value_or(RefOrbitStorageMode::Uncompressed);
     req.LAGrouping = args.LAGrouping;
     req.LAStorage = args.LAStorage;
@@ -168,7 +170,12 @@ BuildMovieSettings(const MovieConfig &config, uint64_t commitCapBytes)
     // Use the same vocabulary and invalid-value diagnostics for images,
     // batches, server requests and persistent movie settings.
     std::vector<std::string> choices;
-    for (const auto *key : {"orbit-storage", "la-grouping", "la-storage", "la-acceptance"}) {
+    for (const auto *key : {"reference-precision",
+                            "adaptive-guard-bits",
+                            "orbit-storage",
+                            "la-grouping",
+                            "la-storage",
+                            "la-acceptance"}) {
         if (const auto value = values.find(key); value != values.end()) {
             choices.emplace_back(std::string("--") + key);
             choices.emplace_back(value->second);

@@ -37,6 +37,7 @@ struct ImGuiContext;
 #include <vector>
 
 namespace FractalShark {
+struct ReferencePrecisionEdit;
 
 struct IMenuState;
 class PortableCommandHandlers;
@@ -122,7 +123,8 @@ public:
                               EnterLocationCallback cb);
 
     using ReferencePrecisionCallback = std::function<void(uint64_t)>;
-    void RequestReferencePrecision(uint64_t bits, ReferencePrecisionCallback callback);
+    void RequestReferencePrecision(const ReferencePrecisionEdit &settings,
+                                   ReferencePrecisionCallback callback);
 
     // Configure the drag-zoom rubber band.  active=false hides it.
     void SetDragRect(bool active, int x0, int y0, int x1, int y1);
@@ -230,6 +232,8 @@ private:
     std::string locDlgMessage_;
     EnterLocationCallback locDlgCallback_;
 
+    bool m_ReferencePrecisionGuard{};
+    uint64_t m_ReferencePrecisionFill{};
     bool m_ReferencePrecisionRequested = false;
     bool m_ReferencePrecisionOpen = false;
     std::string m_ReferencePrecisionText;

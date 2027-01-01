@@ -995,6 +995,114 @@ return at \(s\), a sufficient squared-input radius and reserved
 prefix words to certify all \(p-1\) interiors. The endpoint
 evaluation still has to succeed.
 
+\paragraph{How often can a long passage repeat?}
+\label{par:proof-return-passages}
+A return can repeat many times without trapping a disk forever.
+The distinction matters when a zoom path visits several nearby
+component centers. A later return can reproduce the earlier
+short returns inside the passage even as its own radius grows.
+The module \code{ReturnMapPassages} studies the finite recurrence
+of \cref{subsec:proof-return-geometry}. It uses the same per-step
+noise allowance \(\nu\) for both traces.
+
+Let \(p\) be the passage length, \(R\) a bound on the
+\emph{squared} entrance magnitude and \(m_j\) the permitted
+complex displacement at interior row \(j\). Choose gains
+\(A_j\ge1\), for \(1\le j\le p\), satisfying
+\begin{equation}
+ A_{j+1}\ge 2\bigl(|Z_j|+m_j\bigr)A_j,\qquad
+ A_j(R+2p\nu)\le m_j,\qquad 1\le j<p .
+ \label{eq:passage-profile}
+\end{equation}
+These sufficient conditions can be checked in one forward scan.
+For \(u=|Z_s|^2\le R\), \code{Passage.scan} bounds the
+displacement at row \(j\) by \(A_j(u+2j\nu)\).
+The upper factor dominates the sum of the two orbit magnitudes
+while the displacement stays within \(m_j\). The unit lower
+bound on \(A_j\) pays for two local errors per step. The
+endpoint has no interior margin condition. Instead,
+\code{Passage.return\_bound} gives
+\[
+ |Z_{s+p}|\le |Z_p|+2p\nu A_p+A_p|Z_s|^2 .
+\]
+If the first two terms sum to at most \(2^{-d_1}\) and
+\(A_p\le 2^g\), set
+\[
+ d_{k+1}=\min(d_1,2d_k-g)-1 .
+\]
+The extra bit bounds the sum by twice its larger term.
+Theorems \code{Passage.returns} and \code{Passage.interiors}
+give \(|Z_{kp}|\le 2^{-d_k}\) and
+\(|Z_{kp+j}-Z_j|\le m_j\) for each complete passage whose
+entrance and all preceding entrances satisfy \(2^{-2d_k}\le R\).
+The Lean function \code{depth} indexes \(d_1\) at zero.
+A failure of the forecast leaves the actual next return unknown.
+
+In particular, suppose the travel and sensitivity test of
+\eqref{eq:hybrid-center-band} bounds an earlier return at
+\(0<q<p\) by \(r_q\). Theorem \code{Passage.nested\_centers}
+then gives \(|Z_{kp+q}|\le r_q+m_q\) for all such passages
+and all the qualifying centers at once. The smaller blocks can
+therefore have many useful entrances. A skipped interior need
+not have an independently measured wide state. Observation
+availability is a separate issue.
+
+\paragraph{Reusing a previously copied word.}
+A bound of one ULP at the current position alone does not say how
+far the state may move while the same word remains valid. The
+predicate \code{Spare} requires both the strict component error
+test and a magnitude bound for the next scan throughout a specified
+radius. Theorem \code{spare\_of\_reserved} obtains it from either
+ordinary publication check with a positive reserve.
+If a word has reserve \(m\), a displacement bounded by \(V\)
+leaves any reserve \(b\ge0\) satisfying \(V+b\le m\).
+The triangle inequality proves \code{Spare.move}, and
+\code{promote\_interior} applies it to both components.
+The result can be used repeatedly. Theorem \code{Spare.publish}
+recovers the current word and magnitude guarantees even when
+\(b=0\). Each endpoint still needs its own enclosure.
+The production sparse selector of \cref{subsec:hybrid-jumps}
+stops adding prefix lengths after its first accepted jump.
+The reserve argument establishes a sufficient condition for
+relaxing that restriction, without assuming that the current
+implementation records the residual reserves.
+
+\paragraph{A finite example at View~34.}
+The checks in \code{ReturnMapPassagesChecks} use
+\(p=22{,}680{,}804\), the return length of the nearby component,
+and \(R=2^{-542466}\). They assume \eqref{eq:passage-profile},
+\(\nu\le 2^{-2161332}\), \(|Z_p|\le3\cdot2^{-540179}\)
+and \(A_p\le 2^{540184}\). These imply \(d_1=540177\)
+as a sufficient starting depth. The sixteenth lower bound
+is \(278041\), still above the required \(271233\).
+The seventeenth drops to \(15897\). Theorem
+\code{view34\_interiors} thus covers sixteen further passages
+through \(Z_{385573668}\) if the trace reaches that index.
+The proof does not identify \(p\) as the period of View~34.
+
+The numerical inputs come from a separate integer check on
+the first passage of the 2,161,344-bit GPU trajectory.
+For each HDR binary64 component the check allows two spacings
+of the stored word for a possible change of binade. It rounds
+the aligned Euclidean norm upward, starts with \(A_1=1\),
+and rounds the positive gain product upward to 49 significant
+bits. It uses \(m_j\) equal to \(1/64\) of the smaller component
+spacing. The check requires the stored words to satisfy their
+one-ULP contract relative to the fixed full-width trace.
+Lean checks the implications of these bounds. The word file,
+the integer scan and the arithmetic contract remain external
+inputs. Geometric displacement alone does not prove that the
+rounded words agree or that the renderer takes any particular jump.
+
+An independent comparison of the two stored passages on the
+same trajectory found identical HDR binary64 pairs at all
+\(22{,}680{,}803\) offsets \(1\le j<p\). The endpoints were
+different, with \(\log_2|Z_p|\simeq-540177.87\) and
+\(\log_2|Z_{2p}|\simeq-540172.71\). The latter satisfies
+the forecast \(d_2=540169\). The comparison checks the predicted
+repetition within one generated reference. It supplies no
+independent full-width control or wall-clock speed ratio.
+
 \subsection{Verifying an interpolated jump}
 \label{subsec:proof-interpolated-return}
 
@@ -1066,6 +1174,115 @@ bound. The theorem \code{gained\_bits} adds these bits across
 the nodes. \code{added\_budget} and \code{candidate\_count}
 charge all remaining data and evaluation costs separately.
 
+For a history that has outgrown its first and last windows,
+\code{deep\_exchange} bounds the missing factor of a product
+by \(|t|+r_i\) whenever \(|x_i|\le r_i\). A replacement with
+a smaller radius can only decrease this upper envelope for any
+target. The theorem justifies the fallback index in
+\cref{subsec:hybrid-jumps}. It makes no claim about actual
+nearest neighbors or the conditioning of the resulting weights.
+
+The reverse question concerns the limit of this particular check.
+Suppose each available normalized distance is at least
+\(2^{-u_x}\), with \(u_x\) a nonnegative integer. The product
+of those lower bounds is \(2^{-\sum_{x\in X}u_x}\).
+Consequently, \code{required\_gain} shows that
+\[
+  V_p\prod_{x\in X}\frac{2|t-x|}{R} < V_p\,2^{-q}
+  \quad\Longrightarrow\quad
+  q < \sum_{x\in X}u_x .
+\]
+Here \(q\) is the required reduction in bits for the analytic
+term alone. If the search allows at most \(k\) nonzero nodes
+and every \(u_x\le b\), \code{order\_ceiling} gives
+\(q<(k+1)b\). The extra factor comes from the node at zero.
+With eight nonzero nodes and at most eight bits per factor,
+for example, the product cannot establish a reduction strictly
+greater than 72 bits. The checks in \code{ReturnMapNodesChecks}
+cover both directions at that boundary.
+
+A long prefix also limits its own supply of observations.
+Suppose \(r^2\le R\) and \(|Z_j|>r+m_j\) for every interior
+of a passage satisfying \eqref{eq:passage-profile}.
+The reverse triangle inequality excludes another radius-\(r\)
+entrance within the next \(p-1\) steps. By
+\code{Passage.spacing} and \code{Passage.history\_room}, a
+full application using the origin, \(k\) distinct historical
+entrances and a new target requires at least \((k+2)p\) steps.
+For \(p=22{,}680{,}804\) and a horizon of \(399{,}289{,}978\),
+this allows at most 15 nonzero inputs under the separation
+hypothesis. Raising a table capacity cannot supply missing visits.
+
+Conversely, suppose the stored squares and the proposed target
+all have magnitude at most \(r'\). Each distance is at most
+\(2r'\), so \(4r'2^b\le R\) supplies at least \(b\) bits
+per factor. Theorem \code{Passage.cluster} applies this estimate
+to the centered analytic block using \eqref{eq:passage-profile}.
+In the example of \cref{par:proof-return-passages},
+\code{view34\_squares} bounds the first fourteen mathematical
+entrance squares by \(2^{-949298}\). If the actual stored
+squares meet the same bound, zero and three distinct nonzero
+inputs give \(4(949298-542466-2)=1{,}627{,}320\) bits of
+analytic suppression by \code{view34\_four\_nodes}.
+The measured data error, conditioning, arithmetic and transport
+terms remain necessary. No elapsed-time estimate follows from
+the analytic factor alone.
+
+More nodes also change the conditioning of the existing terms.
+For a fit extended by a disjoint set of inputs, let \(A\) be
+the previous analytic remainder bound. Suppose the new factors
+supply a total of \(g\) bits in the sense of \code{gained\_bits}.
+Let \(C\) and \(C'\) collect the respective data and arithmetic
+charges, with each fit using its own weights. Theorem
+\code{extension\_saving} proves that the new total bound is
+strictly smaller if
+\[
+ C'-C < A - A\,2^{-g}.
+\]
+Indeed, the product over the union factors into the original
+product and an extra factor at most \(2^{-g}\). For example,
+64 fresh inputs supplying eight bits each reduce the analytic
+part by at least 512 bits. The inequality still requires evidence
+for the cost of the new weights. A wider search can also replace
+earlier inputs entirely. Such a proposal requires its own full
+check and cannot assume the improvement for nested sets.
+
+The same argument also limits how much work a short span can
+support. Theorem \code{shared\_products} counts the saving of
+\(k(k-3)\) factor multiplications relative to \(2k^2\) when the
+term products share their numerator as in \eqref{eq:hybrid-shared-term}.
+Suppose the work limit is \(c\,k(k+3)\le p\) with \(c\) steps
+per factor multiplication. If \(b>0\), a successful analytic
+bound requires at least \(m=\lfloor q/b\rfloor\) nonzero inputs.
+By monotonicity \code{span\_necessary} gives
+\(c\,m(m+3)\le p\). The statement concerns shared-product proposals
+under \eqref{eq:hybrid-product-work}. It neither proves the choice
+of \(c\) optimal nor measures hardware time.
+
+For a shared-product order above \(k\ge8\), let \(v\) be the
+number of usable observations other than zero and \(K\) the
+implementation limit. Theorem \code{larger\_order\_iff} gives
+the exact feasibility test for the three count constraints,
+\[
+ v>k,\qquad K>k,\qquad p\ge c(k+1)(k+4).
+\]
+The work bound is increasing in the order, so the least larger
+choice \(k+1\) witnesses sufficiency. Necessity follows from
+the same monotonicity. For example, at \(c=32\) no span with
+\(p\le70{,}899\) or \(v\le63\) can admit a 65th term, whatever
+the implementation limit. The executable checks instantiate
+that implication and the first admissible 65-term boundary.
+The counts and span are inputs to the proof. The proof neither
+derives them from a preset nor bounds time or conditioning.
+
+At fixed geometry, a tighter continuation budget can require
+more observations even when the projected interiors match.
+The ceiling bounds the reduction that \eqref{eq:hybrid-remainder}
+can demonstrate. It gives no lower bound on the true endpoint
+error. An exact hit, for example, violates the assumed positive
+lower bound on distance and makes the analytic term zero.
+The separate numerical checks still apply.
+
 \paragraph{Conditioning and checked arithmetic.}
 Suppose \(n\ge1\) nodes lie within \(H\) of the target and are
 pairwise separated by at least \(\Delta>0\). With ordinate
@@ -1100,6 +1317,24 @@ and subtraction. \code{ReturnMapCertificates.evaluated} combines
 the outward remainder product, initial copy and individual
 corrections in their evaluation order. A correctly rounded complex
 division is unnecessary.
+
+The theorem \code{distinct\_scaled} excludes repeated observations
+even with an extra factor in each denominator. The same positive
+lower bound excludes a zero target factor. For \(t\ne x_i\),
+\code{shared\_term} proves the identity in
+\eqref{eq:hybrid-shared-term}. Theorem \code{checked\_shared\_term}
+charges the product enclosure for \(P(t)\), the uncertainty of
+the centered ordinate and the rounding of their multiplication.
+It applies the same lower-bound and residual tests to the enlarged
+denominator. Theorem \code{Correction.bound} treats both product
+forms. Its result enters \code{Accumulate.next} through the same
+\code{Evaluation.separate} proof and the same endpoint and
+publication checks. The proof permits
+different working widths for different factors, conditional on
+the actual rounding bounds for those operations. Neither the
+floating-point ranking nor the width forecast needs to be exact.
+The MPIR operations, storage and worker synchronization remain
+implementation assumptions.
 
 \paragraph{From the local check to a chain.}
 In \code{ReturnMapChain}, \code{st\_source} derives the local
@@ -1728,6 +1963,189 @@ bits in \emph{each} width suffice for the entire stated path
 (\code{future\_bits}). Narrowing just one width can spend all the
 remaining margin. The thirteen bits follow from the particular
 noise bound. They are not a general guard-bit rule.
+
+\paragraph{Guard bits and interpolation order.}
+\label{par:proof-adaptive-guard}
+The reserve in \eqref{eq:hybrid-guard} separates a local price
+for interpolation from the error actually propagated. For nominal
+precision \(P_0\) and iteration limit \(N\), let \(w_N\) be
+the bit length of \(N\). In \code{AdaptiveReferencePipeline},
+\code{AdaptiveReference.guard\_size} proves that the proposed
+\code{guardBits} is the first multiple of 64 at least
+\(128+53+12+2w_N+128\). At the resulting full width \(P\),
+\code{guarded\_noise} gives
+\(2^{128}\nu\le2^{-(P_0+128+53+2w_N)}\) for \(\nu=2^{12-P}\).
+
+The model of \code{PlanAdaptive} starts with a valid base plan
+and the hardware compatibility decisions. The rounding bound for a
+custom request follows from \code{limbCeil\_spec}. For any accepted
+plan, \code{start\_preserved} proves that the starting engine is
+unchanged and the working precision is at least the base precision.
+The theorem \code{auto\_manual} gives zero extra bits
+for an explicit base under automatic guards. \code{auto\_geometry}
+proves that automatic widening retains the product, storage bucket
+and planned NTT length. \code{custom\_plan} instead tests the
+capacity of the original engine. These results assume that the
+native planner supplies the correct compatibility flags. They do
+not verify the CUDA allocation or guarantee that it succeeds.
+
+For the actual extra width, \code{interpolation\_spend} bounds
+\(a\) from \eqref{eq:hybrid-guard-spend} by 128 and the spare
+reserve. \code{auto\_spend} gives 128 at the proposed automatic
+width. Even a smaller custom reserve satisfies
+\(2^a\nu\le 2^{12-P_0}\) by \code{spend\_monotone}.
+When the recurrence charge fits, \code{reserve\_noise} gives
+the stronger \(2^a\nu\le 2^{-(P_0+128+53+2w_N)}\).
+
+Conversely, \code{guard\_charge\_iff} proves that this specific
+local target requires \(b\ge128+53+12+2w_N+a\) for \(b\) extra
+bits. Consequently, \code{guard\_minimal} proves minimality among
+whole-limb reserves funding \(a=128\). When the recurrence fits,
+\code{spend\_maximal} proves that the chosen \(a\) is the largest
+permitted spend up to 128. The theorem \code{guard\_u64} covers
+every unsigned 64-bit input, including the two proposal boundaries
+in \cref{par:hybrid-guard}. None of these minima is a lower bound
+on the precision required for a particular image.
+
+The interpolation proof accepts any finite set of distinct nodes.
+For the search in \cref{subsec:hybrid-jumps},
+\code{nearest\_screen} compares the sum of logarithmic factors for
+the closest observations with any proposal whose ordered distances
+are at least as large term by term. If every optimistic sum misses
+the threshold, the larger of remainder and data error misses it too.
+The comparison is in exact real arithmetic. Floating-point scoring
+may reject a useful set. \code{earlier\_first} proves priority of
+an earlier successful proposal under tiered fallback.
+\code{endpoint\_work} bounds the complex factor products at each
+ceiling. \code{worker\_partition} assigns every zero-based term
+index to a unique worker residue modulo the team size. The results
+assume the supplied observations, counts and indices. They make no
+timing claim and do not verify memory publication or native scheduling.
+
+Theorem \code{guarded\_interpolation} requires a sufficient
+recurrence reserve, the common disk, the zero node, labels inside
+the half-disk and a checked accumulation including the analytic
+remainder. Suppose the new radius \(\alpha\) fits \(C2^a\nu\),
+with \(C=g_s A_p\ge0\)
+in \eqref{eq:hybrid-continuation}. The full radius
+\(\alpha+A_p\delta+B_p\) must pass both component checks.
+Given a valid description of the subsequent passage and
+\[
+ C\,2^{-(P_0+128+53+2w_N)}+A_p\delta+B_p
+       < B_{\rm path}(b),
+\]
+the theorem proves publication of the checked word, the decisions
+specified by that passage and final error below \(b\). Here \(b\)
+is the terminal error limit in \eqref{eq:return-backward-limit}.
+The generator need not know the future passage. It carries the
+full radius and checks each stage as it arrives. A cancellation
+can still exhaust the margin and require exact recovery.
+
+\paragraph{How much reserve a sequence needs.}
+\label{par:proof-guard-chain}
+A small interpolation error can be amplified by many later steps.
+To separate that effect from the number of steps, fix a sequence
+of affine enclosures as in \eqref{eq:return-backward-limit}.
+Each stage represents one ordinary update or an entire jump
+with its interior obligations. Write \(b\) for extra arithmetic
+bits, \(a\) for the permitted spend and
+\(\eta=2^{12+a-P_0-b}\) for one unit of new error.
+Suppose stage \(i\) has nonnegative gain \(G_i\), independent
+loss \(L_i\), and new error at most \(C_i\eta\) with \(C_i\ge0\).
+For an interpolated endpoint \(C_i\) must cover the product of
+the prefix gain and the disk sensitivity. The loss must include
+the propagated floor and any rounding needed to enclose these
+quantities. An ordinary update can place its entire loss in
+\(L_i\) and take \(C_i=0\).
+
+Starting with an inherited radius \(B_0\) and weight \(W_0=0\),
+propagate
+\begin{equation}
+ B_{i+1}=G_i B_i+L_i,\qquad
+ W_{i+1}=G_i W_i+C_i,\qquad r_i=B_i+W_i\eta .
+ \label{eq:guard-split}
+\end{equation}
+Theorem \code{GuardStage.split\_push} follows by expanding
+\(G_i r_i+L_i+C_i\eta\). At every entry and at the terminal
+point, let \(h_i\) denote the strict radius limit. Theorems
+\code{room\_iff}, \code{fits\_iff} and \code{budget\_iff}
+in \code{GuardStage} identify the backward test with the
+simultaneous inequalities
+\begin{equation}
+ W_i < (h_i-B_i)\,2^{P_0+b-12-a}.
+ \label{eq:guard-exact}
+\end{equation}
+If \(B_i\ge h_i\), \code{exhausted} proves that no reduction of
+the new error alone can help. If \(B_i<h_i\) and \(W_i=0\),
+\code{uncharged\_iff} gives success at any width.
+Otherwise \code{required\_bits} gives the exact integer test
+\[
+ P_0+b-12-a \ \ge\
+ 1+\left\lfloor \log_2\frac{W_i}{h_i-B_i}\right\rfloor .
+\]
+The extra one matters at equality. For example, if the ratio is
+\(2^{400}\), exactly 400 effective bits fail the strict test and
+401 suffice at that row. The largest requirement along the path
+controls the whole path. Theorem \code{checked\_chain} uses the
+passage proof and the final component gates to conclude publication
+of the endpoint and all supplied intermediate decisions.
+The equivalence holds for the specified enclosures. A different
+width may alter the enclosures and even the sequence of jumps.
+The native generator does not assume that it can see the future.
+
+A sufficient estimate avoids keeping the exact sum of all weights.
+Put \(M_0=0\) and \(M_{i+1}=\max(G_i M_i,C_i)\). The largest
+single transported weight at row \(i\) is \(M_i\), so
+\(W_i\le iM_i\) by induction. With the recurrence and spend
+funded, \code{charge\_sum} proves
+\[
+ i\eta\ \le\ \frac{2^{-P_0-128-53}}{N+1}\qquad(0\le i\le N),
+\]
+since \(i(N+1)\le 2^{2w_N}\). By \code{headroom\_admits}
+and \code{guarded\_chain}, it suffices to leave this allowance
+times \(M_i\) above \(B_i\) at every strict test, including the
+last. For a nonzero full-width component \(y\) of binary exponent
+\(e\), \code{charge\_spacing} shows that if
+\(M_i\le 2^{P_0+128+e}\), the new errors together cost at most
+\(1/(N+1)\) of one renderer ULP. The proof uses the smallest
+spacing among the supported precisions, with 53 significand bits.
+Independent losses and the actual conversion still consume margin.
+In particular, a sudden fall in the exponent can invalidate the
+sensitivity condition.
+
+How much can the power-of-two approximation to the iteration
+count cost? Fix the full spend \(a=128\) and the same margin for
+the sum. By \code{summed\_charge\_iff}, the exact test at \(i=N\)
+reduces to
+\[
+ N(N+1)\le 2^{b-321},\qquad 321=128+53+12+128 .
+\]
+For \(N>0\), the definition of the bit length gives
+\(2^{2w_N-2}<N(N+1)<2^{2w_N}\).
+Consequently every integer reserve satisfying the exact test has
+\(b\ge321+2w_N-1\). The proposal before alignment is at most
+one bit larger than the minimum (\code{guard\_bit\_slack}).
+One bit can cross a limb boundary. Over the full unsigned 64-bit
+range, \code{guard\_limb\_slack} shows that an extra limb can occur
+only at \(w_N=32\) or \(64\). For example, at \(N=2^{31}\)
+the exact product fits \(2^{63}\), so 384 bits suffice for this
+sum and the proposal is 448. At both renderer ceilings the
+aligned proposal is minimal for the stated sum. The result
+isolates the cost of using the bit length. It does not prove
+that a particular trajectory needs all the independent allowances.
+
+Finally, \code{guard\_obstruction} gives a reason to keep the
+runtime tests. At \(c=-2\), a hypothetical positive perturbation
+\(d\) of the repelling fixed point 2 evolves by
+\(d'=(4+d)d\). If \(P_0+b\le 2n+61\), an initial
+\(d=2^{-2n-50}\) lies strictly below the unspent grid allowance
+\(2^{12-P_0-b}\). After \(n\) exact steps it is at least
+\(2^{-50}\), twice the HDR binary64 spacing above 2.
+Any word closer than one such spacing to the perturbed value
+then misses the true value by more than one spacing. The
+unperturbed orbit at \(-2\) is exactly representable.
+The counterexample concerns a bound that admits a perturbation,
+without asserting that a native engine introduces it.
 
 \paragraph{Nested passages.}
 For a path \(P\) of stages, forward propagation has the form

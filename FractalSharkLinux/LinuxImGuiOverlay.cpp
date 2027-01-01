@@ -565,9 +565,12 @@ ImGuiOverlay::RequestEnterLocation(std::string real,
 }
 
 void
-ImGuiOverlay::RequestReferencePrecision(uint64_t bits, ReferencePrecisionCallback callback)
+ImGuiOverlay::RequestReferencePrecision(const ReferencePrecisionEdit &settings,
+                                        ReferencePrecisionCallback callback)
 {
-    AssignInputBuffer(m_ReferencePrecisionText, std::to_string(bits));
+    m_ReferencePrecisionGuard = settings.Guard;
+    m_ReferencePrecisionFill = settings.FillBits;
+    AssignInputBuffer(m_ReferencePrecisionText, std::to_string(settings.Bits));
     m_ReferencePrecisionError.clear();
     m_ReferencePrecisionCallback = std::move(callback);
     m_ReferencePrecisionRequested = true;
@@ -1445,7 +1448,8 @@ ImGuiOverlay::RenderEnterLocationDialog()
 void
 ImGuiOverlay::RenderReferencePrecisionDialog()
 {
-    constexpr const char *title = "Override Reference Orbit Precision";
+    const char *title =
+        m_ReferencePrecisionGuard ? "Adaptive Guard Bits" : "Override Reference Orbit Precision";
     if (m_ReferencePrecisionRequested) {
         ImGui::OpenPopup(title);
         m_ReferencePrecisionRequested = false;
@@ -1459,7 +1463,8 @@ ImGuiOverlay::RenderReferencePrecisionDialog()
         m_ReferencePrecisionCallback = nullptr;
         return;
     }
-    ImGui::TextUnformatted("Reference orbit precision in bits (0 = Auto)");
+    ImGui::TextUnformatted(m_ReferencePrecisionGuard ? "Extra arithmetic bits (0 = Off)"
+                                                     : "Reference orbit precision in bits (0 = Auto)");
     if (ImGui::IsWindowAppearing()) {
         ImGui::SetKeyboardFocusHere();
     }
@@ -1468,6 +1473,11 @@ ImGuiOverlay::RenderReferencePrecisionDialog()
                          m_ReferencePrecisionText.data(),
                          m_ReferencePrecisionText.size(),
                          ImGuiInputTextFlags_AutoSelectAll | ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    if (ImGui::Button(m_ReferencePrecisionGuard ? "Fill from Auto" : "Use Current Precision")) {
+        AssignInputBuffer(m_ReferencePrecisionText, std::to_string(m_ReferencePrecisionFill));
+        m_ReferencePrecisionError.clear();
+    }
     if (!m_ReferencePrecisionError.empty()) {
         ImGui::TextWrapped("%s", m_ReferencePrecisionError.c_str());
     }

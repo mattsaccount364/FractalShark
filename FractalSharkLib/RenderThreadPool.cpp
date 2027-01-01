@@ -14,6 +14,7 @@
 #include "GPU_Render.h"
 #include "OpenGLContext.h"
 #include "PngParallelSave.h"
+#include "RefOrbit/RefOrbitDrawing.h"
 #include "RenderThreadPool.h"
 
 #include <algorithm>
@@ -1187,6 +1188,7 @@ RenderThreadPool::RefreshOverlay(const RenderWorkItem &item)
             m_HasOrbit = false;
             m_OrbitGeneration.reset();
         } else {
+            fresh.PinWarningLines = std::move(m_PublishedOverlay.PinWarningLines);
             m_PublishedOverlay = std::move(fresh);
         }
     }
@@ -1524,6 +1526,7 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
     if (m_NativeWindow && item.WorkMode == RenderWorkMode::Render &&
         item.PresentationMode == RenderPresentationMode::Immediate) {
         const auto generation = item.Supersedable ? item.EnqueueGeneration : uint64_t{0};
+        m_ReferencePhase.store(RefOrbitPhase::Rendering, std::memory_order_relaxed);
         sink.emplace(FractalShark::RefOrbitProgressSink{
             item.ScrnWidth,
             item.ScrnHeight,
@@ -1538,25 +1541,26 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
                 frame.Progress = std::make_unique<FractalShark::RefOrbitProgressFrame>(
                     info, item.DisplayEpoch, generation, density);
                 m_FrameQueue.Push(std::move(frame));
-            }});
+            },
+            &m_ReferencePhase});
     }
     CalcContext ctx{item.Ptz, workerIters, item.ResetStopCalculatingBeforeRender};
-    {
-        RefOrbitCalc::ProgressScope progress(fractal->m_RefOrbit, sink ? &*sink : nullptr);
-        ctx.Progress = sink ? &*sink : nullptr;
-        // Arithmetic and storage failures in an editable formula reject this
-        // frame only. The author can correct the formula in the same session.
-        if (IsCustomFormula(item.Algorithm.Algorithm)) {
-            try {
-                fractal->CalcFractal(rendererIdx, false, ctx);
-                item.Facts.FormulaDetails = fractal->m_FormulaDetails;
-            } catch (const std::exception &error) {
-                FractalShark::Log::WriteException("Custom formula render", error, __FILE__, __LINE__);
-                ctx.Failed = true;
-            }
-        } else {
+    const bool interactive = item.WorkMode == RenderWorkMode::Render &&
+                             item.PresentationMode == RenderPresentationMode::Immediate && !item.Png;
+    RefOrbitCalc::RenderScope reference(fractal->m_RefOrbit, sink ? &*sink : nullptr, interactive);
+    ctx.Progress = sink ? &*sink : nullptr;
+    // Arithmetic and storage failures in an editable formula reject this
+    // frame only. The author can correct the formula in the same session.
+    if (IsCustomFormula(item.Algorithm.Algorithm)) {
+        try {
             fractal->CalcFractal(rendererIdx, false, ctx);
+            item.Facts.FormulaDetails = fractal->m_FormulaDetails;
+        } catch (const std::exception &error) {
+            FractalShark::Log::WriteException("Custom formula render", error, __FILE__, __LINE__);
+            ctx.Failed = true;
         }
+    } else {
+        fractal->CalcFractal(rendererIdx, false, ctx);
     }
     if (ctx.Failed)
         return CalcRenderResult::Failed;
@@ -1573,6 +1577,11 @@ RenderThreadPool::RunCalcFractal(Fractal *fractal,
     if (!item.Png) {
         item.Overlay = fractal->CaptureRenderOverlay(
             item.Ptz, workerIters.m_OutputWidth, workerIters.m_OutputHeight, item.NumIterations);
+        if (item.Facts.Reference)
+            RefOrbitDrawing::AppendPinWarnings(item.Overlay,
+                                               item.Facts.Reference->PinWarnings,
+                                               workerIters.m_OutputWidth,
+                                               workerIters.m_OutputHeight);
     }
     return CalcRenderResult::Rendered;
 }
@@ -2746,12 +2755,12 @@ RenderThreadPool::WorkerLoop(size_t workerIndex)
                               std::numeric_limits<size_t>::max(),
                               __FILE__,
                               __LINE__);
-        } catch (const AdaptiveRestartRequired &error) {
+        } catch (const RefOrbitRenderError &error) {
             // No frame was committed. Complete supplies a tombstone that
             // removes the preview and restores the last presented texture.
             // Movie and headless callers must receive failure, never an
             // acknowledgement for a frame that was not produced.
-            Log::WriteException("Adaptive reference", error, __FILE__, __LINE__);
+            Log::WriteException("Reference orbit", error, __FILE__, __LINE__);
             LogOperationEvent(item, "failed", std::numeric_limits<size_t>::max(), __FILE__, __LINE__);
             if (item.Png && item.Png->Completion)
                 item.Png->Fail(std::current_exception());
@@ -2802,6 +2811,21 @@ RenderThreadPool::PreparePreview(RenderFrame &frame)
         frame.ColorData = std::move(m_VisiblePreview.Progress->Spare);
     else
         frame.ColorData = std::make_unique_for_overwrite<Color16[]>(frame.BufferPixelCount);
+    const auto now = std::chrono::steady_clock::now();
+    progress.Presented = now;
+    // Only hold the last two callouts within the same reference preview.
+    // A resize, replacement render or restarted orbit gets a fresh choice.
+    const auto &previous = m_VisiblePreview.Progress;
+    if (previous && previous->DisplayEpoch == progress.DisplayEpoch &&
+        previous->EnqueueGeneration == progress.EnqueueGeneration &&
+        m_VisiblePreview.SequenceNumber == frame.SequenceNumber &&
+        previous->Info.Width == progress.Info.Width && previous->Info.Height == progress.Info.Height &&
+        previous->Info.Completed < progress.Info.Completed && now < previous->HoldUntil) {
+        progress.HoldUntil = previous->HoldUntil;
+        progress.Lenses = previous->Lenses;
+    } else {
+        progress.HoldUntil = now + std::chrono::seconds(3);
+    }
     progress.Colorize({frame.ColorData.get(), frame.BufferPixelCount});
     if (!PreviewIsCurrent(progress.DisplayEpoch, progress.EnqueueGeneration))
         return false;
@@ -2809,6 +2833,17 @@ RenderThreadPool::PreparePreview(RenderFrame &frame)
         progress.Spare = std::move(m_VisiblePreview.ColorData);
     m_VisiblePreview = std::move(frame);
     return true;
+}
+
+bool
+RenderThreadPool::RefreshPreviewStatus()
+{
+    auto &frame = m_VisiblePreview;
+    return frame.Progress &&
+           PreviewIsCurrent(frame.Progress->DisplayEpoch, frame.Progress->EnqueueGeneration) &&
+           frame.Progress->RefreshStatus({frame.ColorData.get(), frame.BufferPixelCount},
+                                         m_ReferencePhase.load(std::memory_order_relaxed),
+                                         std::chrono::steady_clock::now());
 }
 
 void
@@ -2900,7 +2935,7 @@ RenderThreadPool::GlConsumerLoop()
             const auto before = m_FrameQueue.GetChangeGeneration();
             RenderFrameInfo ready{};
             // Check cancellation independently of the slower image cadence.
-            // A timeout alone never colorizes or uploads another preview.
+            // Idle polls only repaint when the one-second status changes.
             constexpr auto cancellationPoll = std::chrono::milliseconds(125);
             if (!m_FrameQueue.TryPeekNextInOrder(nextExpectedSeqNum, ready) &&
                 !m_FrameQueue.WaitForChangeUntil(before,
@@ -2916,8 +2951,8 @@ RenderThreadPool::GlConsumerLoop()
 
         RenderFrameInfo frameInfo{};
         if (!m_FrameQueue.TryPeekNextInOrder(nextExpectedSeqNum, frameInfo)) {
-            // No new frame — must be overlay-only wakeup.
-            if (overlayDirty)
+            // Keep the real count and image during a long operation.
+            if (RefreshPreviewStatus() || overlayDirty)
                 redraw();
             continue;
         }
@@ -3178,7 +3213,7 @@ RenderThreadPool::TryPresentTick(OpenGlContext &glContext)
         }
     }
 
-    return rendered || (overlayDirty && RepresentLastFrame(glContext));
+    return rendered || ((RefreshPreviewStatus() || overlayDirty) && RepresentLastFrame(glContext));
 }
 
 bool

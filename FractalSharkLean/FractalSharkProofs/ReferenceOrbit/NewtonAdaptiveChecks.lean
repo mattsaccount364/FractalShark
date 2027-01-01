@@ -202,6 +202,16 @@ example : [1,2,3,4,5,6,7].map (fun i => NewtonAdaptivePrecision.coefficientBits 
 #print axioms NewtonAdaptiveReplay.replay
 #print axioms NewtonAdaptiveReplay.floor_safe
 #print axioms NewtonAdaptiveReplay.tape
+#print axioms NewtonAdaptiveReplay.suffix
+#print axioms NewtonAdaptiveReplay.cut_saved
+#print axioms NewtonAdaptiveReplay.cut_index
+#print axioms NewtonAdaptiveReplay.cut_exact
+#print axioms NewtonAdaptiveReplay.cut_work
+#print axioms NewtonAdaptiveReplay.cut_span
+#print axioms NewtonAdaptiveReplay.cut_pair
+#print axioms NewtonAdaptiveReplay.window_handoff
+#print axioms NewtonAdaptiveReplay.stream_order
+#print axioms NewtonAdaptiveReplay.window_size
 #print axioms NewtonAdaptiveReplay.split
 #print axioms NewtonAdaptiveReplay.Journal.envelope
 #print axioms NewtonAdaptiveReplay.Journal.domain
@@ -210,18 +220,27 @@ example : [1,2,3,4,5,6,7].map (fun i => NewtonAdaptivePrecision.coefficientBits 
 #print axioms NewtonAdaptiveReplay.firstGoal_bounds
 #print axioms NewtonAdaptiveReplay.training_floor
 #print axioms NewtonAdaptiveReplay.training_bounds
+#print axioms NewtonAdaptiveReplay.seed_bounds
+#print axioms NewtonAdaptiveReplay.bare_seed
 #print axioms NewtonAdaptiveReplay.half_slope
 #print axioms NewtonAdaptiveReplay.constant_screen
 #print axioms NewtonAdaptiveReplay.outside_half
 #print axioms NewtonAdaptiveReplay.node_factor
 #print axioms NewtonAdaptiveReplay.table_screen
 #print axioms NewtonAdaptiveReplay.value_factor
+#print axioms NewtonAdaptiveReplay.value_node_factor
 #print axioms NewtonAdaptiveReplay.value_screen
 -- View 12 after LA search. The same requested root width is kept
 -- for the independent full scan, regardless of the first bid.
 example : NewtonAdaptiveReplay.trainingGoal 43776 43587 43331 (some (-1353)) = 23083 := by decide
 example : NewtonAdaptiveReplay.trainingGoal 43776 43587 43331 none = 43587 := by decide
 example : NewtonAdaptiveReplay.trainingGoal 5184 5010 4754 (some (-88)) = 5010 := by decide
+
+-- Saved View 36 seed without a search observation. The bid never
+-- certifies a smaller period or reduces the final validation width.
+example : NewtonAdaptiveReplay.seedGoal 87104 86960 86704 30283355 none = 43416 := by decide
+example : NewtonAdaptiveReplay.seedGoal 87104 86960 86704 63 none = 86960 := by decide
+example : NewtonAdaptiveReplay.seedGoal 87104 86960 86704 30283355 (some (-72)) = 43488 := by decide
 #print axioms NewtonAdaptiveReplay.capped
 #print axioms NewtonAdaptiveReplay.no_underbid
 #print axioms NewtonAdaptiveReplay.transform_drop
@@ -294,6 +313,8 @@ example : NewtonAdaptiveReplay.trainingGoal 5184 5010 4754 (some (-88)) = 5010 :
 #print axioms NewtonAdaptiveTable.Triangular.solve
 #print axioms NewtonAdaptiveTable.Diagonal.distinct
 #print axioms NewtonAdaptiveTable.Diagonal.correct
+#print axioms NewtonAdaptiveTable.Diagonal.factor
+#print axioms NewtonAdaptiveTable.Prepared.evaluate
 
 #print axioms NewtonAdaptiveAxes.mixed_term
 #print axioms NewtonAdaptiveAxes.mixed
@@ -317,7 +338,17 @@ example : NewtonAdaptiveReplay.trainingGoal 5184 5010 4754 (some (-88)) = 5010 :
 #print axioms NewtonAdaptivePath.Trained.sound
 #print axioms NewtonAdaptivePath.EntranceFit.sound
 #print axioms NewtonAdaptivePath.half_bound
+#print axioms NewtonAdaptivePath.part_label
+#print axioms NewtonAdaptivePath.reweight_label
+#print axioms NewtonAdaptivePath.Path.reweightedJump
+#print axioms NewtonAdaptivePath.part_collision
+#print axioms NewtonAdaptivePath.part_remainder
+#print axioms NewtonAdaptive.Device.entrance_launch
+#print axioms NewtonAdaptive.Device.reciprocal_fits
+#print axioms NewtonAdaptivePath.partProduct_append
+#print axioms NewtonAdaptivePath.extension_gain
 #print axioms NewtonAdaptivePath.Interpolated.sound
+#print axioms NewtonAdaptivePath.Path.extendedTableJump
 #print axioms NewtonAdaptivePath.fresh
 #print axioms NewtonAdaptivePath.Path.sharedJump
 #print axioms NewtonAdaptivePath.Path.sound

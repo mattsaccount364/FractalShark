@@ -55,18 +55,142 @@ inductive Row (a : ℂ) (H : ℕ → ℂ) (E : ℕ → ℝ) : ℕ → Prop where
       (parameter : ‖b-a‖ ≤ input) (step : ‖H (i+1) - (H i ^ 2 + b)‖ ≤ noise)
       (paid : noise + ((2 * ‖H i‖ + E i) * E i + input) ≤ E (i+1)) : Row a H E (i+1)
 
-theorem tape (first : ‖H 1 - a‖ ≤ E 1)
-    (rows : ∀ i, 1 < i → i ≤ n → Row a H E i) (pos : 0 < n) :
+/-- Begin at any accepted checkpoint, with no premise about discarded
+rows. Each row can be an independent anchor or the next recurrence. -/
+theorem suffix {first : ℕ} (head : ‖H first - orbit a first‖ ≤ E first)
+    (rows : ∀ i, first < i → i ≤ n → Row a H E i) (pos : first ≤ n) :
     ‖H n - orbit a n‖ ≤ E n := by
   induction n with
-  | zero => omega
+  | zero => simpa [show first = 0 by omega] using head
   | succ n ih =>
-    by_cases head : n = 0
-    · simpa [head, orbit] using first
+    by_cases h : first = n + 1
+    · exact h ▸ head
     cases rows (n+1) (by omega) le_rfl with
     | saved disk => exact disk
     | next param step paid =>
       exact replay (ih (fun i hi hj => rows i hi (by omega)) (by omega)) param step paid
+
+theorem tape (first : ‖H 1 - a‖ ≤ E 1)
+    (rows : ∀ i, 1 < i → i ≤ n → Row a H E i) (pos : 0 < n) :
+    ‖H n - orbit a n‖ ≤ E n :=
+  suffix (by simpa [orbit] using first) rows pos
+
+/-- A sparse replay cut may replace an observed boundary even inside
+an earlier jump. It is a saved row of the dense pass only after the
+entire path from its independent anchor has been accounted for. -/
+theorem cut_saved {first : ℕ} {H' : ℕ → ℂ} {E' : ℕ → ℝ}
+    (head : ‖H first - orbit a first‖ ≤ E first)
+    (rows : ∀ i, first < i → i ≤ s → Row a H E i) (live : first ≤ s)
+    (center : H' s = H s) (radius : E s ≤ E' s) : Row a H' E' s :=
+  .saved (by rw [center]; exact (suffix head rows live).trans radius)
+
+/-- A long gap begins at an existing anchor. The sparse pass records
+positive multiples of the stride up to and including the last complete
+one. Every requested offset has a live predecessor and is less than
+one worker stride from it. Offset zero uses the anchor itself. -/
+theorem cut_index {stride gap i : ℕ} (pos : 0 < stride) (hi : i ≤ gap) :
+    stride * (i / stride) ≤ i ∧ i < stride * (i / stride) + stride ∧
+    i / stride ≤ gap / stride := by
+  have h := Nat.mod_add_div i stride
+  have r := Nat.mod_lt i pos
+  exact ⟨by omega, by omega, Nat.div_le_div_right hi⟩
+
+/-- With the same deterministic training arithmetic and lossless
+storage of the center and radius, the two passes recover exactly
+the original sequence, even when a cut falls on a batch boundary. -/
+theorem cut_exact {α : Type} (step : α → α) (seed : α) (stride i : ℕ) :
+    (step^[i % stride]) ((step^[stride * (i / stride)]) seed) = (step^[i]) seed := by
+  rw [← Function.iterate_add_apply, Nat.mod_add_div]
+
+/-- A gap of g ordinary rows has floor(g/stride) new checkpoints.
+They replace as many dense updates. Sparse preparation adds at most
+one traversal, strictly less than doubling work for a nonempty gap. -/
+theorem cut_work {stride gap : ℕ} (nonempty : 0 < gap) :
+    let count := gap / stride
+    stride * count + (gap - count) < 2 * gap := by
+  dsimp
+  by_cases h : gap / stride = 0
+  · rw [h, Nat.mul_zero]; omega
+  · rw [two_mul]
+    exact Nat.add_lt_add_of_le_of_lt (Nat.mul_div_le gap stride)
+      (Nat.sub_lt nonempty (Nat.pos_of_ne_zero h))
+
+/-- A gap of two or more worker strides can be cut inside a single
+window. In the dense phase every offset, even at the far edge, has
+strictly fewer than half the original updates left after its cut. -/
+theorem cut_span {stride gap i : ℕ} (pos : 0 < stride) (split : 2 * stride ≤ gap) (hi : i ≤ gap) :
+    ∃ j ≤ gap / stride, stride * j ≤ i ∧ 2 * (i - stride * j) < gap := by
+  obtain ⟨le, lt, count⟩ := cut_index pos hi
+  exact ⟨i / stride, count, le, by omega⟩
+
+/-- Two independent preparations run together. For two serialized
+dense windows, one per gap, even charging both worst-case tails leaves
+a shorter arithmetic dependency chain than the two uncut gaps. This
+counts recurrence depth only, without queueing or packing costs. -/
+theorem cut_pair {stride g h : ℕ} (left : 2 * stride ≤ g) (right : 2 * stride ≤ h)
+    (pos : 0 < stride) :
+    max (stride * (g / stride)) (stride * (h / stride)) + 2 * (stride - 1) < g + h := by
+  have first := Nat.mul_div_le g stride
+  have second := Nat.mul_div_le h stride
+  omega
+
+/-- A batch beginning after s updates packs H_(s+1) through H_(s+m).
+Its extra row H_(s+m+1) seeds a new mapping. Copying the center and
+radius before recycling the old mapping preserves the entire suffix,
+even when the new batch uses a different selection of anchors. -/
+theorem window_handoff {m : ℕ} {H' : ℕ → ℂ} {E' : ℕ → ℝ}
+    (head : ‖H (s+1) - orbit a (s+1)‖ ≤ E (s+1))
+    (current : ∀ i, s+1 < i → i ≤ s+m+1 → Row a H E i)
+    (center : H' (s+m+1) = H (s+m+1)) (radius : E' (s+m+1) = E (s+m+1))
+    (following : ∀ i, s+m+1 < i → i ≤ n → Row a H' E' i) (stop : s+m+1 ≤ n) :
+    ‖H' n - orbit a n‖ ≤ E' n := by
+  apply suffix _ following stop
+  rw [center, radius]
+  exact suffix head current (by omega)
+
+section
+variable {α β : Type} (read : ℕ → α) (pack : α → β)
+
+/-- The device receives a separate packed copy. A batch of m updates
+has m device inputs, even though the CPU window contains m+1 rows. -/
+def packedRows (s : ℕ) : ℕ → List β
+  | 0 => []
+  | m+1 => pack (read (s+1)) :: packedRows (s+1) m
+
+theorem packed_join (s m n : ℕ) :
+    packedRows read pack s m ++ packedRows read pack (s+m) n =
+      packedRows read pack s (m+n) := by
+  induction m generalizing s with
+  | zero => simp [packedRows]
+  | succ m ih =>
+    rw [Nat.succ_add]
+    simp only [packedRows, List.cons_append]
+    rw [show s+m.succ = s+1+m by omega, ih]
+
+def packedWindows (s : ℕ) : List ℕ → List β
+  | [] => []
+  | m::ms => packedRows read pack s m ++ packedWindows (s+m) ms
+
+/-- Windowing preserves the device input sequence for the same tape.
+Only evaluation order across disjoint storage can change. The statement
+assumes completed packing and immutable packed buffers until the join. -/
+theorem stream_order (s : ℕ) (lengths : List ℕ) :
+    packedWindows read pack s lengths = packedRows read pack s lengths.sum := by
+  induction lengths generalizing s with
+  | nil => rfl
+  | cons m ms ih => rw [packedWindows, ih, packed_join, List.sum_cons]
+
+/-- The full batch, a short last batch and an extension use the same
+one-row carry. Subtraction is safe before forming the next launch. -/
+theorem window_size {first length cap : ℕ} (live : first < length-1) (positive : 0 < cap) :
+    let count := min cap (length-1-first)
+    let next := min cap (length-1-first-count)
+    0 < count ∧ count+1 ≤ cap+1 ∧ first+count+1 ≤ length ∧
+      first+count+next+1 ≤ length ∧ (next = 0 ↔ first+count+1 = length) := by
+  dsimp
+  omega
+
+end
 
 /-- A split at step m assigns the anchor itself to the right job.
 In particular two adjacent anchors need no recurrence between them. -/
@@ -169,6 +293,27 @@ theorem training_bounds {full nominal scale : ℕ} (exponent : Option ℤ) :
   · omega
   · exact firstGoal_bounds exponent
 
+/-- A bare seed has zero stored residual, not a measured zero of the
+orbit. On a wide seed with room for a prefix and one repeat, try zero
+bits of residual gain. Other valid observations follow the usual bid.
+Invalid or nonfinite measurements keep the nominal pass in C++. -/
+def seedGoal (full nominal scale period : ℕ) (exponent : Option ℤ) :=
+  let bid := if exponent.isNone ∧ 12288 < (scale + 1)/2 ∧ 2*32 ≤ period
+    then some 0 else exponent
+  trainingGoal full nominal scale bid
+
+theorem seed_bounds {full nominal scale period : ℕ} (exponent : Option ℤ) :
+    min nominal 64 ≤ seedGoal full nominal scale period exponent ∧
+      seedGoal full nominal scale period exponent ≤ nominal :=
+  training_bounds _
+
+theorem bare_seed {full nominal scale period : ℕ}
+    (wide : 12288 < full) (slope : 12288 < (scale+1)/2) (long : 64 ≤ period) :
+    seedGoal full nominal scale period none = min nominal ((scale+1)/2 + 64) := by
+  have pos : scale ≠ 0 := by omega
+  simp [seedGoal, slope, long, trainingGoal, firstGoal, pos, not_le.mpr wide]
+
+
 /-- A poor forecast cannot decrease an existing goal or request more
 than the final budget. This alone says nothing about acceptance. -/
 theorem capped {goal bits : ℕ} (legal : goal ≤ bits) (estimate : ℤ) (guard : ℕ) :
@@ -260,6 +405,15 @@ theorem value_factor {gap domain : ℤ} {charge : ℝ} {center : ℂ}
   · refine le_trans ?_ (mul_le_mul_of_nonneg_left (component.trans paid) (by positivity))
     rw [← zpow_add₀ (by norm_num : (2:ℝ) ≠ 0)]
     exact zpow_le_zpow_right₀ (by norm_num) (by omega)
+
+/-- The value screen can discharge all factors with a single archived
+maximum. Even an arbitrarily large derivative separation is irrelevant
+here, because the constant coefficient is computed independently. -/
+theorem value_node_factor {input label : Jet} {gap domain : ℤ} {charge : ℝ}
+    (large : 2 * (2:ℝ)^gap ≤ ‖input.z‖) (small : ‖label.z‖ ≤ (2:ℝ)^gap)
+    (paid : ‖input.z - label.z‖ ≤ charge) :
+    (2:ℝ)^(-max 0 (domain-1-gap)) ≤ min 1 ((2:ℝ)^(1-domain)*charge) :=
+  value_factor (by linarith [norm_le_norm_sub_add input.z label.z]) paid
 
 /-- Each node has its own possible gain. A successful budget walk
 subtracts all these gains from the initial exponent allowance. -/

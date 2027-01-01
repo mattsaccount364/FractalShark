@@ -196,6 +196,12 @@ public:
 
     HighPrecision GetZoomFactor() const;
     void SetPerturbationAlg(RefOrbitCalc::PerturbationAlg alg);
+    void ToggleReferenceOrbitPin();
+    bool
+    ReferenceOrbitPinned() const noexcept
+    {
+        return m_RefOrbit.ReferenceOrbitPinned();
+    }
     void
     SetFailOnAdaptiveRestart(bool fail) noexcept
     {
@@ -210,6 +216,12 @@ public:
     RefOrbitCalc::PerturbationAlg GetRequestedPerturbationAlg() const;
     void SetReferencePrecisionOverride(uint64_t bits);
     uint64_t GetReferencePrecisionOverride() const;
+    void SetAdaptiveGuard(RefOrbitGuard guard);
+    RefOrbitGuard
+    GetAdaptiveGuard() const noexcept
+    {
+        return m_RefOrbit.GetAdaptiveGuard();
+    }
     void ClearPerturbationResults(RefOrbitCalc::PerturbationResultType type);
     void SavePerturbationOrbits();
     void LoadPerturbationOrbits();

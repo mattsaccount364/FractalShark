@@ -8,6 +8,7 @@
 
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace FractalShark {
 
@@ -49,6 +50,15 @@ struct RefOrbitDetails {
     size_t Generation{};
     bool Imported{};
     bool Cached{};
+    // These belong to the rendered view. An orbit can be safe at its original
+    // radius and force several independent reuse exceptions after navigation.
+    bool Pinned{};
+    std::vector<std::string> PinWarnings;
+    // These describe the retained generation, even if the user changes
+    // precision or switches backends before looking at the report.
+    const char *PointFormat{};
+    uint64_t RequestedBits{};
+    std::optional<RefOrbitDynamicPrecisionStats> Dynamic;
     uint64_t WorkingBits{};
     uint64_t ReplayAnchorBits{};
     uint32_t ActiveLimbs{};

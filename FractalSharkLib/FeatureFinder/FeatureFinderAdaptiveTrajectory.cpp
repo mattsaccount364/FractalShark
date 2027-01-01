@@ -95,6 +95,10 @@ FeatureFinderPassWork::Count(FeatureFinderAdaptiveStats &stats,
     const auto requested = FeatureFinderEngineChoice(stats.Choice);
     if (requested != FeatureFinderBackend::Auto && product != requested)
         throw FractalSharkSeriousException("Adaptive Newton engine changed during a pinned solve");
+    if (to > from) {
+        stats.Execution.Selection = stats.Choice;
+        stats.Execution.Observe(product);
+    }
     switch (product) {
         case FeatureFinderBackend::GpuDirect:
             stats.DirectSteps += to - from;
@@ -522,7 +526,8 @@ private:
         auto &d = State.Data;
         bool jumped = false;
         while (d.innerIteration < d.period && !AbortMonitor::GetStopCalculatingGlobal()) {
-            const auto jump = Maps.Try(d.innerIteration, State.Point, State.Goal, Next);
+            const auto jump =
+                Maps.Try(d.innerIteration, State.Point, {State.Goal, State.SlopeGoal}, Next);
             if (!jump.Length)
                 break;
             // A short trace captures both channels behind the final

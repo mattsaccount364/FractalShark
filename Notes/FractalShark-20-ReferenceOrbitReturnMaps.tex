@@ -18,6 +18,9 @@ for ordinary steps. Five manual choices pin that engine. Ordinary
 Pixel rendering and orbit storage are independent choices.
 Adaptive builds a fresh trajectory when a new orbit is needed.
 Intermediate precision reuse has its own generators and controls.
+For measured construction times, including the cases in which
+recovery cost more than the skipped work, see
+\cref{subsec:measure-ref-preset,subsec:measure-ref-work,subsec:measure-ref-pan}.
 
 \subsection{Rebasing a reference on its own prefix}
 \label{subsec:ref-orbit-self-rebase}
@@ -233,10 +236,20 @@ generators have their own loops. An Adaptive engine override fixes
 the ordinary arithmetic throughout the attempt, including retries
 and recapture. It still permits a precision change or a checked jump.
 
+An \emph{orbit point} is one indexed pair \(Z_j\), including the
+initial \(Z_0=0\). A \emph{step} advances the index by one.
+The \emph{projection} is the pair of words sent to the stopping
+test and then to orbit storage. An ordinary step can reuse an earlier
+projection while still performing the wide update. A \emph{jump}
+instead replaces a run of wide updates with a checked endpoint and
+the intervening projections. An antialiasing \emph{sample} belongs
+to a pixel and is counted separately from all of these quantities.
+
 Three widths have different jobs.
 \begin{description}
-\item[Reference precision \(P\).] The requested full working width,
-  rounded to whole MPIR limbs. It stays fixed. A GPU plan can require
+\item[Reference precision \(P\).] The full working width after
+  limb rounding and the selected arithmetic reserve of
+  \cref{par:hybrid-guard}. It stays fixed. A GPU plan can require
   additional active limbs to meet its bucket constraint.
 \item[Arithmetic precision \(q\).] The width of an ordinary stage.
   It can decrease and increase. The active limbs determine arithmetic
@@ -334,6 +347,104 @@ verified endpoint can bypass those products.
 
 \subsection{Choosing arithmetic and capture precision}
 \label{subsec:hybrid-width}
+
+\paragraph{Protecting a close return.}
+\label{par:hybrid-guard}
+Near a refined center, the final value of \(Z\) can be comparable
+to the effect of changing the last bit of \(c_\star\). A disturbance
+introduced in the arithmetic can also grow by that factor. When both
+have comparable size, the final enclosure can cross zero even after
+millions of individually successful projections. Reconstructing the
+last step alone cannot remove inherited error.
+
+Let \(P_0\) be the nominal coordinate precision, \(N\) the iteration
+limit and \(w_N=\lceil\log_2(N+1)\rceil\). Before computing the first
+step, the \emph{Auto} guard policy can reserve
+\begin{equation}
+ b=64\left\lceil\frac{128+53+12+2w_N+128}{64}\right\rceil,
+ \qquad P=P_0+b .
+ \label{eq:hybrid-guard}
+\end{equation}
+The reserve combines separate allowances, all measured in bits.
+The first 128 cover two significant MPIR limbs that can extend
+beyond the nominal width. The 53 protect one binary64 significand,
+including the source of a split pair of floats. The 12 pay for the
+local upper bound \(\nu=2^{12-P}\) in \eqref{eq:hybrid-gpu-error}.
+The term \(2w_N\) makes the allowance decay at least as fast as
+\(1/(N+1)^2\), following the precision schedule of
+\eqref{eq:hybrid-request}. The final 128 are a policy choice.
+Two more limbs leave room for amplification of interpolation data
+errors when two returns are close. No finite choice rules out
+arbitrarily close nodes or cancellation to zero.
+
+Let \(b\) now denote the bits actually added. After the preceding
+recurrence charges the new interpolation error may spend
+\begin{equation}
+  a=\min\{128,\max(0,b-(128+53+12+2w_N))\}.
+  \label{eq:hybrid-guard-spend}
+\end{equation}
+If the recurrence charges fit, \(2^a\nu\le
+2^{-P_0-128-53-2w_N}\). Otherwise \(a=0\). With \(N=2^{31}-2\),
+the recurrence takes 255 bits. The automatic proposal of 383 bits
+rounds to 384, leaving all 128 for interpolation. A custom reserve
+of 320 bits leaves 65. Even a much larger reserve cannot increase
+\(a\) above 128. The measured uncertainty carried into the next
+step is never discounted.
+
+The bit width comes from the actual iteration limit, even when
+the eventual period is much shorter. The 32-bit counter accepts
+at most \(2^{31}-2\) and the 64-bit counter at most \(2^{63}-2\).
+The proposal is 384 bits through \(N=2^{31}-1\), then 448 bits
+through \(2^{63}-1\). It would be 512 for the remaining unsigned
+64-bit values, which lie beyond the renderer's limit.
+The planner computes the bit width directly, avoiding overflow
+in \(N+1\).
+
+Why reserve two bits per doubling of the limit? After allowing
+for sensitivity, up to \(N\) local errors can add with the same
+sign. One factor of \(N+1\) pays for their sum. The other leaves
+a factor of \(N+1\) in reserve. \Cref{par:proof-guard-chain}
+gives a sufficient bound on the whole sequence and a sharper
+test in bits for a known sequence. The input and interpolation
+allowances are design choices. The proof gives their consequences
+and describes when the observed margins require more or less room.
+
+The driver chooses the starting product at the base width.
+Automatic guards require a GPU start, automatic base precision,
+\(P_0\ge12{,}288\) and \(N\ge49{,}152\), enough for three minimum
+sparse passages. They apply equally to a manually selected GPU
+engine. The proposal must fit the device and leave product,
+storage family and planned NTT length unchanged. Otherwise
+the extra width is zero. The same rule applies to a preset, a pan
+and a refined center. \emph{Off} always adds zero. \emph{Custom}
+adds whole limbs above either base on any engine. A custom request
+can cross allocation and transform boundaries. The starting engine
+must still support the widened calculation. For example, Direct
+can start above its usual 2,240-limb crossover but cannot exceed
+its 4,096 active 32-bit limbs. Auto can switch products later.
+An explicit engine remains fixed throughout the attempt.
+
+Power-of-two storage alone supplies no arithmetic credit. For
+example, \(1{,}080{,}512+384\) bits use \(33{,}778\) active words
+in a \(65{,}536\)-word allocation. Direct omits inactive columns.
+NTT packs the active digits and discards inactive low input bits.
+More active digits can cost additional work within a transform and
+can require a longer transform before the allocation is exhausted.
+The storage ceiling of \(524{,}288\) words corresponds to
+\(16{,}777{,}216\) bits, about \(5.05\) million decimal digits.
+The bound concerns arithmetic capacity. Available device memory,
+host memory, scratch space and iteration count also limit a run.
+
+The driver first copies both coordinates to the nominal MPIR grid.
+It widens those stored values exactly. Even when a search has retained
+more digits, none can enter through this conversion. The finite
+comparison trajectory \(S\) now uses the original parameter and the
+wider full-width arithmetic. A comparison at \(P_0\) answers a
+separate question about the original render. The tests in
+\cref{par:testing-view36} check both contracts. Neither shifts the
+viewport or the iteration limit.
+
+\paragraph{Changing the width of a stage.}
 
 Suppose a perturbation injected early has grown by a factor of
 \(2^{1000}\). Spending the original absolute rounding allowance
@@ -956,8 +1067,9 @@ the two coordinate exponents. The host admits it only when it
 consumes that row and verifies a close return. An unused suffix
 of a speculative batch cannot supply an observation.
 A new record can establish one immutable prefix length per binary
-scale. The lower limit is \(p=16{,}384\), two batches per possible
-nonzero node. The search starts only when the requested length
+scale. The lower limit is \(p=16{,}384\), two batches for
+each of the eight nonzero nodes in the first search tier.
+The search starts only when the requested length
 allows at least three such passages. Neither number guarantees
 a successful jump.
 
@@ -1006,7 +1118,7 @@ the first usable observations arrive. One failed interior can
 rule out longer lengths while leaving shorter ones available.
 
 \paragraph{Computing a new endpoint.}
-Use \(n\) distinct nodes, including zero and at most eight other
+Use \(n\) distinct nodes, including zero and at most 128 other
 observations. The exact ordinate \(F_p(x_i)\) lies within
 \(a_i+A_p\delta_i+B_p\) of \(y_i\). Paying the input uncertainty
 in the ordinate keeps each interpolation denominator a product
@@ -1025,19 +1137,135 @@ interpolating the exact polynomial is at most
 \end{equation}
 Close nodes can reduce this product dramatically. Nodes too
 close to \emph{each other} can amplify errors in their ordinates.
-For a long observation history the search considers the earliest
-32 and most recent 32 pairs. The former can retain the most
-accurate early data and the latter sample recent returns. Among
-usable pairs the search keeps the 16 nearest to the target square.
-Beginning with the origin, each greedy addition minimizes the
-larger of two logarithmic estimates, the analytic remainder and
-the largest amplified data error. The search proposes at most
-eight nonzero nodes. It requires more than 64 estimated bits of
-headroom for summation, separation bounds and rounding before
-paying for the wide calculation. A different subset could work
-even when this search gives up. The acceptance test uses the
-actual enclosures and requires no accuracy assumption on these
-logarithms.
+
+\paragraph{Choosing how many observations to use.}
+The zero input is always present. The reported order \(k=n-1\)
+counts the other observations. A length becomes eligible at
+\(16{,}384\) steps, regardless of the largest allowed order.
+Two different restrictions matter at greater depths. A useful pair
+may have arrived too early for the recent history. Even with good
+pairs, the product in \eqref{eq:hybrid-remainder} may need more
+factors to meet a tighter continuation budget.
+
+For each length the first search considers the earliest 32 and
+most recent 32 pairs, counting overlaps once. Early visits can
+be more accurate and better separated. Recent visits can be
+closer to the current target. A second index retains the 128
+smallest bounds \(r_i=|x_i|+\delta_i\) over the entire history.
+Those are the deepest entrances. The triangle inequality gives
+\(|t-x_i|\le |t|+r_i\) for every future target. Replacing a large
+radius by a smaller one improves this upper bound on the product
+without knowing \(t\). Equal radii favor the earlier visit.
+The index holds offsets and radii. It never duplicates the wide
+coordinates on the file-backed tapes.
+
+For a given \(k\), the \(k\) smallest distances to \(t\) minimize
+the analytic product within a pool. The search adds their logarithms,
+initially ignoring data error. If the optimistic estimate lacks one
+64-bit limb of headroom at every permitted order, no pairwise
+differences are needed. When magnitudes differ by more than 53
+binary orders, the larger magnitude alone estimates the distance.
+Closer magnitudes require a wide subtraction. These estimates only
+schedule work. The final checks always use the actual differences.
+
+The first tier tries up to eight nonzero nodes from the 16 nearest
+usable inputs, then from the earliest 16. The next tier permits up to
+16 from those pools. The third tries up to 32 from the nearest 32,
+then the earliest 32. If the first search fails and the second index
+contains a pair from the missing middle among its 64 deepest
+entrances, the same tiers and a fourth tier of up to 64 nodes
+search those entrances. The original history also has a final
+64-node trial.
+
+Only a failed search with more than 64 observations and a
+block long enough to fund a 65th term opens the wider window.
+The chronological pool then covers the first and last 64 pairs.
+The second pool can use all 128 deepest entrances. Both start
+again with small fits, since an observation absent from the
+narrower window can reduce the order required. Candidate masks
+span multiple machine words. The selector allocates the pairwise
+distance caches on demand and clears their validity bits when
+replacing a pool.
+
+Each pool grows the set one node at a time. Adding a node
+multiplies every earlier Lagrange
+weight by one factor, so the selector updates their logarithms
+incrementally. It chooses the candidate minimizing the larger of
+the estimated remainder and the largest amplified data error.
+The first estimate with more than 64 spare bits wins. The engine
+checks at most one proposed endpoint per length at each start.
+
+A selection miss records the stage that prevented a proposal.
+First, the base error must leave room to try a fit. If some
+affordable set passes the optimistic distance test but none passes
+the joint score, the report counts a failed weighted estimate.
+Otherwise the implementation compares the largest usable pool
+with the maximum order allowed by \eqref{eq:hybrid-product-work}.
+A smaller pool exhausts the observations. An equally large or
+larger pool reaches the work allowance, or the node ceiling if
+the span can fund all 128 terms. These counts explain the search.
+They do not establish that another node would pass the endpoint
+check.
+
+If every normalized distance is at least \(2^{-b}\), the base
+and \(k\) nonzero inputs can reduce the analytic bound by at most
+\((k+1)b\) bits (\cref{subsec:proof-interpolated-return}).
+Increasing arithmetic precision can tighten the required bound
+without improving the geometry. A large matching interior alone
+therefore cannot guarantee a jump, even with all 128 nodes.
+
+\paragraph{Sharing the numerator and limiting work.}
+For \(k\le8\) each term in \eqref{eq:hybrid-interpolate} forms
+its products independently. Larger fits share the product
+\(P(t)=\prod_{j=0}^{k}(t-x_j)\). The correction at node \(i>0\)
+then equals
+\begin{equation}
+ \frac{(y_i-y_0)P(t)}
+ {(t-x_i)\prod_{j\ne i}(x_i-x_j)} .
+ \label{eq:hybrid-shared-term}
+\end{equation}
+The extra denominator factor cancels the factor belonging to
+\(i\) in the numerator. An exact hit uses the original formula
+to avoid dividing by zero. Each term pays for the shared rounding
+error. No assumption of independent errors is needed.
+
+Let \(W(k)\) count the complex factor multiplications, excluding
+quotient formation, residuals and addition. The zero node supplies
+the initial factor \(t\). The shared product takes \(k\) multiplies.
+Each of the \(k\) corrections takes one numerator product and
+\(k+1\) denominator products. The scheduling rule is
+\begin{equation}
+ W(k)=\begin{cases}
+ 2k^2 & k\le8,\\
+ k(k+3) & k>8 ,
+ \end{cases}
+ \qquad 32 W(k)\le p .
+ \label{eq:hybrid-product-work}
+\end{equation}
+A short jump can cost more than the recurrence it replaces. The
+factor 32 is an empirical allowance in ordinary steps per complex
+CPU product averaged over the team. It is independent of the
+view, the processor load and the arithmetic safety margin.
+The minimum block supports 21 nodes. A 48-node proposal needs
+at least \(78{,}336\) steps. Orders 64, 65 and 128 require
+\(137{,}216\), \(141{,}440\) and \(536{,}576\) steps, respectively.
+A longer span only makes a larger fit eligible. The limit bounds
+work per attempt and cannot
+guarantee a wall-clock gain on a particular machine.
+
+Small corrections need fewer relative bits than large ones for the
+same absolute error. Write \(B=2^a\nu g_s A_p\) for the admission
+threshold in \eqref{eq:hybrid-continuation}. For \(k>8\), the
+selector estimates the logarithm \(u_i\) of the magnitude of a
+correction from the centered ordinate and the Lagrange weight.
+It requests \(\lceil u_i-\log_2 B\rceil+a+128+w_k\) bits,
+where \(w_k\) is the binary length of \(k\). The extra \(a\)
+targets the unscaled noise level, the two limbs allow arithmetic
+rounding, and \(w_k\) shares the budget across terms. The request
+is clamped between \(128+w_k\) and the endpoint working width,
+then rounded to whole limbs. Subtractions of nearby inputs and
+ordinates precede that reduction. A poor estimate can waste work
+or cause a rejection. It cannot lower the acceptance standard.
 
 Every denominator must be separated from zero. The CPU forms
 a candidate quotient, multiplies back and bounds its error from
@@ -1046,15 +1274,23 @@ and evaluation errors and \eqref{eq:hybrid-remainder} as \(\alpha\).
 At step \(s\), with \(\delta\) bounding the target square error,
 the engine requires
 \begin{equation}
- \alpha<\nu g_s A_p,\qquad
+ \alpha<2^a\nu g_s A_p,\qquad
  E_{\rm out}=\alpha+A_p\delta+B_p .
  \label{eq:hybrid-continuation}
 \end{equation}
 The first test limits the \emph{new} error introduced by the
-shortcut. A value that rounds correctly today could otherwise
+shortcut. Every pool and tier faces the same test. The factor from
+\eqref{eq:hybrid-guard-spend} affects only this admission threshold.
+The propagation uses the measured \(\alpha\), including the
+entire analytic remainder. Neither \(\nu\) in the ordinary
+recurrence nor the component allowance in \eqref{eq:hybrid-sample}
+is multiplied by that factor. A value that rounds correctly today could otherwise
 exhaust the precision needed millions of steps later. The total
 radius must still pass the domain and both component checks.
-\Cref{subsec:proof-interpolated-return} derives these results.
+\Cref{subsec:proof-interpolated-return,par:proof-adaptive-guard}
+derive the endpoint and continuation bounds. For a measured
+comparison with both ordinary widths see
+\cref{subsec:measure-wide-hybrid}.
 A useful example is the early View~32 return in
 \cref{subsec:proof-return-replay}. The quadratic approximation
 still has over four thousand correct relative bits at the endpoint
@@ -1065,18 +1301,19 @@ only its present bounds and the history of earlier passes.
 
 \paragraph{Parallel evaluation of one endpoint.}
 The \(n-1\) summands in \eqref{eq:hybrid-interpolate} use the same
-target and read only the selected observations. Each can therefore
-form its numerator, denominator, quotient and residual bound
-independently. For example, six observations supply five such jobs
+target and read only the selected observations and any shared
+product. Each can form its own denominator, quotient and residual
+bound independently. For example, six observations supply five such jobs
 because the zero node supplies the initial value \(y_0\). For a
 multi-term evaluation, CPU MT2, CPU MT3 and both GPU engines use at most
-\(\min(n-1,h)\) CPU threads including the caller, where \(h\) is the
+\(\min(n-1,h,16)\) CPU threads including the caller, where \(h\) is the
 number of available logical processors. Auto -- Adaptive follows the
 selected engine. The GPU can continue its speculative batch while
 the CPU works. A parallel CPU stage first releases its product workers.
 
-Each thread preserves the factor order within a term and uses private
-MPIR temporaries. It writes the quotient and its radius into a slot
+The terms have different widths, so a free lane claims the next
+index with an atomic counter. Each thread preserves the factor order
+within its term and uses private MPIR temporaries. It writes the quotient and its radius into a slot
 owned by the caller, then publishes completion with a release store.
 After computing its own share, the caller polls the slots with acquire
 loads and adds terms in increasing node order. Both the rounded
@@ -1089,8 +1326,25 @@ remain outside the mathematical proof.
 
 The caller joins the workers even if a denominator check fails or
 the calculation is cancelled. The workers park between evaluations.
-Temporary storage scales with the working precision and at most eight
-terms, independently of the number of iterations in the block.
+The work limit in \eqref{eq:hybrid-product-work} applies before the
+team starts. At 8, 16, 32, 64 and 128 nonzero nodes the usual counts
+are 128, 304, 1,120, 4,288 and 16,768 factor products, respectively.
+The input, ordinate and result
+storage grows linearly with the selected order and the arithmetic
+precision. The temporary storage per lane is independent of the
+number of terms assigned to it.
+
+A useful storage estimate counts the active endpoint inputs
+separately from the file-backed history. Let \(b_x\) and \(b_y\)
+be the allocated bit widths per real component for the node and
+the observed value, including their extra arithmetic limb.
+The \(k+1\) complex pairs require approximately
+\(2(k+1)(b_x+b_y)/8\) bytes of significands. The ordinate
+allocation accommodates the device storage grid when it is
+wider. A parallel trial also reserves one complex result per
+term at its requested width. Neither estimate includes allocator
+overhead or per-worker scratch. The engine loads only the selected
+inputs and releases these values after the trial.
 
 \paragraph{Committing a jump.}
 The CPU tries the longest available length first. A rejected
@@ -1166,12 +1420,17 @@ submits an already accepted sample again. A projected word alone
 cannot initialize a continuation at coordinate precision.
 
 If a sample still fails, the driver can restore the most recent
-usable exact checkpoint of \cref{subsec:hybrid-rejoin}. It silently
+usable exact checkpoint of \cref{subsec:hybrid-rejoin}. It
 advances the starting engine at full width to the pending row,
 disables further shortcuts and finishes ordinarily. Only one such
 repair is allowed. The derivative, storage stream and observer keep
-their accepted prefix. The console identifies the ordinary engine,
-index, retained rows and replay cost. Recovery near the beginning
+their accepted prefix. The console identifies the interval and
+reason before replay and reports progress about every tenth of
+the way through a long interval. The information display records
+the recovered range and elapsed time. In the interpolation counts,
+an unsuccessful node search is distinguished from a later failed
+enclosure, and accepted jumps using early labels are counted
+separately. Recovery near the beginning
 of a long block can cost more than the skipped work. Neither
 a checkpoint restore nor an ordinary continuation constitutes a
 restart from zero.
@@ -1276,7 +1535,7 @@ the number of samples within each block.
 A word comparison first fixes the parameter, initial engine,
 arithmetic width and output format. In particular, Adaptive on MT2
 can be compared to ordinary MT2 even if ordinary Auto would choose
-MT3 or add reuse padding. A separate comparison with Auto measures
+MT3. A separate comparison with Auto measures
 the user's actual alternative. It can exercise different arithmetic
 and a different observation schedule.
 
@@ -1307,12 +1566,14 @@ updates alone. It excludes joins, checks and device arithmetic.
 For interpolation, Render Details distinguishes proposed jumps
 from endpoint evaluations.
 The disk and node selection tests can reject a proposal before any
-quotient is needed. The evaluation count includes endpoints subsequently
-rejected by the continuation or sample checks. The reported milliseconds
-cover the endpoint arithmetic and worker coordination, excluding the
-prefix scan, node selection and publication of the interior. GPU work
-can overlap that interval, so it cannot be added to the GPU time to
-obtain the total reference time.
+quotient is needed. The selection timer measures the candidate
+search, including rejected sets. The evaluation timer measures
+endpoint arithmetic and worker coordination, including work on
+endpoints subsequently rejected by the continuation or component
+checks. Both timers exclude the interior scan and publication.
+The order histogram counts accepted jumps only. The intervals
+can overlap GPU work, so adding these durations to the GPU time
+can overstate the total reference time.
 
 \begin{table}[!htbp]
 \centering

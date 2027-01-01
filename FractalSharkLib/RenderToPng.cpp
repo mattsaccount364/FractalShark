@@ -50,6 +50,8 @@ RenderToPng(const RenderRequest &req,
         return fail("RenderToPng: ViewSource must be set", 2);
     }
 
+    fractal.SetReferencePrecisionOverride(req.ReferencePrecision);
+    fractal.SetAdaptiveGuard(req.AdaptiveGuard);
     fractal.SetFailOnAdaptiveRestart(!req.AllowAdaptiveRestart);
     if (req.Perturbation.has_value()) {
         // View setup chooses precision from the reference backend's reuse requirements.

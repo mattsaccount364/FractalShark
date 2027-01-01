@@ -15,8 +15,7 @@ constexpr int MaxRealProducts = 2 * (18 + 2);
 static_assert(FeatureFinderFitDigit::MaxDegree == 7);
 static_assert(9LL * MaxRealProducts * FeatureFinderFitDigit::MaximumDigits + 1 <
               (1LL << (63 - 2 * FeatureFinderFitDigit::Bits)));
-constexpr int WideProducts = 2 * (FeatureFinderFitDigit::WideDegree - 1 + 2);
-static_assert(9LL * WideProducts * FeatureFinderFitDigit::WideDigits <
+static_assert(9LL * FeatureFinderFitDigit::WideProducts * FeatureFinderFitDigit::WideDigits <
               (1LL << (63 - 2 * FeatureFinderFitDigit::Bits)));
 static_assert(63 - 2 * FeatureFinderFitDigit::Bits < FeatureFinderFitDigit::Bits);
 constexpr int WarpSize = 32;
@@ -28,11 +27,13 @@ constexpr int MaxThreads = MaxWarps * WarpSize;
 // NVCC normally lowers a variable integer quotient to a reciprocal.
 // Round the reciprocal up on the host. For work < terms*tiles the error
 // in work/tiles is strictly below 1/tiles, so truncation is exact.
-constexpr int TileUnit = 1 << 16;
+constexpr int TileUnit = 1 << 17;
 constexpr int MaxTiles = (FeatureFinderFitDigit::MaximumDigits + Outputs - 1) / Outputs;
 static_assert(FeatureFinderFitDigit::MaxTerms * MaxTiles * MaxTiles < TileUnit);
 constexpr int WideTiles = (FeatureFinderFitDigit::WideDigits + Outputs - 1) / Outputs;
 static_assert(FeatureFinderFitDigit::WideDegree * WideTiles * WideTiles < TileUnit);
+// The signed numerator of the reciprocal multiply must fit before division.
+static_assert(1LL * FeatureFinderFitDigit::MaxTerms * WideTiles * TileUnit < (1LL << 31));
 
 template <bool EntranceOnly>
 __device__ inline int

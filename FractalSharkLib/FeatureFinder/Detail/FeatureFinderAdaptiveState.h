@@ -43,6 +43,9 @@ struct FeatureFinderAdaptiveState {
     const uint32_t Full;
     uint32_t Width;
     uint32_t Goal{};
+    // Scheduling hint only. A checkpoint does not carry the last correction's
+    // forecast. Its first fresh fit uses the ordinary derivative reserve.
+    uint32_t SlopeGoal{};
     FeatureFinderAdaptivePass Pass{FeatureFinderAdaptivePass::Mapped};
     FeatureFinderJet Point;
     FeatureFinderJet Safe;

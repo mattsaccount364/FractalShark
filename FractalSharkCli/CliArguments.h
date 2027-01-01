@@ -1,6 +1,7 @@
 #pragma once
 #include "BatchCompletion.h"
 #include "MovieRunner.h"
+#include "RefOrbit/RefOrbitBackendPolicy.h"
 #include "RefOrbit/RefOrbitStorage.h"
 #include <iosfwd>
 #include <string_view>
@@ -45,6 +46,8 @@ struct CliArgs {
     std::string PerturbationAlg; // empty => unspecified
     bool ClearReferenceOrbits = false;
     bool AllowAdaptiveRestart{};
+    std::optional<uint64_t> ReferencePrecision;
+    std::optional<RefOrbitGuard> AdaptiveGuard;
     std::optional<RefOrbitStorageMode> Storage;
     std::optional<LAParameters::Grouping> LAGrouping;
     std::optional<LAParameters::Storage> LAStorage;

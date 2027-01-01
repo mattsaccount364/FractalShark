@@ -47,6 +47,42 @@ TEST(TestFramework_ArgumentParsingAndExclusionPrecedence)
     ASSERT_TRUE(options.Help);
 }
 
+TEST(TestFramework_LongCasesRequireAnExplicitSingleName)
+{
+    int calls = 0;
+    const std::vector<TestFramework::TestCase> tests = {
+        {"Slow", [&] { ++calls; }, true, {}, false, true},
+        {"Other", [&] { ++calls; }, true, {}, false, true}};
+    TestFramework::RunOptions options;
+    std::ostringstream output, errors;
+    options.UseGpu = true;
+    for (const char *pattern : {"*", "Slow", "Slo?"}) {
+        options.Filters = {pattern};
+        ASSERT_EQ(TestFramework::RunTests(tests, options, output, errors), 0);
+        ASSERT_EQ(calls, 0);
+    }
+    std::string error;
+    const char *withoutGpu[] = {"tests", "--run-long=Slow"};
+    const char *wildcard[] = {"tests", "--use-gpu", "--run-long=*"};
+    const char *twice[] = {"tests", "--use-gpu", "--run-long=Slow", "--run-long=Other"};
+    const char *goldens[] = {"tests", "--use-gpu", "--generate-goldens", "--run-long=Slow"};
+    const char *mixed[] = {"tests", "--use-gpu", "--filter=*", "--run-long=Slow"};
+    ASSERT_FALSE(TestFramework::ParseArguments(2, withoutGpu, options, error));
+    ASSERT_FALSE(TestFramework::ParseArguments(3, wildcard, options, error));
+    ASSERT_FALSE(TestFramework::ParseArguments(4, twice, options, error));
+    ASSERT_FALSE(TestFramework::ParseArguments(4, goldens, options, error));
+    ASSERT_FALSE(TestFramework::ParseArguments(4, mixed, options, error));
+    const char *explicitName[] = {"tests", "--use-gpu", "--run-long", "Slow"};
+    ASSERT_TRUE(TestFramework::ParseArguments(4, explicitName, options, error));
+#if defined(_DEBUG) || !defined(NDEBUG)
+    ASSERT_EQ(TestFramework::RunTests(tests, options, output, errors), 2);
+    ASSERT_EQ(calls, 0);
+#else
+    ASSERT_EQ(TestFramework::RunTests(tests, options, output, errors), 0);
+    ASSERT_EQ(calls, 1);
+#endif
+}
+
 TEST(TestFramework_ListingAndEmptySelectionsNeverExecute)
 {
     int calls = 0;

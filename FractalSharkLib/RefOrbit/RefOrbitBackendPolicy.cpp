@@ -4,10 +4,14 @@
 #include "Exceptions.h"
 #include "Fractal.h"
 #include "GpuPrecisionDispatch.h"
+#include "RefOrbit/RefOrbitAdaptiveInterpolation.h"
 #include "RefOrbit/RefOrbitBackendPolicy.h"
 #include "RenderAlgorithm.h"
 
 #include <array>
+#include <bit>
+#include <charconv>
+#include <limits>
 #include <sstream>
 #include <tuple>
 #include <type_traits>
@@ -16,7 +20,6 @@ namespace FractalShark {
 namespace {
 
 constexpr uint64_t AutoMultithreadPrecisionBits = 640;
-constexpr uint64_t AutoReusePrecisionBits = 4'096;
 constexpr uint64_t AutoKaratsubaPrecisionBits = 8'192;
 // MT9 spins eight product workers while the calling thread computes the ninth product.
 constexpr size_t AutoKaratsubaMinimumLogicalProcessors = 9;
@@ -403,7 +406,10 @@ RefOrbitDecision::PlannedName() const
 {
     if (Backend == RefOrbitBackend::Auto)
         return "Not used";
-    std::string name = RefOrbitBackendPolicy::DisplayName(Backend);
+    const auto engine = Precision.Start == RefOrbitBackend::Auto ? Backend : Precision.Start;
+    std::string name = RefOrbitBackendPolicy::DisplayName(engine);
+    if (Precision.Error)
+        return name + " (" + Precision.Error + ")";
     if (Gpu && !Gpu->StorageLimbs)
         name += " (exceeds supported width)";
     return name;
@@ -430,12 +436,11 @@ RefOrbitBackendPolicy::ResolveAuto(uint64_t precisionBits,
     if (precisionBits < AutoMultithreadPrecisionBits) {
         return RefOrbitBackend::STPeriodicity;
     }
-    if (precisionBits < AutoReusePrecisionBits) {
+    // Medium-precision reuse changes the stored anchor and its padding.
+    // Only an explicit reuse selection should change the coordinate budget.
+    if (precisionBits < AutoKaratsubaPrecisionBits)
         return RefOrbitBackend::MTPeriodicity3;
-    }
-    if (precisionBits < AutoKaratsubaPrecisionBits) {
-        return RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed3;
-    }
+
     // HpShark::RoundToSupportedLimbCount saturates at the largest GPU bucket. Avoid silently
     // lowering requested precision when Auto exceeds that storage capacity.
     const bool mt9Available = logicalProcessorCount >= AutoKaratsubaMinimumLogicalProcessors;
@@ -515,37 +520,214 @@ RefOrbitBackendPolicy::PlanGpu(RefOrbitBackend requested,
     return {requested, requestedBits, backend, plan};
 }
 
+std::optional<RefOrbitGuard>
+RefOrbitGuard::Parse(std::string_view value)
+{
+    if (value == "auto")
+        return RefOrbitGuard{};
+    if (value == "off" || value == "0")
+        return RefOrbitGuard{RefOrbitGuardMode::Off, 0};
+    if (value.empty())
+        return std::nullopt;
+    uint32_t bits{};
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, bits);
+    if (parsed.ptr != end || parsed.ec != std::errc{} || !bits || bits > FractalLimits::MaxPrecisionBits)
+        return std::nullopt;
+    return RefOrbitGuard{RefOrbitGuardMode::Custom, bits};
+}
+
+std::string
+RefOrbitGuard::Text() const
+{
+    if (Mode == RefOrbitGuardMode::Auto)
+        return "auto";
+    return Mode == RefOrbitGuardMode::Off ? "off" : std::to_string(Bits);
+}
+
+bool
+RefOrbitPrecisionPlan::Matches(const RefOrbitPrecisionPlan &other) const
+{
+    return !Error && !other.Error && Guard == other.Guard && BaseBits == other.BaseBits &&
+           ExtraBits == other.ExtraBits && InterpolationBits == other.InterpolationBits &&
+           Start == other.Start;
+}
+
+namespace {
+// At a refined center the last component can be as small as the amplified
+// last bit of c. A nearby exact zero has no positive lower bound. This is
+// a reserve for proposals, never permission to bypass the coordinate gate.
+constexpr uint32_t ParameterSlackBits = 2 * GMP_NUMB_BITS; // MPIR can retain two extra words.
+constexpr uint32_t ProjectionBits = std::numeric_limits<double>::digits;
+// Two additional limbs are a policy choice for ill-conditioned node sets.
+// Only the proposal for NEW interpolation error may spend them. Inherited
+// uncertainty is propagated at its measured magnitude, even on Custom.
+constexpr uint32_t InterpolationReserveBits = 2 * GMP_NUMB_BITS;
+
+uint32_t
+RecurrenceReserve(uint64_t limit)
+{
+    // At full width P the noise on |Z| < 4 is 2^(12-P). Use the
+    // full iteration limit N, since the stopping row is still unknown.
+    // bit_width(N) gives ceil(log2(N+1)) without overflowing at UINT64_MAX.
+    // One factor of N+1 covers accumulation of up to N local errors, each
+    // scaled by the largest transported sensitivity at this row. The
+    // second leaves 1/(N+1) of that scale. Independent losses, inherited
+    // error and cancellation still need their own checks (Lean charge_sum,
+    // charge_spacing and GuardStage.guarded_chain).
+    return ParameterSlackBits + ProjectionBits + uint32_t(ReturnMapNoiseBits) +
+           2 * static_cast<uint32_t>(std::bit_width(limit));
+}
+} // namespace
+
+uint32_t
+RefOrbitBackendPolicy::AutomaticGuardBits(uint64_t iterations)
+{
+    // With N = 2^31 - 2 the sum is 128+53+12+62+128 = 383, rounded to
+    // 384 bits. Even after spending 128 bits on interpolation, the local
+    // charge is at most 2^(-BaseBits-128-53-2*bit_width(N)). At the
+    // 64-bit renderer limit (2^63 - 2), the proposal rounds to 448 bits.
+    // AdaptiveReference.guard_u64 and guard_minimal prove both thresholds
+    // and minimality for this budget. Actual orbits can need less or more.
+    return RoundToMpirLimbBits(RecurrenceReserve(iterations) + InterpolationReserveBits);
+}
+
+RefOrbitDecision
+RefOrbitBackendPolicy::PlanAdaptive(RefOrbitBackend requested,
+                                    uint64_t requestedBits,
+                                    RefOrbitGuard guard,
+                                    uint64_t defaultBits,
+                                    uint64_t iterations,
+                                    bool gpuAvailable,
+                                    size_t logicalProcessorCount)
+{
+    const bool automatic = requested == RefOrbitBackend::AdaptiveReturnMap;
+    const uint64_t nominal = requestedBits ? requestedBits : defaultBits;
+    RefOrbitDecision plan{requested, requestedBits, requested, std::nullopt};
+    auto &precision = plan.Precision;
+    precision.Guard = guard;
+    if (nominal > FractalLimits::MaxPrecisionBits) {
+        precision.Error = "Reference precision exceeds the application limit.";
+        return plan;
+    }
+    precision.BaseBits = RoundToMpirLimbBits(static_cast<uint32_t>(nominal));
+    const bool available = gpuAvailable && nominal <= AutoGpuMaximumPrecisionBits;
+    const bool cpu = IsAdaptiveCpu(requested) ||
+                     (automatic && (!available || precision.BaseBits < RefOrbitFitCeiling));
+    if (cpu) {
+        const bool parallel = nominal >= AdaptiveParallelBits && logicalProcessorCount >= 2;
+        precision.Start =
+            automatic ? (parallel ? RefOrbitBackend::AdaptiveCpuMT2 : RefOrbitBackend::AdaptiveCpuST)
+                      : requested;
+        // A CPU start can still use the CUDA fitter. Only a CPU-only
+        // calculation resolves to a fixed CPU team for its entire lifetime.
+        if (automatic && !available)
+            plan.Backend = precision.Start;
+    } else {
+        plan.Gpu = PlanGpu(requested, requestedBits, defaultBits, iterations).Gpu;
+        precision.Start = plan.Gpu->Arithmetic == HpShark::OrbitProduct::Complete
+                              ? RefOrbitBackend::AdaptiveGpuDirect
+                              : RefOrbitBackend::AdaptiveGpuNtt;
+        if (!plan.Gpu->StorageLimbs || !gpuAvailable) {
+            precision.Error = !gpuAvailable
+                                  ? "Adaptive GPU engine requires CUDA."
+                                  : "Base precision exceeds the selected GPU engine's capacity.";
+            return plan;
+        }
+    }
+
+    const bool custom = guard.Mode == RefOrbitGuardMode::Custom;
+    if (guard.Mode == RefOrbitGuardMode::Off)
+        precision.Reason = "disabled";
+    else if (custom) {
+        if (!guard.Bits || guard.Bits > FractalLimits::MaxPrecisionBits) {
+            precision.Error = "Custom guard bits are outside the supported range.";
+            return plan;
+        }
+        precision.ExtraBits = RoundToMpirLimbBits(guard.Bits);
+    } else if (requestedBits)
+        precision.Reason = "explicit base precision";
+    else if (cpu)
+        precision.Reason = "CPU start";
+    else if (precision.BaseBits < RefOrbitFitCeiling)
+        precision.Reason = "below sparse interpolation width";
+    else if (iterations < 3 * RefOrbitSparseReturns::MinimumLength)
+        precision.Reason = "iteration limit too short for three sparse passages";
+    else
+        precision.ExtraBits = AutomaticGuardBits(iterations);
+
+    const uint64_t width = uint64_t{precision.BaseBits} + precision.ExtraBits;
+    if (width > FractalLimits::MaxPrecisionBits) {
+        precision.Error = "Base precision plus guard bits exceeds the application limit.";
+        return plan;
+    }
+    if (cpu) {
+        if (automatic && available && width <= AutoGpuMaximumPrecisionBits)
+            plan.Gpu = PlanGpu(requested, 0, width, iterations).Gpu;
+        else if (automatic)
+            plan.Backend = precision.Start;
+    } else if (precision.ExtraBits) {
+        // Custom may buy a larger grid, never a different starting product.
+        // The ordinary crossover is a speed choice, not Direct's hard limit.
+        const auto proposed = custom ? precision.Start : requested;
+        const auto wider = *PlanGpu(proposed, 0, width, iterations).Gpu;
+        const auto &base = *plan.Gpu;
+        if (!wider.StorageLimbs) {
+            if (custom) {
+                precision.Error = "Guarded precision exceeds the starting GPU engine's capacity. "
+                                  "Reduce guard bits or select a different engine.";
+                return plan;
+            }
+            precision.Reason = "GPU capacity limit";
+        } else if (!custom && wider.Arithmetic != base.Arithmetic)
+            precision.Reason = "would change the starting engine";
+        else if (!custom && wider.StorageLimbs != base.StorageLimbs)
+            precision.Reason = "would require a larger GPU allocation";
+        else if (!custom && base.Arithmetic == HpShark::OrbitProduct::Transform &&
+                 RefOrbitTransformLength(base.StorageLimbs, uint32_t(base.WorkingBits())) !=
+                     RefOrbitTransformLength(wider.StorageLimbs, uint32_t(wider.WorkingBits())))
+            precision.Reason = "would require a longer NTT";
+        else
+            plan.Gpu = wider;
+        if (precision.Reason)
+            precision.ExtraBits = 0;
+    }
+    // Custom reserves smaller than the recurrence budget cannot claim
+    // any interpolation headroom. Saturate before unsigned subtraction.
+    const auto required = RecurrenceReserve(iterations);
+    if (precision.ExtraBits > required)
+        precision.InterpolationBits = std::min(InterpolationReserveBits, precision.ExtraBits - required);
+    return plan;
+}
+
 RefOrbitDecision
 RefOrbitBackendPolicy::Resolve(RefOrbitBackend requested,
                                uint64_t requestedBits,
+                               RefOrbitGuard guard,
                                const Fractal &fractal,
                                size_t logicalProcessorCount)
 {
+    const auto bits = HighPrecision::defaultPrecisionInBits();
+    const auto limit = fractal.GetNumIterationsRT();
+    if (IsAdaptive(requested))
+        return PlanAdaptive(
+            requested, requestedBits, guard, bits, limit, !fractal.GpuBypassed(), logicalProcessorCount);
     auto backend = requested;
     if (requested == RefOrbitBackend::Auto) {
-        // The normal precision query asks RequiresReuse(), which resolves Auto.
-        // Estimate directly from the unpadded view to break that dependency.
+        // Estimate the unpadded view directly. The normal precision query
+        // itself asks RequiresReuse(), which resolves Auto.
         backend = ResolveAuto(Fractal::GetPrecision(fractal.GetPtz(), false),
                               !fractal.GpuBypassed(),
                               fractal.GetRenderAlgorithm(),
                               logicalProcessorCount);
     }
-    if (backend == RefOrbitBackend::AdaptiveReturnMap) {
-        const auto bits = requestedBits ? requestedBits : HighPrecision::defaultPrecisionInBits();
-        if (fractal.GpuBypassed() || bits > AutoGpuMaximumPrecisionBits) {
-            // Select the team once for the reference. Precision can still
-            // vary at every step without waking workers at each crossover.
-            constexpr size_t mt2Threads = 2;
-            const bool parallel = bits >= AdaptiveParallelBits && logicalProcessorCount >= mt2Threads;
-            backend = parallel ? RefOrbitBackend::AdaptiveCpuMT2 : RefOrbitBackend::AdaptiveCpuST;
-        }
-    }
-    if (IsGpu(backend) || backend == RefOrbitBackend::AdaptiveReturnMap)
-        return PlanGpu(requested,
-                       requestedBits,
-                       HighPrecision::defaultPrecisionInBits(),
-                       fractal.GetNumIterationsRT());
-    return {requested, requestedBits, ApplyPrecisionOverride(backend, requestedBits), std::nullopt};
+    auto plan = IsGpu(backend) ? PlanGpu(requested, requestedBits, bits, limit)
+                               : RefOrbitDecision{requested,
+                                                  requestedBits,
+                                                  ApplyPrecisionOverride(backend, requestedBits),
+                                                  std::nullopt};
+    plan.Precision.BaseBits = static_cast<uint32_t>(requestedBits ? requestedBits : bits);
+    return plan;
 }
 
 std::string
@@ -562,10 +744,8 @@ RefOrbitBackendPolicy::Description()
         << "                    Auto uses estimated precision bits without reuse padding\n"
         << "                      <" << AutoMultithreadPrecisionBits << "    "
         << Describe(RefOrbitBackend::STPeriodicity).Name << "\n"
-        << "                      " << AutoMultithreadPrecisionBits << '-' << AutoReusePrecisionBits - 1
-        << "    " << mt3 << "\n"
-        << "                      " << AutoReusePrecisionBits << '-' << AutoKaratsubaPrecisionBits - 1
-        << "   " << Describe(RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed3).Name << "\n"
+        << "                      " << AutoMultithreadPrecisionBits << '-'
+        << AutoKaratsubaPrecisionBits - 1 << "    " << mt3 << " (intermediate reuse is manual only)\n"
         << "                      >=" << AutoKaratsubaPrecisionBits << "      " << dynamic << "\n"
         << "                                  with at least " << AutoKaratsubaMinimumLogicalProcessors
         << " logical processors, otherwise " << mt3 << "\n"

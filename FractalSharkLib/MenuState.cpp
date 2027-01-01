@@ -63,6 +63,8 @@ MenuState::CommandEnabled(uint32_t command) const noexcept
         case FractalCommand::AutoZoomFeatureWithoutCheckpointSave:
         case FractalCommand::ExportZoomMovie:
             return !orbitView && !IsCustomFormula(m_Fractal.GetRenderAlgorithm().Algorithm);
+        case FractalCommand::PinReferenceOrbit:
+            return !orbitView && (m_Fractal.ReferenceOrbitPinned() || m_Fractal.CanShowReferenceOrbit());
         case FractalCommand::ShowReferenceOrbit:
             return !orbitView && m_Fractal.CanShowReferenceOrbit() &&
                    !IsCustomFormula(m_Fractal.GetRenderAlgorithm().Algorithm);
@@ -158,6 +160,8 @@ MenuState::IsChecked(uint32_t commandId) const noexcept
     switch (commandId) {
         case IDM_REPAINTING:
             return m_Fractal.GetRepaint();
+        case static_cast<uint32_t>(FractalCommand::PinReferenceOrbit):
+            return m_Fractal.ReferenceOrbitPinned();
         case static_cast<uint32_t>(FractalCommand::FailOnAdaptiveRestart):
             return m_Fractal.FailOnAdaptiveRestart();
 
@@ -169,11 +173,29 @@ MenuState::IsChecked(uint32_t commandId) const noexcept
 std::wstring
 MenuState::GetCommandLabel(uint32_t commandId) const
 {
-    if (commandId != IDM_PERTURBATION_AUTO)
-        return {};
-
-    const std::string label = m_Fractal.AutoReferenceLabel();
-    return {label.begin(), label.end()};
+    const auto cmd = static_cast<FractalCommand>(commandId);
+    if (commandId == IDM_PERTURBATION_AUTO) {
+        const std::string label = m_Fractal.AutoReferenceLabel();
+        return {label.begin(), label.end()};
+    }
+    if (const auto backend = RefOrbitBackendPolicy::FromCommand(cmd))
+        return std::wstring(RefOrbitBackendPolicy::MenuLabel(*backend));
+    for (const auto &entry : FeatureFinderChoices)
+        if (entry.Command == cmd)
+            return std::wstring(entry.Label);
+    if (cmd == FractalCommand::ReferencePrecisionAuto || cmd == FractalCommand::AdaptiveGuardAuto)
+        return L"Auto";
+    if (cmd == FractalCommand::AdaptiveGuardOff)
+        return L"Off";
+    if (cmd == FractalCommand::OverrideReferenceOrbitPrecision ||
+        cmd == FractalCommand::AdaptiveGuardCustom) {
+        const auto bits = cmd == FractalCommand::AdaptiveGuardCustom
+                              ? m_Fractal.GetAdaptiveGuard().Bits
+                              : m_Fractal.GetReferencePrecisionOverride();
+        if (bits)
+            return L"Custom... (" + std::to_wstring(bits) + L" bits)";
+    }
+    return {};
 }
 
 uint32_t
@@ -265,6 +287,20 @@ MenuState::GetRadioSelection(RadioGroup group) const
                        ? IDM_LA_MULTITHREADED
                        : IDM_LA_SINGLETHREADED;
 
+        case RG::ReferencePrecision:
+            return IdmFromCommand(m_Fractal.GetReferencePrecisionOverride()
+                                      ? FractalCommand::OverrideReferenceOrbitPrecision
+                                      : FractalCommand::ReferencePrecisionAuto);
+        case RG::AdaptiveGuard:
+            switch (m_Fractal.GetAdaptiveGuard().Mode) {
+                case RefOrbitGuardMode::Auto:
+                    return IdmFromCommand(FractalCommand::AdaptiveGuardAuto);
+                case RefOrbitGuardMode::Off:
+                    return IdmFromCommand(FractalCommand::AdaptiveGuardOff);
+                case RefOrbitGuardMode::Custom:
+                    return IdmFromCommand(FractalCommand::AdaptiveGuardCustom);
+            }
+            return 0;
         case RG::PerturbationMode:
             return IdmFromCommand(
                 RefOrbitBackendPolicy::MenuCommand(m_Fractal.GetRequestedPerturbationAlg()));

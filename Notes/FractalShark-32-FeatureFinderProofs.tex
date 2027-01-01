@@ -1071,6 +1071,34 @@ reverse order. A change of parameter still requires the transport
 and domain checks. If the observations cease to meet the stored
 allowances, the cached proof no longer applies.
 
+An endpoint can pay for a new divided difference only if the
+pair is ready in time. The theorem \code{visit\_window} proves
+that a request at index \(i\le P\) for a length \(p\) has some
+possible use \(s\) with \(i+p\le s\) and \(s+p\le P\) exactly
+when \(p\le\lfloor(P-i)/2\rfloor\). Choosing \(s=i+p\) proves
+sufficiency for scheduling. The argument assumes the pair is
+specific to this length and parameter. A valid return still
+requires the analytic and arithmetic checks of
+\cref{subsec:newton-visit-interpolation}.
+
+Write \(C(m)=m(m-1)/2\). The theorem
+\code{NewtonHybridWork.extend\_cells} gives the identity
+\[
+ C(m+n)=C(m)+mn+C(n).
+\]
+The new labels divide against all \(m\) old nodes and the
+earlier members of the new group. At unchanged scale, extending
+a successful eight-node diagonal to 16 costs 92 further divisions
+and extending it again to 32 costs 376. Extending to 64 and then
+to 128 costs another 1,520 and 6,112 divisions, respectively.
+\code{NewtonHybridWorkChecks} verifies both larger totals using
+\code{triangle\_count}. Those counts assume distinct usable nodes. A successful evaluation at a new scale with
+the same complete diagonal requires no new quotient cells.
+\code{saved\_cells} counts the cells saved across repeated
+evaluations. Failed insertions and actual rebuilds are charged
+separately. The count measures work in divisions of triples,
+whose cost grows with the operand width.
+
 Let \(o\) count ordinary steps and let \(n\) successful visits
 each skip \(L\) steps. Use nonnegative integer costs \(F\) per
 ordinary wide update, \(S\) per skipped position for any remaining
@@ -1211,6 +1239,20 @@ charges the mixed error \(M_m\rho\sigma\) only to \(D,Q\).
 The conclusion for the value depends on exact equality of the
 two parameters. A merely small shift does not suffice.
 
+The slope matters through its product with the correction.
+For a target \(G\) and predicted displacement exponent \(n\),
+\code{NewtonAdaptiveRates.mixed\_minimum} identifies the least
+integer \(k\) satisfying both \(k\ge128\) and \(n+k\ge G\).
+Write \(M\) for the mixed remainder in value units and \(S\)
+for a nonnegative slope scale. Given \(r>0\) and the reserve
+\(M\le r S 2^{-k}\) of \eqref{eq:newton-mixed-reserve}, the
+slope charge is \(M/r\le S2^{-k}\). If the actual displacement
+is at most \(C2^{-n}\), the new contribution to the product is
+at most \(CS2^{-G}\). Theorem \code{mixed\_slope} also adds
+the preexisting slope error at the required precision. The
+forecast proposes a fit. The measured displacement and the
+remaining correction hypotheses still require verification.
+
 \paragraph{Reusing an observed response.}
 \code{NewtonAdaptivePath.tube} derives the common domain of
 \cref{subsec:proof-newton-table} from \eqref{eq:newton-map-mass}.
@@ -1221,20 +1263,89 @@ ordinate to a fixed label. In \code{NewtonAdaptivePrecision},
 variation, and \code{extend} obtains its absolute upper magnitude
 from a previously checked path. \code{envelope\_ge} replaces
 the exact magnitudes in the gain by those upper magnitudes.
-The resulting \code{observation} justifies charging \(K_m\eta_i\)
-to the error of an archived ordinate. The domain must cover
-both the exact input and the uncertainty about its label.
+The resulting \code{observation} justifies a charge of
+\(K_m\eta_i\) for moving a node with weighted uncertainty
+\(\eta_i\). The domain must contain both the exact input and
+the uncertain label.
+
+The three weights in \eqref{eq:newton-part-weights} let the
+solver use accurate values even when the curvature is uncertain.
+In \code{NewtonAdaptivePath}, \code{JetPart.bounds},
+\code{JetPart.observed} and \code{JetPart.product} prove
+domination by the full weight, coverage by the corresponding
+input radii and submultiplicativity for each prefix of the triple.
+Indeed, multiplication of the truncated Taylor series cannot
+move higher powers into lower ones. Theorems \code{part\_move}
+and \code{part\_label} apply the sensitivity bound separately
+to those prefixes. For \(r>0\), \code{part\_components}
+recovers radii for the value and the two true derivatives
+using \(1,1/r,2/r^2\).
 
 \code{NewtonAdaptiveTable.Triangular.solve} bounds the three
 scalar divisions of a triple quotient. Only the constant
 denominator needs a positive lower bound. The terms containing
 the computed value or slope enter later residuals. Given an
 accepted diagonal, \code{Diagonal.distinct} proves that all
-nodes are distinct. With valid ordinate bounds,
-\code{Diagonal.correct} encloses the Newton interpolation value. The lemma
-\code{NewtonAdaptivePath.half\_bound} then supplies the factor
-of two in \eqref{eq:newton-interpolation-remainder}. Together
-these results give \code{Interpolated.sound}.
+constant nodes are distinct. With valid ordinate bounds,
+\code{Diagonal.correct} encloses the Newton interpolation value.
+For the analytic remainder, \code{NewtonAdaptivePath.part\_remainder}
+applies synthetic division once per node. The quotient still
+pays the full mass and uses \(R-W_r(x_i)\ge R/2\). Each
+numerator uses just the needed prefix, giving
+\eqref{eq:newton-interpolation-remainder}. A target with exactly
+the value of a node has zero analytic value remainder by
+\code{part\_collision}, even when the slopes differ. The
+ordinate errors, derivative bounds and rounded operations
+still enter \code{Interpolated.sound}.
+
+\paragraph{Rechecking a diagonal at a new scale.}
+The weight \(r\) in \eqref{eq:newton-part-weights} helps bound
+how an uncertain entrance moves the ordinate at a fixed label.
+After conversion to physical radii, \code{reweight\_label}
+proves a weighted bound at any new nonnegative scale.
+The parameter, block and exact labels remain fixed.
+
+The theorem \code{Diagonal.factor} separates a checked
+construction into a \code{Prepared} diagonal and an
+\code{Evaluation} at the old inlet. The first contains the
+rounded coefficients and their radii, justified by the
+triangular divisions. Only the second part depends on the
+inlet. \code{Prepared.evaluate} combines the same diagonal
+with a fresh multiply-add evaluation to recover the full
+arithmetic certificate. In \code{Path.reweightedJump}, the new
+scale must still give a valid domain, enclose the current
+inlet and put every label in the half-disk. With fresh fold
+rounding, the three new remainder bounds and the resulting
+component radii, the retained path advances by one block.
+The proof assumes the native table retained the stated
+coefficients and bounds. No result from evaluating the
+preceding inlet supplies any of the new acceptance tests.
+
+\paragraph{Accuracy from additional visits.}
+For the longer tables in \cref{subsec:newton-visit-interpolation},
+fix a block, its current inlet disk and derivative scale. Suppose
+the product in \eqref{eq:newton-interpolation-remainder} including
+the mass is at most \(B_j\ge0\) on the old labels. If the next
+\(n\) accepted labels each have
+\(2 W_{r,j}(t-x_i)/R\le\rho_j\) throughout that inlet disk,
+then the enlarged analytic bound is at most \(B_j\rho_j^n\).
+The theorem \code{partProduct\_append} splits the product at the
+old diagonal length. Nonnegativity of every factor gives
+\code{extension\_gain} by induction. For example, a factor bound
+\(2^{-b}\) for each additional label buys at least \(nb\) bits
+in that component's analytic bound. Each derivative prefix needs
+its own hypothesis. No gain follows for a prefix whose factors
+can exceed one.
+
+The theorem \code{Path.extendedTableJump} combines this bound
+with checked observations, a common analytic domain and an
+arithmetic enclosure of the larger diagonal. After unweighting
+and adding the three errors, the result advances the retained
+trajectory by exactly one block. The proof applies to any
+accepted length and allows missing visits to be omitted. It
+assumes the actual labels and bounds satisfy those checks.
+It gives no speed guarantee and does not certify any forecast
+or the machine implementation of the checks.
 
 The inductive relation \code{Path} describes the retained
 trajectory for one parameter. A step is an ordinary recurrence,
@@ -1415,6 +1526,54 @@ a trained polynomial, a bound on evaluation and the charged tail.
 It advances an engine trace by \(m\) logical indices and adds
 \(m\) skips without recording an ordinary hardware step.
 
+\paragraph{Reconstructing a wide fit in windows.}
+\label{par:proof-newton-stream}
+The objective of \cref{par:newton-fit-stream} is to release
+reconstructed rows as soon as their packed inputs are complete.
+Theorems \code{NewtonAdaptiveReplay.\allowbreak suffix} and \code{cut\_saved}
+propagate a valid disk from any saved row. In a gap of \(g>0\)
+updates with stride \(a>0\), \code{cut\_index} identifies the
+saved row \(a\lfloor i/a\rfloor\) for an offset \(i\le g\).
+If a deterministic step \(T\) acts on the complete state,
+including the radius, \code{cut\_exact} gives
+\[
+ T^{i\bmod a}\bigl(T^{a\lfloor i/a\rfloor}(x)\bigr)=T^i(x).
+\]
+Word equality here requires lossless storage and the same
+arithmetic. The disk statement also allows an independent
+reconstruction whose rounding is covered. Setting
+\(j=\lfloor g/a\rfloor\), \code{cut\_work} bounds the combined
+number of scalar updates by \(aj+g-j<2g\).
+
+The split threshold in \cref{par:newton-fit-stream} trades some
+extra work for shorter chains of dependent multiplications.
+When \(g\ge 2a\), \code{cut\_span} gives \(2(i-a\lfloor i/a\rfloor)<g\)
+for every row \(i\) in the gap. To see why a second gap matters,
+consider two independent preparations with gap lengths \(g,h\ge 2a\).
+Suppose each gap belongs to one of two successive windows.
+With parallel preparation and enough workers for each window,
+\code{cut\_pair} bounds the arithmetic depth of those two chains by
+\[
+ \max\{a\lfloor g/a\rfloor,a\lfloor h/a\rfloor\}+2(a-1)<g+h .
+\]
+The maximum counts the longer preparation. Each dense window
+adds at most \(a-1\) dependent steps. The comparison is with
+two serial chains. It makes no elapsed-time claim about a machine
+with limited workers, memory traffic or overlapping GPU work.
+
+Theorem \code{window\_size} checks the bounds for a partial
+final window and the initial offset of a fit extension. A
+batch after \(s\) updates packs \(m\) entries beginning at
+\(H_{s+1}\). Theorem \code{window\_handoff} carries the disk
+at \(H_{s+m+1}\) to the next window by copying its center and
+radius. For a fixed tape and packing function, \code{packed\_join}
+and \code{stream\_order} give exactly the unpartitioned sequence
+of packed rows. The proof assumes that a completed pack owns
+its data and that the handoff precedes reuse of the mapping.
+It does not verify thread scheduling, memory fences or CUDA
+buffer lifetimes. The streamed fit test in
+\cref{par:testing-view36} exercises those implementation details.
+
 \paragraph{Integer columns for the two variable sets.}
 \label{par:newton-device-digits}
 The shared reduction of \cref{subsec:proof-device-fit} is
@@ -1422,26 +1581,42 @@ parameterized by radix, maximum overlap and number of signed
 real products. The reference fit has parameters
 \((2^{24},240,10)\). The Feature Finder uses
 \((2^{22},559,42)\) for mixed columns and can use
-\((2^{22},1{,}676,14)\) for a wide entrance column through
-degree five. The last two shapes buy different tradeoffs
+\((2^{22},3{,}631,16)\) for a pure entrance column through
+degree seven. The last two shapes buy different tradeoffs
 between significant digits and terms per column.
 
 At degree \(k\le7\), the term \(t^i b^{k-i}\) admits
 \((i+1)(k-i+1)-2\le18\) ordered nonlinear products.
-\code{NewtonAdaptiveDevice} checks this count, the triangular
+Module \code{NewtonAdaptiveDevice} checks this count, the triangular
 addresses and selection of a representative of each symmetric
 pair. Doubling a cross product charges both orders. The doubled
 linear term costs four signed real products per component.
 The parameter impulse can use two more, for at most
-\(4+2\cdot18+2=42\). An entrance column through degree five
-has at most four nonlinear pairs. With radix \(B\), overlap
+\(4+2\cdot18+2=42\). For a pure entrance column
+the parameter impulse is absent. Theorem \code{entrance\_budget}
+counts at most \(k-1\) ordered nonlinear pairs, giving
+\(4+2(k-1)\le16\). With radix \(B\), overlap
 \(w\) and charge \(q\), each shape checks \(qw(3B)^2<2^{63}\)
 under the signed digit hypotheses. Theorem \code{row} includes
 the real unit injection, both guard columns and clipping.
 For a low output position \(l\), the resulting complex error
 is at most \(8B^l\) provided the top magnitude fits.
-Theorems \code{quotient}, \code{writer} and \code{disjoint}
-check the integer index computation and output ownership.
+
+For a pure entrance launch, \code{entrance\_launch} bounds
+the digit count by \(\lceil79{,}872/22\rceil=3{,}631\).
+A tile produces 30 digits, so there are at most 122 tiles per
+coefficient. Let \(t>0\) be the tile count and \(w\) the
+zero-based work index. An entrance launch has \(w<7t\).
+A mixed launch has \(t\le19\) and \(w<35t\). Both imply
+\(wt<2^{17}\). Consequently \code{quotient} proves
+\[
+ \left\lfloor w\lceil 2^{17}/t\rceil/2^{17}\right\rfloor
+ =\lfloor w/t\rfloor .
+\]
+Theorem \code{reciprocal\_fits} checks the signed 32-bit
+intermediate product. Theorems \code{writer} and \code{disjoint}
+check output ownership. The launch shape, digit ranges and
+actual packing remain implementation assumptions.
 \code{sign\_magnitude}, \code{unpack\_folds} and
 \code{unpack\_error} relate signed digits to the integer read
 back by the host.
@@ -2461,6 +2636,17 @@ search supplies estimates only. \code{firstGoal\_bounds},
 effect of that proposal and retain the nominal goal over the
 middle training range. Theorems \code{forecast} and
 \code{capped} describe the next proposal and its clipping.
+
+When a bare seed supplies no residual, \code{seed\_bounds}
+bounds the goal between \(\min(P_c,64)\) and \(P_c\).
+For a guarded width above \(12{,}288\) bits, scale estimate
+\(f\) with \(s=\lceil f/2\rceil>12{,}288\), and period
+\(p\ge64\), \code{bare\_seed} gives \(\min(P_c,s+64)\).
+For example, the checked case with \(B=87{,}104\),
+\(P_c=86{,}960\), \(f=86{,}704\) and \(p=30{,}283{,}355\)
+proposes \(43{,}416\) bits. The check at period 63 keeps the
+nominal goal. Neither proposal proves that the seed is good.
+
 \code{constant\_screen} proves a necessary test for a polynomial
 whose constant radius already consumes part of the value budget.
 The extra factor two accounts for the permitted slope error.
@@ -2481,15 +2667,19 @@ charged by the full estimate. A certified lower bound
 \[
  f_i\ge 2^{-b_i},\qquad b_i=\max(0,d-1-e_i).
 \]
-For \(r=2^k\), \code{node\_factor} derives the common exponent
-\(e_i=a+k\) by the reverse triangle inequality when the
-input slope has magnitude at least \(2^{a+1}\) and all
-label slopes have magnitude at most \(2^a\).
-Theorem \code{value\_factor} instead uses the exponent of
-a nonzero value component of the computed difference.
-Its lower bound concerns the center charged in the estimate.
-The implementation must reproduce that subtraction on the
-same grid and bound its magnitude from below.
+The constant component controls the value screen.
+By the reverse triangle inequality, \code{value\_node\_factor}
+gives \(e_i=a\) for every label if the input value has
+magnitude at least \(2^{a+1}\) and all label values have
+magnitude at most \(2^a\). The charge must cover the actual
+distance. Theorem \code{value\_factor} also permits an
+individual lower bound from the computed difference. That
+bound concerns the center charged in the estimate, so the
+implementation must reproduce the subtraction on the same
+grid. The earlier \code{node\_factor} bound from a slope
+separation applies to the full weight only. Using it to
+reject a value product could discard the exact value match
+in \code{part\_collision}.
 
 Let \(M_m\ge 2^A\) and let the planning tolerance be less
 than \(2^{B+1}\). Then \(\sum_i b_i\le A-B-1\) forces

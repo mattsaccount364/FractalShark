@@ -252,21 +252,35 @@ MainWindow::OnLoadEnterLocation()
 }
 
 void
-MainWindow::OnOverrideReferenceOrbitPrecision()
+MainWindow::OnOverrideReferenceOrbitPrecision(FractalShark::ReferencePrecisionEdit settings)
 {
-    uint64_t bits = gFractal->GetReferencePrecisionOverride();
     const auto dialogProc = [](HWND dialog, UINT message, WPARAM wParam, LPARAM lParam) -> INT_PTR {
         switch (message) {
             case WM_INITDIALOG: {
-                const auto initial = *reinterpret_cast<const uint64_t *>(lParam);
+                const auto &options = *reinterpret_cast<const ReferencePrecisionEdit *>(lParam);
+                if (options.Guard) {
+                    SetWindowTextW(dialog, L"Adaptive Guard Bits");
+                    SetDlgItemTextW(
+                        dialog, IDC_REFERENCE_PRECISION_LABEL, L"Extra arithmetic bits (0 = Off)");
+                    SetDlgItemTextW(dialog, IDC_REFERENCE_PRECISION_FILL, L"Fill from Auto");
+                }
                 SetWindowLongPtrW(dialog, DWLP_USER, lParam);
                 const auto edit = GetDlgItem(dialog, IDC_EDIT_REFERENCE_PRECISION);
-                SetWindowTextW(edit, std::to_wstring(initial).c_str());
+                SetWindowTextW(edit, std::to_wstring(options.Bits).c_str());
                 SendMessageW(edit, EM_SETSEL, 0, -1);
                 SetFocus(edit);
                 return FALSE;
             }
             case WM_COMMAND:
+                if (LOWORD(wParam) == IDC_REFERENCE_PRECISION_FILL) {
+                    const auto &options = *reinterpret_cast<const ReferencePrecisionEdit *>(
+                        GetWindowLongPtrW(dialog, DWLP_USER));
+                    const auto edit = GetDlgItem(dialog, IDC_EDIT_REFERENCE_PRECISION);
+                    SetWindowTextW(edit, std::to_wstring(options.FillBits).c_str());
+                    SendMessageW(edit, EM_SETSEL, 0, -1);
+                    SetFocus(edit);
+                    return TRUE;
+                }
                 if (LOWORD(wParam) == IDOK) {
                     const auto edit = GetDlgItem(dialog, IDC_EDIT_REFERENCE_PRECISION);
                     const auto length = GetWindowTextLengthA(edit);
@@ -280,7 +294,8 @@ MainWindow::OnOverrideReferenceOrbitPrecision()
                         SetFocus(edit);
                         return TRUE;
                     }
-                    *reinterpret_cast<uint64_t *>(GetWindowLongPtrW(dialog, DWLP_USER)) = *parsed;
+                    reinterpret_cast<ReferencePrecisionEdit *>(GetWindowLongPtrW(dialog, DWLP_USER))
+                        ->Bits = *parsed;
                     EndDialog(dialog, IDOK);
                     return TRUE;
                 }
@@ -299,8 +314,8 @@ MainWindow::OnOverrideReferenceOrbitPrecision()
                         MAKEINTRESOURCEW(IDD_DIALOG_REFERENCE_PRECISION),
                         hWnd,
                         dialogProc,
-                        reinterpret_cast<LPARAM>(&bits)) == IDOK) {
-        ApplyReferencePrecisionOverride(bits);
+                        reinterpret_cast<LPARAM>(&settings)) == IDOK) {
+        ApplyReferencePrecisionOverride(settings.Guard, settings.Bits);
     }
 }
 void

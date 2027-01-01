@@ -5,6 +5,7 @@
 #include "RefOrbit/RefOrbitProgress.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <format>
 #include <limits>
@@ -164,7 +165,10 @@ RefOrbitProgressFrame::Colorize(std::span<Color16> pixels)
         return;
     // The 42-unit strip scales from a 1080p reference. Omit the caption
     // when it would collide or consume more than a quarter of the image.
-    const std::string_view backend = Info.CaptionLabel();
+    // The overlay has a deliberately small uppercase stroke alphabet.
+    std::string backend = Info.CaptionLabel();
+    for (auto &c : backend)
+        c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     const auto precision = RefOrbitDrawing::Grouped(Info.ActiveLimbs) + " LIMBS";
     const auto completed = RefOrbitDrawing::Grouped(Info.Completed);
     const auto limit = " / " + RefOrbitDrawing::Grouped(Info.Limit);
@@ -177,7 +181,8 @@ RefOrbitProgressFrame::Colorize(std::span<Color16> pixels)
                                    double(Info.Height) / (4 * height)});
     const size_t strip = scale >= 0.8 ? size_t(std::lround(height * scale)) : 0;
     const size_t bar = std::max<size_t>(1, std::lround(2 * scale));
-    Density->Colorize(pixels, strip + bar);
+    StripScale = strip ? scale : 0;
+    Density->Colorize(pixels, strip + bar, &Lenses);
     Density.reset();
     DrawActivity(pixels, Info, strip + bar);
     std::fill_n(pixels.begin(), width * (strip + bar), Strip);
@@ -200,6 +205,60 @@ RefOrbitProgressFrame::Colorize(std::span<Color16> pixels)
         std::fill_n(line.begin(), filled, Accent);
         std::fill(line.begin() + filled, line.end(), track);
     }
+}
+
+bool
+RefOrbitProgressFrame::RefreshStatus(std::span<Color16> pixels,
+                                     RefOrbitPhase phase,
+                                     std::chrono::steady_clock::time_point now)
+{
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - Presented).count();
+    if (!StripScale || elapsed <= IdleSeconds || pixels.size() != Info.Width * Info.Height)
+        return false;
+    IdleSeconds = elapsed;
+    // Replace just the left caption once per second. Seconds refer to the
+    // age of the last visible orbit point, not a predicted completion time.
+    const auto label = [&]() -> const char * {
+        switch (phase) {
+            case RefOrbitPhase::Fitting:
+                return "FITTING POLYNOMIAL";
+            case RefOrbitPhase::Interpolating:
+                return "INTERPOLATING";
+            case RefOrbitPhase::Recovering:
+                return "REPLAYING ORBIT";
+            case RefOrbitPhase::Rendering:
+                return "RENDERING";
+            case RefOrbitPhase::Advancing:
+                switch (Info.Backend) {
+                    case RefOrbitProgressBackend::Ntt:
+                    case RefOrbitProgressBackend::AdaptiveGpuNtt:
+                        return "GPU NTT BATCH";
+                    case RefOrbitProgressBackend::Direct:
+                    case RefOrbitProgressBackend::AdaptiveGpuDirect:
+                        return "GPU DIRECT BATCH";
+                    default:
+                        return "ADVANCING ORBIT";
+                }
+        }
+        return "ORBIT";
+    };
+    constexpr double padding = 20;
+    const auto counter =
+        RefOrbitDrawing::Grouped(Info.Completed) + " / " + RefOrbitDrawing::Grouped(Info.Limit);
+    const auto available =
+        double(Info.Width) / StripScale - 3 * padding - RefOrbitDrawing::Length(counter);
+    const auto caption = std::format("{}  {} S", label(), elapsed);
+    const auto font = std::min(StripScale, StripScale * available / RefOrbitDrawing::Length(caption));
+    if (font < 0.65)
+        return false;
+    const size_t rows = std::lround(42 * StripScale);
+    auto strip = pixels.first(rows * Info.Width);
+    const size_t leftWidth = size_t((padding + available) * StripScale);
+    for (size_t y = 0; y < rows; ++y)
+        std::fill_n(strip.begin() + y * Info.Width, leftWidth, Strip);
+    const RefOrbitDrawing::Canvas band{strip, Info.Width};
+    band.Caption({padding * StripScale, 15 * StripScale}, font, caption, Accent, Strip);
+    return true;
 }
 
 } // namespace FractalShark

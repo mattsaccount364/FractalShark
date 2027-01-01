@@ -76,8 +76,19 @@ TEST(MenuPolicy_CatalogCoverage)
         if (!fixed.contains(entry.id))
             shortcuts.insert(entry.id);
     }
-    ASSERT_EQ(fixed.size(), size_t{226});
+    ASSERT_EQ(fixed.size(), size_t{232});
+    ASSERT_TRUE(fixed.contains(FractalCommand::PinReferenceOrbit));
+    ASSERT_TRUE(EffectOf(FractalCommand::PinReferenceOrbit) == CommandEffect::Plain);
+    for (const auto choice : {FractalCommand::ReferencePrecisionAuto,
+                              FractalCommand::OverrideReferenceOrbitPrecision,
+                              FractalCommand::AdaptiveGuardAuto,
+                              FractalCommand::AdaptiveGuardOff,
+                              FractalCommand::AdaptiveGuardCustom}) {
+        ASSERT_TRUE(fixed.contains(choice));
+        ASSERT_TRUE(EffectOf(choice) == CommandEffect::Deferred);
+    }
     ASSERT_TRUE(fixed.contains(FractalCommand::View35));
+    ASSERT_TRUE(fixed.contains(FractalCommand::View36));
     ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationMT2Periodicity));
     ASSERT_TRUE(EffectOf(FractalCommand::PerturbationMT2Periodicity) == CommandEffect::Deferred);
     ASSERT_TRUE(fixed.contains(FractalCommand::FailOnAdaptiveRestart));
@@ -373,7 +384,9 @@ TEST(MenuState_SharedRadioGroupsAndFileCommands)
         }
     };
     visit(visit, menu);
-    ASSERT_EQ(groups.size(), size_t{15});
+    ASSERT_EQ(groups.size(), size_t{17});
+    ASSERT_TRUE(selected.contains(RadioGroup::ReferencePrecision));
+    ASSERT_TRUE(selected.contains(RadioGroup::AdaptiveGuard));
     ASSERT_TRUE(groups == selected);
     const auto root = std::span<const Node>{menu};
     bool found = false;
@@ -527,6 +540,7 @@ TEST(MenuState_WindowSizeCommandsAreActions)
     const FractalShark::Node *windowedSquare = FindMenuNode(nodes, IDM_WINDOWED_SQ);
 
     ASSERT_TRUE(FindMenuNode(nodes, IDM_VIEW35) != nullptr);
+    ASSERT_TRUE(FindMenuNode(nodes, IDM_VIEW36) != nullptr);
     ASSERT_TRUE(windowed != nullptr);
     ASSERT_TRUE(windowedSquare != nullptr);
     ASSERT_TRUE(windowed->checkKind == FractalShark::CheckKind::None);

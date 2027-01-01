@@ -4705,6 +4705,21 @@ TEST(ReferenceOrbitView_CoincidentReturns)
     next.Colorize(stored);
     ASSERT_FALSE(std::ranges::equal(before, stored, SameOrbitPixel));
     SaveOrbitPreview("repeats-1080-live", stored, width);
+    // The idle label can change without manufacturing a completed step,
+    // advancing the activity marker, or touching the density image.
+    before = stored;
+    const auto start = std::chrono::steady_clock::now();
+    next.Presented = start;
+    ASSERT_FALSE(next.RefreshStatus(stored, RefOrbitPhase::Advancing, start));
+    ASSERT_TRUE(next.RefreshStatus(stored, RefOrbitPhase::Fitting, start + std::chrono::seconds(1)));
+    ASSERT_FALSE(
+        next.RefreshStatus(stored, RefOrbitPhase::Fitting, start + std::chrono::milliseconds(1500)));
+    ASSERT_EQ(next.Info.Completed, 4095u);
+    ASSERT_EQ(next.Info.Activity.Latest, info.Activity.Latest);
+    ASSERT_FALSE(std::ranges::equal(before, stored, SameOrbitPixel));
+    ASSERT_TRUE(std::equal(
+        before.begin() + width * 42, before.end(), stored.begin() + width * 42, SameOrbitPixel));
+    ASSERT_TRUE(next.RefreshStatus(stored, RefOrbitPhase::Recovering, start + std::chrono::seconds(2)));
 }
 
 TEST(ReferenceOrbitView_HdrReturnsAndClipping)
@@ -5270,6 +5285,11 @@ TEST(RenderDetails_AdaptiveBreakdown)
     stats.Replayed = 81;
     stats.CpuUpdates = stats.Direct - 1 + stats.HistoryCpuUpdates + stats.Replayed;
     stats.GpuSamples = 4'000'000; // Physical lookahead must not enter the denominator.
+    stats.StartingEngine = RefOrbitBackend::AdaptiveGpuNtt;
+    stats.Precision.BaseBits = 86'848;
+    stats.Precision.ExtraBits = 384;
+    stats.Precision.InterpolationBits = 128;
+    reference.WorkingBits = 87'232;
     const auto addLevel = [&](uint64_t start, uint64_t length, uint64_t prefix, uint64_t applications) {
         auto &level = stats.PolynomialLevels.emplace_back();
         level.Start = start;
@@ -5296,10 +5316,21 @@ TEST(RenderDetails_AdaptiveBreakdown)
     first.Training = {52858, 0, 52858, 182, 0};
     const auto summary = Fractal::FormatRenderDetails(*view, false, false);
     ASSERT_TRUE(summary.Reference.contains("Reference source = Cached"));
+    ASSERT_TRUE(summary.Reference.contains("Starting engine = GPU NTT - Adaptive"));
+    ASSERT_TRUE(summary.Reference.contains("Guard bits = Auto (384 extra bits at fixed coordinates)"));
+    ASSERT_TRUE(summary.Reference.contains("Full arithmetic width = 87232 bits"));
+    ASSERT_TRUE(summary.Reference.contains("Projection error bound = 1 ULP per component"));
+    ASSERT_FALSE(summary.Reference.contains("PerturbationAlg"));
+    ASSERT_FALSE(summary.Reference.contains("samples"));
+    ASSERT_FALSE(summary.Reference.contains("Intermediate reuse:"));
+    ASSERT_TRUE(summary.Reference.find("Work summary:") <
+                summary.Reference.find("Reference precision:"));
+    ASSERT_TRUE(summary.Reference.find("Engine work:") < summary.Reference.find("Polynomial blocks:"));
     ASSERT_TRUE(summary.Reference.contains("Reference steps (excluding Z0) = 5585889"));
     ASSERT_TRUE(summary.Reference.contains("Ordinary recurrence steps = 3236734 (57.94%)"));
     ASSERT_TRUE(summary.Reference.contains("Return-map skips = 2349155 (42.06%)"));
-    ASSERT_TRUE(summary.Reference.contains("Training history (CPU updates / GPU samples) = 52833 / 0"));
+    ASSERT_TRUE(
+        summary.Reference.contains("Training history (CPU updates / GPU orbit points) = 52833 / 0"));
     ASSERT_TRUE(
         summary.Reference.contains("CPU updates including training history and recovery = 3289647"));
     ASSERT_TRUE(summary.Reference.contains("Level 5 starting at Z452276"));
@@ -5323,9 +5354,86 @@ TEST(RenderDetails_AdaptiveBreakdown)
     // any saved work or a one-ULP guarantee for the ordinary result.
     stats.FailureIndex = 101;
     const auto failed = Fractal::FormatRenderDetails(*view, false, false);
-    ASSERT_TRUE(failed.Reference.contains("Discarded samples = 100"));
+    ASSERT_TRUE(failed.Reference.contains("Discarded orbit points (excluding Z0) = 100"));
     ASSERT_FALSE(failed.Body.contains("Return-map skips"));
     ASSERT_FALSE(failed.Clipboard.contains("1 ULP"));
+}
+
+TEST(ReferenceOrbitView_PinNavigationWarnings)
+{
+    MPIRPrecision restore(HighPrecision::defaultPrecisionInBits());
+    Fractal fractal(64, 64, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
+    auto &pool = *fractal.GetRenderPool();
+    pool.Drain();
+    const MenuState menu{fractal};
+    constexpr auto pin = static_cast<uint32_t>(FractalCommand::PinReferenceOrbit);
+    ASSERT_FALSE(menu.CommandEnabled(pin));
+    ASSERT_FALSE(menu.IsChecked(pin));
+    fractal.SetIterType(IterTypeEnum::Bits64);
+    fractal.SetNumIterations<uint64_t>(128);
+    ASSERT_TRUE(fractal.SetRenderAlgorithm(
+        GetRenderAlgorithmTupleEntry(RenderAlgorithmEnum::Cpu64PerturbedBLA)));
+    const PointZoomBBConverter wide(HighPrecision{0},
+                                    HighPrecision{0},
+                                    HighPrecision{1e10},
+                                    PointZoomBBConverter::TestMode::Disabled);
+    // RecalculateForDetails is the normal queue path and returns the same
+    // immutable facts as a displayed frame. Recoloring must keep its warnings.
+    uint64_t sequence = 0;
+    const auto render = [&](const PointZoomBBConverter &view, bool warned) {
+        const auto result = pool.RecalculateForDetails("pin navigation",
+                                                       [&](Fractal &f) {
+                                                           f.RecenterViewCalc(view);
+                                                           f.ForceRecalc();
+                                                       })
+                                .get();
+        ASSERT_TRUE(result && result->Facts.Reference);
+        RenderFrame frame{};
+        ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, sequence++, frame));
+        ASSERT_EQ(!frame.Overlay.PinWarningLines.empty(), warned);
+        RenderOverlayTestAccess::Present(pool, frame);
+        return *result->Facts.Reference;
+    };
+    const auto original = render(wide, false);
+    ASSERT_TRUE(original.InternalPeriodMaybeZero && !original.Pinned);
+    ASSERT_TRUE(menu.CommandEnabled(pin));
+    const auto toggle = [&] {
+        fractal.EnqueueMutation("pin test orbit", [](Fractal &f) { f.ToggleReferenceOrbitPin(); })
+            .Wait();
+    };
+    toggle();
+    ASSERT_TRUE(menu.IsChecked(pin));
+    const auto same = render(wide, false);
+    ASSERT_TRUE(same.Pinned && same.PinWarnings.empty());
+    const auto deep = wide.ZoomedAtCenter(-0.3);
+    const auto zoom = render(deep, true);
+    ASSERT_EQ(zoom.Generation, original.Generation);
+    ASSERT_TRUE(zoom.Cached && zoom.Pinned);
+    const auto zoomReport = pool.DescribeDisplayed();
+    ASSERT_TRUE(zoomReport.Reference.contains("View smaller than periodic stop radius"));
+    ASSERT_FALSE(zoomReport.Reference.contains("Reference center outside view"));
+    const auto shifted = deep.Panned(HighPrecision{2}, HighPrecision{0});
+    const auto pan = render(shifted, true);
+    ASSERT_EQ(pan.Generation, original.Generation);
+    const auto report = pool.DescribeDisplayed();
+    ASSERT_TRUE(report.Reference.contains("Forced reuse may hide detail"));
+    ASSERT_TRUE(report.Reference.contains("View smaller than periodic stop radius"));
+    ASSERT_TRUE(report.Reference.contains("Reference center outside view"));
+    fractal.EnqueuePaletteRecolor("pin recolor", [](Fractal &) {}).Wait();
+    RenderFrame recolor{};
+    ASSERT_TRUE(RenderOverlayTestAccess::PopFrame(pool, sequence++, recolor));
+    ASSERT_FALSE(recolor.Overlay.PinWarningLines.empty());
+    toggle();
+    ASSERT_FALSE(menu.IsChecked(pin));
+    const auto fresh = render(deep, false);
+    ASSERT_TRUE(!fresh.Pinned && fresh.Generation != original.Generation);
+    toggle();
+    fractal
+        .EnqueueMutation(
+            "clear pinned orbit",
+            [](Fractal &f) { f.ClearPerturbationResults(RefOrbitCalc::PerturbationResultType::All); })
+        .Wait();
+    ASSERT_FALSE(menu.IsChecked(pin));
 }
 
 TEST(RenderDetails_PresentedAndCurrent)
@@ -5522,7 +5630,9 @@ TEST(RenderDetails_RetainedBufferLifetime)
     ASSERT_TRUE(switched);
     std::string body, clipboard;
     fractal.GetRenderDetails(body, clipboard, false);
-    ASSERT_TRUE(body.contains("Reference orbit = ST + Periodicity"));
+    // A matching manual selection and producer are shown once.
+    ASSERT_TRUE(body.contains("Reference selection = ST + Periodicity"));
+    ASSERT_TRUE(body.contains("Reference source = Generated"));
     ASSERT_TRUE(body.contains("Iteration limit = 128") && body.contains("Iteration counter = 32 bits"));
     fractal.EnqueuePaletteRecolor("direct recolor", [](Fractal &) {}).Wait();
     RenderFrame recolor{};

@@ -25,6 +25,28 @@ struct FeatureFinderDerivativeBounds {
             ReturnMapErrorBound::Add(ReturnMapErrorBound::ScaleByPowerOfTwo(D, scale),
                                      ReturnMapErrorBound::ScaleByPowerOfTwo(Q, 2 * scale - 1)));
     }
+    // Truncation modulo h and h^2 commutes with every jet operation
+    // (including division by a jet with invertible constant). Consequently
+    // the same disk majorant applies independently to each prefix. A noisy
+    // HDR curvature must never consume the parameter value's error budget.
+    // The three returned entries are all in value units, for r = 2^scale.
+    FeatureFinderDerivativeBounds
+    PrefixWeights(int64_t scale) const
+    {
+        return {Z,
+                ReturnMapErrorBound::Add(Z, ReturnMapErrorBound::ScaleByPowerOfTwo(D, scale)),
+                Weight(scale)};
+    }
+
+    void
+    ChargePrefixes(const FeatureFinderDerivativeBounds &mass, int64_t scale)
+    {
+        Z = ReturnMapErrorBound::Add(Z, mass.Z);
+        D = ReturnMapErrorBound::Add(D, ReturnMapErrorBound::ScaleByPowerOfTwo(mass.D, -scale));
+        // Q is the true second derivative, so undo r^2/2, not just r^2.
+        Q = ReturnMapErrorBound::Add(Q, ReturnMapErrorBound::ScaleByPowerOfTwo(mass.Q, 1 - 2 * scale));
+    }
+
     void
     ChargeDerivatives(ReturnMapErrorBound bound, int64_t scale)
     {

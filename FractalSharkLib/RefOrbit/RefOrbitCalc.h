@@ -54,10 +54,8 @@ class RefOrbitStorageTraceAccess;
 
 // An exhausted adaptive attempt has already discarded its private output.
 // The render queue can reject this one operation and keep its last final frame.
-struct AdaptiveRestartRequired final : FractalSharkSeriousException {
-    explicit AdaptiveRestartRequired(const std::string &message) : FractalSharkSeriousException(message)
-    {
-    }
+struct AdaptiveRestartRequired final : RefOrbitRenderError {
+    explicit AdaptiveRestartRequired(const std::string &message) : RefOrbitRenderError(message) {}
 };
 
 class RefOrbitCalc {
@@ -208,23 +206,38 @@ public:
 
     bool RequiresReuse() const;
 
-    // A sink borrows a single calculation's callbacks. Its owner serializes
-    // use of the calculator, and the scope must end before the callbacks die.
-    class ProgressScope {
+    // The render queue serializes these borrowed settings with the view.
+    // A pin applies to interactive pixel renders only. Feature search, export
+    // and ordinary cache queries must never inherit a forced reuse decision.
+    class RenderScope {
     public:
-        ProgressScope(RefOrbitCalc &calculator, const FractalShark::RefOrbitProgressSink *sink)
-            : m_Calculator(calculator), m_Previous(calculator.m_ProgressSink)
+        RenderScope(RefOrbitCalc &calculator, const RefOrbitProgressSink *sink, bool interactive)
+            : m_Calculator(calculator), m_Previous(calculator.m_ProgressSink),
+              m_PreviousPin(calculator.m_RenderPin)
         {
-            m_Calculator.m_ProgressSink = sink;
+            calculator.m_ProgressSink = sink;
+            calculator.m_RenderPin = interactive ? calculator.m_PinnedSource.load() : 0;
         }
-        ~ProgressScope() { m_Calculator.m_ProgressSink = m_Previous; }
-        ProgressScope(const ProgressScope &) = delete;
-        ProgressScope &operator=(const ProgressScope &) = delete;
+        ~RenderScope()
+        {
+            m_Calculator.m_RenderPin = m_PreviousPin;
+            m_Calculator.m_ProgressSink = m_Previous;
+        }
+        RenderScope(const RenderScope &) = delete;
+        RenderScope &operator=(const RenderScope &) = delete;
 
     private:
         RefOrbitCalc &m_Calculator;
-        const FractalShark::RefOrbitProgressSink *m_Previous;
+        const RefOrbitProgressSink *m_Previous;
+        size_t m_PreviousPin;
     };
+
+    void PinReferenceOrbit(size_t generation);
+    bool
+    ReferenceOrbitPinned() const noexcept
+    {
+        return m_PinnedSource.load() != 0;
+    }
 
     void SetPerturbationAlg(PerturbationAlg alg);
     void
@@ -236,6 +249,12 @@ public:
     FailOnAdaptiveRestart() const noexcept
     {
         return m_FailOnAdaptiveRestart.load();
+    }
+    void SetAdaptiveGuard(RefOrbitGuard guard);
+    RefOrbitGuard
+    GetAdaptiveGuard() const noexcept
+    {
+        return m_AdaptiveGuard.load();
     }
     void SetReferencePrecisionOverride(uint64_t bits);
     uint64_t GetReferencePrecisionOverride() const;
@@ -556,6 +575,10 @@ private:
     // A new materialization (LA or 2x32) can still use a cached source orbit.
     mutable size_t m_GenerationBeforeLookup{};
     size_t m_PreferredImport{};
+    // Store identity, never a pointer into an evictable orbit. A 2x32
+    // conversion and its double source are the same pinned trajectory.
+    std::atomic<size_t> m_PinnedSource{};
+    size_t m_RenderPin{};
 
     size_t m_NumCpuCores;
     bool m_HyperthreadingEnabled;
@@ -573,6 +596,7 @@ private:
     RefOrbitUpload m_LastUpload{};
     // Written under the cache lock on the render queue, also read by the GUI dialog.
     std::atomic<uint64_t> m_ReferencePrecisionOverride{};
+    std::atomic<RefOrbitGuard> m_AdaptiveGuard{};
 
     // Helper to strip const and reference qualifiers
     template <typename T> struct StripQualifiers {

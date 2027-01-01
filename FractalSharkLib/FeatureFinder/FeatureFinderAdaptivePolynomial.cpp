@@ -12,12 +12,14 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <functional>
 #include <limits>
 #include <vector>
 
 namespace FractalShark {
 namespace {
 
+constexpr uint32_t MaxFitLanes = 16;
 constexpr uint32_t FitDigitBits = HpShark::FeatureFinderFitDigit::Bits;
 static_assert(FeatureFinderDerivativePolynomial::MaxDegree == HpShark::FeatureFinderFitDigit::MaxDegree);
 
@@ -184,9 +186,12 @@ FeatureFinderFitWorkspace::Clear()
     // solve owns these temporary mappings, so a new trajectory can
     // overwrite them without creating a new set of temporary files.
     History.Clear();
+    Window.Clear();
     HistoryBits = 0;
     AnchorIndices.Clear();
     Anchors.Clear();
+    CutIndices.Clear();
+    Cuts.Clear();
     Grids.Clear();
     Digits.Clear();
 }
@@ -207,7 +212,8 @@ FeatureFinderFitWorkspace::Record(uint64_t index, const FeatureFinderComplexDisk
 size_t
 FeatureFinderFitWorkspace::Bytes() const
 {
-    return History.Bytes() + AnchorIndices.Bytes() + Anchors.Bytes() + Grids.Size() + Digits.Size() +
+    return History.Bytes() + Window.Bytes() + AnchorIndices.Bytes() + Anchors.Bytes() +
+           CutIndices.Bytes() + Cuts.Bytes() + Grids.Size() + Digits.Size() +
            (Coefficients ? Coefficients->Bytes() : 0);
 }
 
@@ -459,39 +465,89 @@ public:
         return true;
     }
 
+    // First anchor strictly after an absolute (one-based) orbit index.
+    static size_t
+    AfterRow(const ReturnMapScratchRows<uint64_t> &indices, uint64_t step)
+    {
+        size_t lo = 0, hi = indices.Size();
+        while (lo < hi) {
+            const auto mid = lo + (hi - lo) / 2;
+            if (indices.Get(mid) <= step)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return lo;
+    }
+
+    // Normal observations split a launch into more jobs than workers.
+    // Jumps can leave several gaps shorter than a launch but long enough
+    // to serialize most of each window. Compare each gap to a worker's
+    // share instead. With two whole shares the dense pass can at least
+    // halve that chain. Sparse preparation itself needs independent gaps
+    // to run concurrently, so never pay for a single isolated chain.
+    // Both passes execute the same recurrence and store the full disk.
+    static void
+    PlanWindowCuts(FeatureFinderFitWorkspace &workspace, uint64_t start, uint64_t length, uint32_t cap)
+    {
+        const auto &anchors = workspace.AnchorIndices;
+        const auto first = AfterRow(anchors, start), last = AfterRow(anchors, length);
+        const auto end = [&](size_t i) { return i == last ? length : anchors.Get(i) - 1; };
+        const auto begin = [&](size_t i) { return i == first ? start : anchors.Get(i - 1); };
+        const auto stride = cap / MaxFitLanes;
+        const auto minimumGap = 2 * stride;
+        size_t gaps = 0;
+        for (auto i = first; i <= last && gaps < 2; ++i)
+            gaps += end(i) - begin(i) >= minimumGap;
+        if (gaps < 2)
+            return;
+        for (auto i = first; i <= last; ++i) {
+            auto index = begin(i);
+            if (i != first)
+                workspace.CutIndices.Append(index);
+            if (end(i) - index >= minimumGap) {
+                while (end(i) - index >= stride) {
+                    index += stride;
+                    workspace.CutIndices.Append(index);
+                }
+            }
+        }
+    }
+
     // Split a new suffix at already observed orbit states. These states
     // approximate the exact orbit at this parameter. They need not be
     // bitwise continuations of the lower-precision replay. Each interval
     // starts with its own coordinate radius including the copy error.
+    // Both passes use identical arithmetic. The sparse pass visits just
+    // enough rows to publish the selected cuts. The dense pass fills the
+    // current window, loading any such cuts without a second rounding.
+    template <bool prepareCuts>
     bool
     ReconstructSuffix(FeatureFinderFitWorkspace &workspace,
+                      ReturnMapHistory &history,
+                      uint64_t offset,
                       uint64_t length,
                       Platform::TaskWorkers &workers,
-                      FeatureFinderAdaptiveStats &stats)
+                      FeatureFinderAdaptiveStats &stats,
+                      const std::function<void()> &submit)
     {
-        auto &history = workspace.History;
-        const auto start = history.Size();
-        const auto boundary = [&](uint64_t step) {
-            size_t lo = 0, hi = workspace.AnchorIndices.Size();
-            while (lo < hi) {
-                const auto mid = lo + (hi - lo) / 2;
-                if (workspace.AnchorIndices.Get(mid) <= step)
-                    lo = mid + 1;
-                else
-                    hi = mid;
-            }
-            return lo;
-        };
-        const auto first = boundary(start), last = boundary(length);
-        const auto count = length - start;
-        history.ReserveBatch(count, TrainingBits);
+        const auto started = std::chrono::steady_clock::now();
+        const auto start = offset + history.Size();
+        const bool fromCuts = !prepareCuts && workspace.Cuts.Size();
+        const auto &indices = fromCuts ? workspace.CutIndices : workspace.AnchorIndices;
+        const auto first = AfterRow(indices, start), last = AfterRow(indices, length);
+        auto &output = prepareCuts ? workspace.Cuts : history;
+        output.ReserveBatch(prepareCuts ? workspace.CutIndices.Size() : length - start, TrainingBits);
         std::atomic<size_t> cursor{};
         std::atomic<uint64_t> products{}, anchors{};
         std::atomic<bool> invalid{};
         // Job zero extends the previous tape. Job i+1 owns the row at
         // anchor first+i and stops immediately before the next anchor.
-        // Jobs only read preexisting tape rows or immutable anchors.
-        Distribute(workers, last - first + 1, stats, [&] {
+        // No worker can read a row still being written by another.
+        const auto jobs = last - first + 1;
+        std::atomic<size_t> finished{};
+        std::chrono::steady_clock::duration elapsed{};
+        Distribute(workers, jobs, stats, submit, [&] {
             FeatureFinderDerivativeMath math(TrainingBits);
             FeatureFinderComplexDisk z(TrainingBits), next(TrainingBits), sample(Bits);
             // Squaring at an exact zero can repeatedly double the negative
@@ -501,20 +557,34 @@ public:
                 ReturnMapErrorBound::PowerOfTwo(-2 * int64_t(TrainingBits) - GMP_NUMB_BITS);
             for (;;) {
                 const auto job = cursor.fetch_add(1, std::memory_order_relaxed);
-                if (job > last - first || invalid.load(std::memory_order_relaxed))
+                if (job >= jobs || invalid.load(std::memory_order_relaxed))
                     return;
-                const auto end =
-                    job == last - first ? length : workspace.AnchorIndices.Get(first + job) - 1;
-                uint64_t index = start;
+                auto end = job == jobs - 1 ? length : indices.Get(first + job) - 1;
+                uint64_t index = job ? indices.Get(first + job - 1) : start;
+                size_t destination = index - offset - 1;
+                if constexpr (prepareCuts) {
+                    // Every observed anchor belongs to the cut index.
+                    // A short interval copies just that first disk.
+                    destination = AfterRow(workspace.CutIndices, index - 1);
+                    const auto limit = AfterRow(workspace.CutIndices, end);
+                    end = limit > destination ? workspace.CutIndices.Get(limit - 1) : index;
+                }
                 if (job) {
                     const auto id = first + job - 1;
-                    index = workspace.AnchorIndices.Get(id) - 1;
-                    sample.Error = workspace.Anchors.Load(id, sample.Center);
-                    z.Assign(sample);
-                    history.StoreReserved(index++, z.Center, z.Error);
-                    anchors.fetch_add(1, std::memory_order_relaxed);
-                } else
-                    z.Error = history.Load(start - 1, z.Center);
+                    if (fromCuts)
+                        z.Error = workspace.Cuts.Load(id, z.Center);
+                    else {
+                        sample.Error = workspace.Anchors.Load(id, sample.Center);
+                        z.Assign(sample);
+                    }
+                    output.StoreReserved(destination++, z.Center, z.Error);
+                    if constexpr (!prepareCuts)
+                        anchors.fetch_add(1, std::memory_order_relaxed);
+                } else {
+                    z.Error = history.Load(start - offset - 1, z.Center);
+                    if constexpr (!prepareCuts)
+                        ++destination;
+                }
                 const auto begin = index;
                 for (; index < end; ++index) {
                     if (StopFeatureFinderFit(index - begin) || !InsideReturnMapDisk(z.Upper())) {
@@ -525,11 +595,20 @@ public:
                     FeatureFinderDerivativeMath::Add(z, next, Parameter);
                     if (!z.Error.IsZero() && ReturnMapErrorBound::Less(z.Error, floor))
                         z.Error = floor;
-                    history.StoreReserved(index, z.Center, z.Error);
+                    if constexpr (prepareCuts) {
+                        if (index + 1 != workspace.CutIndices.Get(destination))
+                            continue;
+                    }
+                    output.StoreReserved(destination++, z.Center, z.Error);
                 }
                 products.fetch_add(index - begin, std::memory_order_relaxed);
+                // Only the last job writes elapsed. The owner reads it after
+                // joining all lanes, excluding a possible wait for the GPU.
+                if (finished.fetch_add(1, std::memory_order_relaxed) + 1 == jobs)
+                    elapsed = std::chrono::steady_clock::now() - started;
             }
         });
+        stats.ScalarNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
         stats.TrainingProducts += products.load();
         stats.ScalarRows += products.load();
         stats.FitAnchors += anchors.load();
@@ -537,6 +616,9 @@ public:
             // Some reserved rows may be unwritten. No later job can
             // observe either that partial tape or its previous coefficients.
             workspace.History.Clear();
+            workspace.Window.Clear();
+            workspace.Cuts.Clear();
+            workspace.CutIndices.Clear();
             workspace.HistoryBits = 0;
             workspace.Coefficients.reset();
             workspace.FittedLength = 0;
@@ -555,6 +637,7 @@ public:
                   Platform::TaskWorkers &workers,
                   FeatureFinderAdaptiveStats &stats)
     {
+        const auto started = std::chrono::steady_clock::now();
         Parameter.Assign(base);
         // Row zero is the actual rounded parameter used by every piece.
         // Check the disk as well as its grid. Even an equal center can
@@ -572,13 +655,14 @@ public:
             workspace.FittedLength = 0;
             workspace.HistoryBits = TrainingBits;
             workspace.History.Clear();
+            workspace.Window.Clear();
             workspace.History.Append(
                 Parameter.Center, Parameter.Error, ReturnMapMagnitude(Parameter.Center));
         }
         auto &history = workspace.History;
         stats.SharedScalarRows += std::min<uint64_t>(history.Size(), length) - 1;
         if (workspace.AnchorIndices.Size() && length > history.Size())
-            return ReconstructSuffix(workspace, length, workers, stats);
+            return ReconstructSuffix<false>(workspace, history, 0, length, workers, stats, {});
         Z.Error = history.Load(history.Size() - 1, Z.Center);
         while (history.Size() < length) {
             if (StopFeatureFinderFit(history.Size()) || !InsideReturnMapDisk(Z.Upper()))
@@ -589,7 +673,37 @@ public:
             ++stats.TrainingProducts;
             ++stats.ScalarRows;
         }
+        stats.ScalarNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                       std::chrono::steady_clock::now() - started)
+                                       .count();
         return true;
+    }
+
+    // Carry H_(start+1) across the batch boundary without rounding.
+    // For an extension of a previously short fit the endpoint is still
+    // in the cached prefix. No already released row is read by a worker.
+    void
+    BeginWindow(FeatureFinderFitWorkspace &workspace, uint64_t start)
+    {
+        auto &window = workspace.Window;
+        Z.Error = start && window.Size() ? window.Load(window.Size() - 1, Z.Center)
+                                         : workspace.History.Load(start, Z.Center);
+        window.Clear();
+        window.Append(Z.Center, Z.Error, ReturnMapMagnitude(Z.Center));
+    }
+
+    bool
+    PrepareWindow(FeatureFinderFitWorkspace &workspace,
+                  uint64_t start,
+                  uint32_t count,
+                  Platform::TaskWorkers &workers,
+                  FeatureFinderAdaptiveStats &stats,
+                  const std::function<void()> &submit)
+    {
+        BeginWindow(workspace, start);
+        auto &window = workspace.Window;
+        return ReconstructSuffix<false>(
+            workspace, window, start, start + count + 1, workers, stats, submit);
     }
 
     // Compose R(L(t,b), b) once, with total-degree truncation after
@@ -855,13 +969,16 @@ public:
     Distribute(Platform::TaskWorkers &workers,
                size_t jobs,
                FeatureFinderAdaptiveStats &stats,
+               const std::function<void()> &submit,
                Work &&work)
     {
-        constexpr uint32_t maxLanes = 16;
-        const auto lanes = std::min(
-            {static_cast<uint32_t>(jobs), maxLanes, std::max(1u, Platform::LogicalProcessorCount())});
+        const auto lanes = static_cast<uint32_t>(std::max<size_t>(
+            1, std::min<size_t>({jobs, MaxFitLanes, Platform::LogicalProcessorCount()})));
         stats.MaxFitThreads = std::max(stats.MaxFitThreads, lanes);
-        if (lanes <= 1) {
+        // With a CUDA batch in flight the owning thread keeps its CUDA
+        // context and all arithmetic lanes run on the existing worker team.
+        const auto borrowed = submit ? lanes : lanes - 1;
+        if (!borrowed) {
             work();
             return;
         }
@@ -869,8 +986,11 @@ public:
         // allocated by a worker are consumed and destroyed by the owner
         // after the join. Keep that ownership portable across threads and
         // avoid clearing a reference-orbit scratch arena on every dispatch.
-        Platform::TaskWorkers::Batch batch(workers, lanes - 1, [&](size_t) { work(); }, nullptr);
-        work();
+        Platform::TaskWorkers::Batch batch(workers, borrowed, [&](size_t) { work(); }, nullptr);
+        if (submit)
+            submit();
+        else
+            work();
         batch.Wait();
     }
 
@@ -914,7 +1034,7 @@ public:
             groups.push_back({begin, i, 0, false});
         }
         std::atomic<size_t> cursor{};
-        Distribute(workers, groups.size(), stats, [&] {
+        Distribute(workers, groups.size(), stats, {}, [&] {
             // The lane borrows the first triangle of its disjoint group.
             // Keep its Horner scratch between groups and return the composed
             // disks by swapping ownership, with no MPIR copies or rounding.
@@ -962,6 +1082,8 @@ public:
     bool
     FitBatch(FeatureFinderFitWorkspace &workspace,
              uint64_t start,
+             bool stream,
+             uint32_t nextCount,
              size_t degree,
              std::vector<Piece> &parts,
              bool device,
@@ -979,7 +1101,7 @@ public:
         // and every live digit is packed before the next upload.
         workspace.Grids.Clear();
         workspace.Digits.Clear();
-        const auto &history = workspace.History;
+        const auto &history = stream ? workspace.Window : workspace.History;
         const size_t gridCount = rows * (degree + 1);
         // Each join consumes one root, so even a complete tree needs
         // at most n-1 extra sets of Horner stages.
@@ -1023,7 +1145,7 @@ public:
                 for (size_t j = first; j < first + piece.Rows.Count; ++j) {
                     if (StopFeatureFinderFit(j - first))
                         return;
-                    base.Error = history.Load(start + j, base.Center);
+                    base.Error = history.Load(stream ? j : start + j, base.Center);
                     if (device) {
                         if (!PlanRow(base,
                                      degree,
@@ -1038,7 +1160,7 @@ public:
                 piece.Ready = true;
             }
         };
-        Distribute(workers, parts.size(), stats, train);
+        Distribute(workers, parts.size(), stats, {}, train);
         bool ready = true;
         for (const auto &piece : parts) {
             ready &= piece.Ready;
@@ -1061,16 +1183,26 @@ public:
         if (!PlanReduction(start, degree, parts, prefixes, grids, plan, workspace.Domain, forceCuda))
             plan = {};
         const size_t allGrids = gridCount + plan.Joins.size() * degree * (degree + 1);
-        const bool merged = HpShark::FitFeatureFinderPolynomials(stride,
-                                                                 int(degree),
-                                                                 EntranceOnly,
-                                                                 start == 0,
-                                                                 intervals,
-                                                                 {grids, allGrids},
-                                                                 {digits, digitCount},
-                                                                 plan.Joins,
-                                                                 plan.Rounds,
-                                                                 output);
+        bool merged{};
+        const auto submit = [&] {
+            merged = HpShark::FitFeatureFinderPolynomials(stride,
+                                                          int(degree),
+                                                          EntranceOnly,
+                                                          start == 0,
+                                                          intervals,
+                                                          {grids, allGrids},
+                                                          {digits, digitCount},
+                                                          plan.Joins,
+                                                          plan.Rounds,
+                                                          output);
+        };
+        // Training workers have joined. CUDA reads only the packed digit
+        // and grid buffers, so the CPU can recycle the MPIR window now.
+        // Both operations finish before any composition or repacking.
+        if (!nextCount)
+            submit();
+        else if (!PrepareWindow(workspace, start + rows, nextCount, workers, stats, submit))
+            return false;
         stats.DeviceFitPieces += parts.size();
         stats.DeviceFitRows += rows;
         stats.TrainingSteps += rows;
@@ -1111,12 +1243,6 @@ public:
                 FeatureFinderFitWorkspace &workspace,
                 FeatureFinderAdaptiveStats &stats)
     {
-        const auto scalarStart = std::chrono::steady_clock::now();
-        if (!PrepareScalar(base, length, workspace, workers, stats))
-            return false;
-        stats.ScalarNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                       std::chrono::steady_clock::now() - scalarStart)
-                                       .count();
         const bool forceCuda = workspace.Policy == FeatureFinderFitWorkspace::Execution::CudaPieces;
         const bool device = workspace.UseDevice(length, degree, TrainingBits, EntranceOnly);
         if (forceCuda && !device)
@@ -1135,6 +1261,15 @@ public:
             basePieceRows * (EntranceOnly || forceCuda || degree <= 5 ? 1u : uint32_t(degree - 4));
         const uint32_t budget = device ? maxPieces : hostPieces;
         const uint32_t cap = device && TrainingBits >= 4096 ? maxBatchRows / 4 : maxBatchRows;
+        // Only wide entrance fits exceed the mixed grid. They cannot
+        // translate to another parameter. Bound their resident tape by
+        // a single launch, retaining the endpoint for exact extensions.
+        const bool stream =
+            device && TrainingBits > HpShark::FeatureFinderFitDigit::MaxBits && length - 1 > cap;
+        workspace.Cuts.Clear();
+        workspace.CutIndices.Clear();
+        if (!PrepareScalar(base, stream ? 1 : length, workspace, workers, stats))
+            return false;
         // Preparing the tape first also verifies the parameter, its
         // radius and grid. Composition starts with the saved critical
         // polynomial. Every new piece is then a *noncritical* suffix,
@@ -1153,6 +1288,25 @@ public:
                     Coefficient(k, i).Assign(saved.Coefficient(k, i));
         }
         const auto sharedRows = first;
+        if (stream) {
+            // Retire the old checkpoint before recycling its endpoint.
+            // Publish a replacement only when the last join succeeds.
+            workspace.Coefficients.reset();
+            workspace.FittedLength = 0;
+            stats.SharedScalarRows += first;
+            PlanWindowCuts(workspace, first + 1, length, cap);
+            if (workspace.CutIndices.Size()) {
+                // Seed both passes at the exact right edge of the published
+                // prefix. Without an extension it is the parameter H_1.
+                BeginWindow(workspace, first);
+                auto &window = workspace.Window;
+                if (!ReconstructSuffix<true>(workspace, window, first, length, workers, stats, {}))
+                    return false;
+            }
+            const auto count = static_cast<uint32_t>(std::min<uint64_t>(cap, length - 1 - first));
+            if (!PrepareWindow(workspace, first, count, workers, stats, {}))
+                return false;
+        }
         for (; first < length - 1;) {
             const auto count = static_cast<uint32_t>(std::min<uint64_t>(cap, length - 1 - first));
             const auto chunk = std::max(minPieceRows, (count + budget - 1) / budget);
@@ -1168,7 +1322,19 @@ public:
                 part.Rows = {pos, end - pos};
                 pos = end;
             }
-            if (!FitBatch(workspace, first, degree, parts, device, forceCuda, prefixes, workers, stats))
+            const auto nextCount =
+                stream ? static_cast<uint32_t>(std::min<uint64_t>(cap, length - 1 - first - count)) : 0u;
+            if (!FitBatch(workspace,
+                          first,
+                          stream,
+                          nextCount,
+                          degree,
+                          parts,
+                          device,
+                          forceCuda,
+                          prefixes,
+                          workers,
+                          stats))
                 return false;
             const auto joinStart = std::chrono::steady_clock::now();
             if (!ReducePieces(first, degree, parts, prefixes, workers, stats))
@@ -1193,6 +1359,8 @@ public:
         // cancelled or rejected fit cannot supply a partial checkpoint.
         stats.SharedCoefficientRows += sharedRows;
         workspace.Coefficients = Snapshot(degree);
+        if (!stream)
+            workspace.Window.Clear();
         workspace.FittedLength = length;
         stats.MaxDegree = std::max(stats.MaxDegree, static_cast<uint32_t>(degree));
         Degree = degree;

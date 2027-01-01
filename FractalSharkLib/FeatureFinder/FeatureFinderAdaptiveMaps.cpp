@@ -57,6 +57,10 @@ public:
         // all divisors have passed. A collision leaves the table usable.
         Coefficient.Assign(value);
         for (size_t i = 0; i < Count; ++i) {
+            // Each quotient can involve millions of bits. Cancellation
+            // before the commit below leaves the previous diagonal valid.
+            if (AbortMonitor::GetStopCalculatingGlobal())
+                return false;
             FeatureFinderDerivativeMath::Difference(Numerator, Coefficient, *Terms[i]);
             FeatureFinderDerivativeMath::Difference(Difference, node, *Nodes[i]);
             ++stats.TableDivisions;
@@ -87,23 +91,37 @@ public:
                                                  ReturnMapErrorBound::PowerOfTwo(domain)))
             return false;
         Value.Zero();
+        FeatureFinderDerivativeBounds remainder{mass, mass, mass};
         // Centered analytic remainder M * product ||t-x_i||/(R-||x_i||).
         // The half-domain check supplies a safe power-of-two lower bound.
         for (size_t n = Count; n > 0; --n) {
+            // Poll inside the wide diagonal as well as during insertion.
+            // A cancelled partial result never reaches the destination.
+            if (AbortMonitor::GetStopCalculatingGlobal())
+                return false;
             const size_t i = n - 1;
             if (!ReturnMapErrorBound::Less(Nodes[i]->Upper().Weight(scale),
                                            ReturnMapErrorBound::PowerOfTwo(domain - 1)))
                 return false;
             FeatureFinderDerivativeMath::Difference(Difference, input, *Nodes[i]);
-            mass = ReturnMapErrorBound::Multiply(
-                mass,
-                ReturnMapErrorBound::ScaleByPowerOfTwo(Difference.Upper().Weight(scale), 1 - domain));
+            // The full domain check is common. Bound the value, slope and
+            // curvature remainder in their respective quotient algebras.
+            const auto distance = Difference.Upper().PrefixWeights(scale);
+            const auto advance = [domain](ReturnMapErrorBound previous, ReturnMapErrorBound delta) {
+                return ReturnMapErrorBound::Multiply(
+                    previous, ReturnMapErrorBound::ScaleByPowerOfTwo(delta, 1 - domain));
+            };
+            remainder = {advance(remainder.Z, distance.Z),
+                         advance(remainder.D, distance.D),
+                         advance(remainder.Q, distance.Q)};
             Math.Multiply(ProductJet, Value, Difference);
             FeatureFinderDerivativeMath::Add(Value, ProductJet, *Terms[i]);
             ++stats.TableTerms;
         }
         out.Assign(Value);
-        out.Charge(mass, scale);
+        auto errors = out.Errors();
+        errors.ChargePrefixes(remainder, scale);
+        out.SetErrors(errors);
         return out.Errors().Finite();
     }
 
@@ -175,11 +193,10 @@ public:
     }
 
     ReturnMapErrorBound
-    SlopeUpper(size_t id) const
+    LabelUpper(size_t id) const
     {
-        // Handles are one-based. The slope follows the value in each
-        // triple, so its zero-based row is exactly the handle.
-        return id == Critical ? ReturnMapErrorBound{} : m_History.Upper(id);
+        // Handles are one-based. The value is the first row in the triple.
+        return id == Critical ? ReturnMapErrorBound{} : m_History.Upper(id - 1);
     }
 
     void
@@ -336,9 +353,10 @@ struct FeatureFinderMapLevel {
         // Slot zero always denotes the exact critical point. The rest
         // of the observations belong exclusively to this parameter.
         Schedule[0] = {Length, FeatureFinderVisitArchive::Critical};
+        VisitLimit = FeatureFinderDerivativeTable::InitialNodes;
         Requested = 1;
         Due = Count = Prepared = 0;
-        MaxNodeSlope = {};
+        MaxLabel = {};
         Table.reset();
     }
 
@@ -354,15 +372,17 @@ struct FeatureFinderMapLevel {
     uint32_t Deferred{};
     size_t ActiveDegree{};
     size_t AttemptedDegree{}, AttemptedEntranceDegree{};
-    // Divided differences are valid only for the parameter, derivative
-    // scale and visits used to build them. The Taylor model survives a shift.
+    // The coefficients and their physical error radii belong to this
+    // parameter and these labels. Scale records how the ordinates were
+    // enclosed. A change of scale requires fresh domain and remainder
+    // checks. Only the Taylor model can survive a parameter shift.
     std::unique_ptr<FeatureFinderDerivativeTable> Table;
     int64_t Scale{};
     std::array<FeatureFinderTraversalPair, FeatureFinderDerivativeTable::MaxNodes> Visits{};
     size_t Count{}, Prepared{};
-    ReturnMapErrorBound MaxNodeSlope;
+    ReturnMapErrorBound MaxLabel;
     std::array<FeatureFinderPendingVisit, FeatureFinderDerivativeTable::MaxNodes> Schedule{};
-    size_t Requested{}, Due{};
+    size_t VisitLimit{}, Requested{}, Due{};
 };
 
 // Scalar MPIR products in a two-variable row. A complex square costs
@@ -624,11 +644,13 @@ public:
         auto &slot = Levels[FeatureFinderLevelIndex(index)];
         // A shallow first visit can occupy a bin without ever qualifying
         // for its own half-domain. Allow a deeper visit to claim that
-        // still-unused slot. A self-admissible visit immediately schedules
-        // a pair in Mark, so there is at most one such promotion per bin.
-        // No live table, in-flight pair or previous coefficient fit is lost.
-        if (slot && (slot->Requested != 1 || slot->Mass.IsZero() || slot->Polynomial || slot->Captured ||
-                     slot->AttemptedDegree || slot->AttemptedEntranceDegree || Pending.Size()))
+        // still-unused slot. Enclose records a variation bound for every
+        // self-admissible visit, even too late in the period to schedule
+        // another pair. Keep that level: otherwise every small entrance
+        // in the last eligible bin could trigger another full prefix scan.
+        if (slot &&
+            (slot->Variation || slot->Requested != 1 || slot->Mass.IsZero() || slot->Polynomial ||
+             slot->Captured || slot->AttemptedDegree || slot->AttemptedEntranceDegree || Pending.Size()))
             return;
         if (!ExpandPrefix() || Before.IsZero() || !Before.IsFinite())
             return;
@@ -650,11 +672,31 @@ public:
         // another length-sized scan on the very next iteration.
     }
 
+    bool
+    CanUseVisit(const FeatureFinderMapLevel &level, uint64_t index) const
+    {
+        // A new pair is complete at index + length. Its earliest use
+        // then ends at index + 2*length. Visits expire on the next pass,
+        // so forcing a GPU boundary after this cutoff buys nothing.
+        // Subtract before dividing to avoid overflow on very long periods.
+        return level.Length <= (Period - index) / 2;
+    }
+
     void
+    RequestVisit(FeatureFinderMapLevel &level, uint64_t index, size_t &squared)
+    {
+        // Try squared the entrance once. Share the immutable label across
+        // all lengths, even a length that just opened a larger visit tier.
+        if (squared == FeatureFinderVisitArchive::Missing)
+            squared = Archive.Append(Input);
+        level.Schedule[level.Requested++] = {index + level.Length, squared};
+    }
+
+    size_t
     Mark(uint64_t index, const FeatureFinderJet &state, bool small)
     {
         if (!index)
-            return;
+            return FeatureFinderVisitArchive::Missing;
         const auto square = small ? ReturnMapErrorBound::Square(state.Z.Upper()) : ReturnMapErrorBound{};
         size_t current = FeatureFinderVisitArchive::Missing;
         size_t squared = FeatureFinderVisitArchive::Missing;
@@ -675,29 +717,25 @@ public:
                 const auto visit = level.Schedule[level.Due++];
                 if (visit.End == index) {
                     level.Visits[level.Count++] = {visit.Input, save()};
-                    const auto slope = Archive.SlopeUpper(visit.Input);
-                    if (!slope.IsFinite() || ReturnMapErrorBound::Less(level.MaxNodeSlope, slope))
-                        level.MaxNodeSlope = slope;
+                    const auto upper = Archive.LabelUpper(visit.Input);
+                    if (!upper.IsFinite() || ReturnMapErrorBound::Less(level.MaxLabel, upper))
+                        level.MaxLabel = upper;
                 }
             }
             // Test the constant part first. No choice of derivative scale
             // can rescue a label already outside the half-domain. Even a
             // near return on every step stores at most 2*MaxNodes slots
             // per length instead of a wide triple at every small sample.
-            if (small && level.Requested < level.Schedule.size() && level.Length <= Period - index &&
+            if (small && level.Requested < level.VisitLimit && CanUseVisit(level, index) &&
                 ReturnMapErrorBound::Less(square, ReturnMapErrorBound::PowerOfTwo(level.Domain - 1))) {
-                // Try has already squared this entrance. Keep the disk once
-                // per scheduled input, across all lengths and jet scales.
-                // Output visits still store the unsquared state above.
-                if (squared == FeatureFinderVisitArchive::Missing)
-                    squared = Archive.Append(Input);
-                level.Schedule[level.Requested++] = {index + level.Length, squared};
+                RequestVisit(level, index, squared);
             }
             if (level.Due < level.Requested)
                 Boundary = std::min(Boundary, level.Schedule[level.Due].End);
         }
         if (small)
             Stats.PeakBytes = std::max<uint64_t>(Stats.PeakBytes, Bytes());
+        return squared;
     }
 
     bool
@@ -724,10 +762,17 @@ public:
         return true;
     }
 
-    bool
-    WorthInterpolating(const FeatureFinderMapLevel &level, int64_t scale, uint32_t goal)
+    struct TableProposal {
+        size_t Prefix{};  // Number of completed visits to examine, including excluded nodes.
+        bool NeedsMore{}; // Only a shortage of analytic gain invites more observations.
+    };
+
+    TableProposal
+    PlanInterpolation(const FeatureFinderMapLevel &level, int64_t scale, uint32_t goal)
     {
-        // A new weight normally invalidates the divided differences. Price
+        if (level.Count < 2)
+            return {0, true};
+        // A new weight can change the set of eligible labels. Price
         // their analytic remainder *before* the O(nodes^2) wide divisions.
         // Optimistically keep all helpful factors, ignoring those >= 1.
         // Collisions or rejected ordinates may make the actual table worse.
@@ -746,9 +791,9 @@ public:
             ReturnMapErrorBound::ScaleByPowerOfTwo(Larger(one, slope), planningMargin - int64_t(goal));
 
         // Reject an unpromising table without loading any wide nodes.
-        // Divisor witnesses a component of the input slope center at
-        // least 2^(gap+1). If every node slope is smaller than 2^gap,
-        // the weighted distance to every label is at least 2^(gap+scale).
+        // A slope gap alone says nothing about the value remainder.
+        // Use the value center instead. If a component reaches 2^(gap+1)
+        // and every label is below 2^gap, each distance is at least 2^gap.
         // Thus each clipped factor can buy at most 'saving' bits. Give
         // the estimate even the nodes that the disk test might exclude.
         // Divide the available exponent gap to avoid a count product.
@@ -756,15 +801,14 @@ public:
             const auto budget = level.Mass.BinaryExponent() - tolerance.BinaryExponent() - 1;
             if (budget >= 0) {
                 int64_t gap{};
-                if (FeatureFinderDerivativeMath::Divisor(Input.D, gap) &&
-                    ReturnMapErrorBound::Less(level.MaxNodeSlope,
-                                              ReturnMapErrorBound::PowerOfTwo(gap))) {
-                    const auto saving = std::max<int64_t>(0, level.Domain - 1 - gap - scale);
+                if (FeatureFinderDerivativeMath::Divisor(Input.Z, gap) &&
+                    ReturnMapErrorBound::Less(level.MaxLabel, ReturnMapErrorBound::PowerOfTwo(gap))) {
+                    const auto saving = std::max<int64_t>(0, level.Domain - 1 - gap);
                     if (saving <= budget / static_cast<int64_t>(level.Count))
-                        return false;
+                        return {0, true};
                 }
                 if (InsufficientValueGain(level, budget))
-                    return false;
+                    return {0, true};
             }
         }
 
@@ -777,6 +821,12 @@ public:
             ReturnMapErrorBound NodeSize, Distance, LabelError;
         };
         std::array<Forecast, FeatureFinderDerivativeTable::MaxNodes> nodes;
+        // Keep the small-table path intact. Once additional pairs exist,
+        // stop at the first prefix covering the unrelaxed estimate, never
+        // dropping coefficients already prepared at this derivative scale.
+        const auto target = ReturnMapErrorBound::ScaleByPowerOfTwo(tolerance, -planningMargin);
+        const size_t prepared = level.Scale == scale ? level.Prepared : 0;
+        size_t prefix = level.Count;
         size_t count = 0;
         for (size_t i = 0; i < level.Count; ++i) {
             Archive.Load(level.Visits[i].Input, Node);
@@ -786,18 +836,22 @@ public:
             // Use the same transfer as the real insertion below. Ignoring
             // the uncertain input makes a nearly singular interpolant look
             // cheap even when a single ordinate already spends the budget.
-            const auto labelError =
-                ReturnMapErrorBound::Multiply(level.Sensitivity, Node.Errors().Weight(scale));
+            const auto labelError = ReturnMapErrorBound::Multiply(level.Sensitivity, Node.Z.Error);
             Node.SetErrors({});
             FeatureFinderDerivativeMath::Difference(Temporary, Input, Node);
             nodes[count++] = {level.Visits[i].Output, Node.Z.Upper(), Temporary.Z.Upper(), labelError};
-            const auto factor = ReturnMapErrorBound::ScaleByPowerOfTwo(Temporary.Upper().Weight(scale),
-                                                                       1 - level.Domain);
+            const auto factor =
+                ReturnMapErrorBound::ScaleByPowerOfTwo(Temporary.Z.Upper(), 1 - level.Domain);
             if (ReturnMapErrorBound::Less(factor, one))
                 estimate = ReturnMapErrorBound::Multiply(estimate, factor);
+            if (i + 1 >= FeatureFinderDerivativeTable::InitialNodes && i + 1 >= prepared && count >= 2 &&
+                ReturnMapErrorBound::Less(estimate, target)) {
+                prefix = i + 1;
+                break;
+            }
         }
         if (count < 2 || !ReturnMapErrorBound::Less(estimate, tolerance))
-            return false;
+            return {0, true};
         for (size_t i = 0; i < count; ++i) {
             Archive.Load(nodes[i].Output, Result);
             auto propagated = ReturnMapErrorBound::Add(Result.Z.Error, nodes[i].LabelError);
@@ -816,20 +870,38 @@ public:
                     propagated, distance.BinaryExponent() - spacing.BinaryExponent() - 2);
             }
             if (!ReturnMapErrorBound::Less(propagated, tolerance))
-                return false;
+                return {};
         }
-        return true;
+        // A near miss inside the planning slack is still worth trying.
+        // If the real jump fails, do not mistake that slack for gain.
+        return {prefix, !ReturnMapErrorBound::Less(estimate, target)};
     }
 
     bool
-    Interpolate(FeatureFinderMapLevel &level, int64_t scale, uint32_t goal, FeatureFinderJet &out)
+    Interpolate(
+        FeatureFinderMapLevel &level, int64_t scale, size_t prefix, uint32_t goal, FeatureFinderJet &out)
     {
-        if (level.Count < 2)
-            return false;
-        if (!WorthInterpolating(level, scale, goal)) {
-            ++Stats.DeferredTables;
+        if (!prefix) {
+            if (level.Count >= 2)
+                ++Stats.DeferredTables;
             return false;
         }
+        const auto accepted = [&] {
+            return level.Table->Size() >= 2 &&
+                   level.Table->Evaluate(Input, scale, level.Domain, level.Mass, out, Stats) &&
+                   Adequate(out, goal);
+        };
+
+        // The original label transfer already converted weighted errors
+        // back to absolute Z, D and Q radii. At fixed c those coefficients
+        // still enclose the same divided differences. When the whole
+        // requested prefix was admitted, try a fresh fold before repeating
+        // its quadratic divisions. Evaluate rechecks every label and all
+        // three remainder products at the new scale. Rebuild on any miss,
+        // including old radii too loose for the current goal.
+        if (level.Table && level.Scale != scale && level.Prepared == prefix &&
+            level.Table->Size() == prefix && accepted())
+            return true;
         if (!level.Table || level.Scale != scale) {
             level.Table = std::make_unique<FeatureFinderDerivativeTable>(Bits);
             level.Scale = scale;
@@ -837,21 +909,29 @@ public:
         }
         // A node is an exact dyadic *label*. Move all input uncertainty
         // to its ordinate once, rather than perturbing every denominator.
-        while (level.Prepared < level.Count) {
+        while (level.Prepared < prefix) {
+            if (AbortMonitor::GetStopCalculatingGlobal())
+                return false;
             const auto pair = level.Visits[level.Prepared++];
             Archive.Load(pair.Input, Node);
             if (!ReturnMapErrorBound::Less(Node.Upper().Weight(scale),
                                            ReturnMapErrorBound::PowerOfTwo(level.Domain - 1)))
                 continue;
             Archive.Load(pair.Output, Result);
-            Result.Charge(ReturnMapErrorBound::Multiply(level.Sensitivity, Node.Errors().Weight(scale)),
-                          scale);
+            // The sensitivity was enclosed over the whole weighted disk.
+            // Apply it to each prefix of the label error before unweighting.
+            // In particular a 24-bit device curvature does not limit Z.
+            const auto error = Node.Errors().PrefixWeights(scale);
+            auto radii = Result.Errors();
+            radii.ChargePrefixes({ReturnMapErrorBound::Multiply(level.Sensitivity, error.Z),
+                                  ReturnMapErrorBound::Multiply(level.Sensitivity, error.D),
+                                  ReturnMapErrorBound::Multiply(level.Sensitivity, error.Q)},
+                                 scale);
+            Result.SetErrors(radii);
             Node.SetErrors({});
             level.Table->Append(Node, Result, Stats);
         }
-        if (level.Table->Size() < 2)
-            return false;
-        return level.Table->Evaluate(Input, scale, level.Domain, level.Mass, out, Stats);
+        return accepted();
     }
 
     bool
@@ -1065,11 +1145,12 @@ public:
     Polynomial(FeatureFinderMapLevel &level,
                int64_t scale,
                ReturnMapErrorBound ratio,
-               uint32_t goal,
+               FeatureFinderMapGoal demand,
                uint64_t remaining,
                FitPolicy policy,
                FeatureFinderJet &out)
     {
+        const auto goal = demand.Value;
         // A large incoming slope can dominate the original critical
         // derivative by thousands of bits. Discount a limb of that gain
         // for planning. Adequate() still tests the actual endpoint.
@@ -1092,13 +1173,14 @@ public:
         // old endpoint jet. Every omitted mixed monomial contributes
         // at least one factor of each normalized input. Its value is
         // identically zero because b=(0,1,0). Compare the contribution
-        // to D, in slope units, with a two-limb relative reserve. The
-        // curvature disk separately controls eligibility for Halley.
+        // to D against both the minimum two-limb reserve and the
+        // upcoming correction's relative slope demand. The curvature
+        // disk separately controls eligibility for Halley.
         const auto parameterRatio =
             ReturnMapErrorBound::ScaleByPowerOfTwo(OffsetBounds.Weight(scale), -level.Domain);
         const auto mixed = ReturnMapErrorBound::Multiply(leading, parameterRatio);
-        const auto derivativeBudget =
-            ReturnMapErrorBound::ScaleByPowerOfTwo(slope, scale - 2 * int64_t(GMP_NUMB_BITS));
+        const auto slopeBits = std::max<int64_t>(2 * GMP_NUMB_BITS, demand.Slope);
+        const auto derivativeBudget = ReturnMapErrorBound::ScaleByPowerOfTwo(slope, scale - slopeBits);
         // When CPU policy allows a full-width fit, favor a reusable parameter
         // model if the mixed terms are significant at the target scale.
         // Otherwise a second correction would retrain every such level.
@@ -1230,8 +1312,12 @@ public:
     }
 
     FeatureFinderMapJump
-    Try(uint64_t index, const FeatureFinderJet &state, uint32_t goal, FeatureFinderJet &out)
+    Try(uint64_t index,
+        const FeatureFinderJet &state,
+        FeatureFinderMapGoal demand,
+        FeatureFinderJet &out)
     {
+        const auto goal = demand.Value;
         const auto magnitude = state.Z.Upper();
         const bool small =
             !index || (index >= MinimumReturnMapBlock && !magnitude.IsZero() &&
@@ -1275,7 +1361,8 @@ public:
                     Larger(t.Weight(scale), OffsetBounds.Weight(scale)), -entry->Domain);
                 if (!ReturnMapErrorBound::Less(ratio, ReturnMapErrorBound::PowerOfTwo(-1)))
                     continue;
-                if (Polynomial(*entry, scale, ratio, goal, Period - index, FitPolicy::ReuseOnly, out) &&
+                if (Polynomial(
+                        *entry, scale, ratio, demand, Period - index, FitPolicy::ReuseOnly, out) &&
                     Adequate(out, goal)) {
                     Mark(index, state, true);
                     Extend(index, *entry, ratio, out);
@@ -1287,7 +1374,7 @@ public:
             }
         }
         Discover(index, state);
-        Mark(index, state, true);
+        auto squared = Mark(index, state, true);
         for (size_t n = Levels.size(); n > 0; --n) {
             auto &entry = Levels[n - 1];
             if (!entry || !entry->Mass.IsFinite() || entry->Mass.IsZero() ||
@@ -1303,11 +1390,17 @@ public:
             auto kind = FeatureFinderJumpKind::None;
             if (!index && ShiftPrefix(level, scale, ratio, out) && Adequate(out, goal))
                 kind = FeatureFinderJumpKind::Polynomial;
-            else if (Interpolate(level, scale, goal, out) && Adequate(out, goal))
-                kind = FeatureFinderJumpKind::Interpolation;
-            else if (Polynomial(
-                         level, scale, ratio, goal, Period - index, FitPolicy::AllowTraining, out) &&
-                     Adequate(out, goal))
+            TableProposal proposal;
+            if (kind == FeatureFinderJumpKind::None) {
+                proposal = PlanInterpolation(level, scale, goal);
+                if (Interpolate(level, scale, proposal.Prefix, goal, out))
+                    kind = FeatureFinderJumpKind::Interpolation;
+            }
+            if (AbortMonitor::GetStopCalculatingGlobal())
+                break;
+            if (kind == FeatureFinderJumpKind::None &&
+                Polynomial(level, scale, ratio, demand, Period - index, FitPolicy::AllowTraining, out) &&
+                Adequate(out, goal))
                 kind = FeatureFinderJumpKind::Polynomial;
             Stats.PeakBytes = std::max<uint64_t>(Stats.PeakBytes, Bytes());
             if (kind != FeatureFinderJumpKind::None) {
@@ -1318,6 +1411,25 @@ public:
             ++Stats.RejectedJumps;
             if (AbortMonitor::GetStopCalculatingGlobal())
                 break;
+            // A scheduled endpoint can split an ordinary GPU batch. Keep
+            // the original schedule until all requests have retired (also
+            // those crossed by other jumps), a useful entrance still lacks
+            // gain, and no polynomial paid for the jump. A noisy ordinate
+            // alone never justifies widening the table. The half-domain
+            // test above covers this new request.
+            if (index && proposal.NeedsMore && CanUseVisit(level, index) &&
+                level.Due == level.VisitLimit &&
+                level.VisitLimit < FeatureFinderDerivativeTable::MaxNodes) {
+                level.VisitLimit =
+                    std::min(2 * level.VisitLimit, FeatureFinderDerivativeTable::MaxNodes);
+                RequestVisit(level, index, squared);
+                Boundary = std::min(Boundary, index + level.Length);
+                Stats.PeakBytes = std::max<uint64_t>(Stats.PeakBytes, Bytes());
+                if (Platform::EnvironmentVariable("FS_NEWTON_STUDY"))
+                    Log::LogLine(__FILE__, __LINE__)
+                        << "Newton interpolation length=" << level.Length
+                        << ", completed=" << level.Count << ", visit limit=" << level.VisitLimit;
+            }
         }
         return {};
     }
@@ -1464,7 +1576,7 @@ FeatureFinderAdaptiveMaps::Boundary() const
 FeatureFinderMapJump
 FeatureFinderAdaptiveMaps::Try(uint64_t index,
                                const FeatureFinderJet &state,
-                               uint32_t goal,
+                               FeatureFinderMapGoal goal,
                                FeatureFinderJet &out)
 {
     RecordAnchor(index, state.Z);

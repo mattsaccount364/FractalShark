@@ -197,6 +197,8 @@ TEST(AdaptiveReturnMap_MovieAndBatchPolicy)
                          [](Fractal &current) {
                              current.View(5, false);
                              current.SetPerturbationAlg(RefOrbitBackend::AdaptiveCpuMT3);
+                             current.SetReferencePrecisionOverride(1024);
+                             current.SetAdaptiveGuard({RefOrbitGuardMode::Custom, 65});
                              current.SetFailOnAdaptiveRestart(false);
                          })
         .Wait();
@@ -206,6 +208,14 @@ TEST(AdaptiveReturnMap_MovieAndBatchPolicy)
     auto config = Cli::MovieConfig::Load(output.ConfigurationPath);
     const auto request = Cli::BuildMovieSettings(config, UINT64_MAX).Request;
     ASSERT_TRUE(request.AllowAdaptiveRestart);
+    ASSERT_EQ(request.ReferencePrecision, 1024u);
+    ASSERT_EQ(request.AdaptiveGuard.Bits, 65u);
+    ASSERT_TRUE(request.AdaptiveGuard.Mode == RefOrbitGuardMode::Custom);
+    config.Values["adaptive-guard-bits"] = "-1";
+    ASSERT_THROWS(Cli::BuildMovieSettings(config, UINT64_MAX), FractalSharkSeriousException);
+    config.Values["adaptive-guard-bits"] = "auto";
+    config.Values["reference-precision"] = "0";
+    ASSERT_EQ(Cli::BuildMovieSettings(config, UINT64_MAX).Request.ReferencePrecision, 0u);
     ASSERT_TRUE(request.Perturbation == RefOrbitBackend::AdaptiveCpuMT3);
     config.Values["allow-adaptive-restart"] = "ignore";
     ASSERT_THROWS(Cli::BuildMovieSettings(config, UINT64_MAX), FractalSharkSeriousException);
@@ -215,6 +225,7 @@ TEST(AdaptiveReturnMap_MovieAndBatchPolicy)
                         "[defaults]\nbuiltin-view=5\nout={name}.png\n"
                         "render-algorithm=Cpu64PerturbedBLAV2HDR\n"
                         "[image strict]\n[image allow]\nallow-adaptive-restart=true\n"
+                        "reference-precision=1024\nadaptive-guard-bits=off\n"
                         "perturbation-alg=AdaptiveCpuMT2\n[image ordinary]\n"
                         "perturbation-alg=Auto\nallow-adaptive-restart=false\n");
     Cli::BatchFile batch;
@@ -232,6 +243,9 @@ TEST(AdaptiveReturnMap_MovieAndBatchPolicy)
         RenderRequest image;
         ASSERT_EQ(Cli::BuildRenderRequest(args, image, error, 16, 16, UINT64_MAX), 0);
         ASSERT_EQ(image.AllowAdaptiveRestart, i == 1);
+        ASSERT_EQ(image.ReferencePrecision, i == 1 ? 1024u : 0u);
+        ASSERT_TRUE(image.AdaptiveGuard.Mode ==
+                    (i == 1 ? RefOrbitGuardMode::Off : RefOrbitGuardMode::Auto));
         ASSERT_TRUE(image.Perturbation == expected[i]);
     }
 }

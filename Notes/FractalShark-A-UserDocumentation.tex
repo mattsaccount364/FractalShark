@@ -128,8 +128,15 @@ live caption shows the backend, active limb count,
 and completed iterations against the requested limit. Small windows
 show only the progress bar. A period or escape can end the orbit early.
 
-The preview updates at most twice per second. A segmented ring surrounds the
-latest endpoint when it is visible and there is room. The amber segment
+The orbit graphic updates at most twice per second. A callout keeps
+its position for at least three seconds while that placement remains
+usable. If an update takes longer than a second, check the status strip.
+It shows the current activity and elapsed time since the last orbit
+update. GPU batches, fitting, interpolation and checkpoint recovery
+can all leave the counter unchanged. The display keeps the last
+confirmed count until the next points arrive.
+
+A segmented ring surrounds the latest endpoint when it is visible and there is room. The amber segment
 advances one position with each update. A teal segment means that an
 earlier update among the last eight ended at that same pixel. Older
 returns appear fainter. The ring stays still between updates. Saved
@@ -271,7 +278,9 @@ A red star identifies a separate calculation such as a high-resolution export.
         within \(2^{-P_c}\) of the result and excludes a second
         one there. Otherwise an independent full-width scan
         checks the numerical residuals. The larger search
-        region may contain several centers.
+        region may contain several centers. The target measures
+        absolute error in the complex parameter. It gives no bound
+        in ULPs relative to another solver's answer.
         Render Details reports the final check, CPU, Direct and NTT
         steps, accepted skips, shared fits, training and retries.
         A large skip count can still mean a costly search if many
@@ -282,16 +291,23 @@ A red star identifies a separate calculation such as a high-resolution export.
       A scan surveys the view, while a single-point search concentrates
       on the area near the cursor.
 
-  \item \emph{Built-In Views} (submenu): Loads a predefined view/location used
-  for demonstrations, debugging, or performance testing. There are 35 numbered
-  presets in addition to the standard view. View~35, \emph{Adaptive test},
+  \item \emph{Built-In Views} provides 36 numbered presets in
+  addition to the standard view. View~35, \emph{Adaptive test},
   is a period-452,276 near-center example (\cref{subsec:return-map-example}).
+  View~36 loads the refined center of period 30,283,355 at a zoom of
+  about \(5.0927\times10^{26099}\). Loading it starts a render
+  directly. It skips the search and numerical refinement that found
+  the center. The preset selects a 64-bit iteration counter, a limit
+  of 2,147,483,646 and antialiasing level 4. Allow several minutes
+  or longer for the reference alone. The CLI selects the same
+  location with \code{-{}-builtin-view 36}. See
+  \cref{subsec:measure-wide-hybrid} for the comparison with ordinary Auto.
     \begin{itemize}
       \item \emph{Help} (command): Pops up a message box that simply says this
       submenu contains built-in test views.
       \item \emph{Standard View} (command): Loads the default starting view: the
       classic Mandelbrot.
-      \item \emph{\#1 -- \#35} (commands): Loads a specific predefined
+      \item \emph{\#1 -- \#36} loads a specific predefined
       test view. Many entries encode expected precision limits, kernel behavior,
       or known failure cases in their label text.  Several views require intense
       computation and take a long time to render.  View \#27, for example, is a
@@ -593,8 +609,10 @@ A red star identifies a separate calculation such as a high-resolution export.
     parts of each multiplication across many more threads. A high
     iteration limit alone does not make the products wider.
     \begin{itemize}
-      \item \emph{Override Reference Orbit Precision} sets the requested
-      width in bits for newly generated references. The choice persists
+      \item \emph{Reference precision} controls the base width for new
+      references. Choose \emph{Auto} or enter bits under \emph{Custom}.
+      \emph{Use Current Precision} fills the editor with the current
+      base width before any Adaptive guard. Confirm to apply. The choice persists
       across changes of view during the session. Changing it invalidates
       cached references and approximation tables. Enter zero to restore
       automatic precision. Check the effective width in the rendering
@@ -606,8 +624,9 @@ A red star identifies a separate calculation such as a high-resolution export.
 
       \item \emph{Auto} selects a conventional reference-orbit
       algorithm using estimated precision bits. It selects ST below 640 bits,
-      MT3 from 640 through 4,095 bits, and MT3 with compressed reference reuse
-      from 4,096 through 8,191 bits. From 8,192 bits the CPU branch selects dynamic MT9
+      MT3 with periodicity from 640 through 8,191 bits.
+      Intermediate reuse is available by manual selection only.
+      From 8,192 bits the CPU branch selects dynamic MT9
       with at least nine logical processors, or MT3 otherwise. Supported GPU
       reference generation takes priority from 14,336 estimated bits with MT9
       available, or 12,288 bits otherwise. Both ranges end at 16,777,216 bits
@@ -669,6 +688,24 @@ A red star identifies a separate calculation such as a high-resolution export.
       The CLI name is \code{AdaptiveReturnMap}. The separate
       intermediate reuse modes do not participate.
 
+      \item Under \emph{Adaptive settings}, choose \emph{Guard bits}.
+      \emph{Auto} may add arithmetic bits to a long GPU reference
+      without changing the starting product or its allocation. An
+      explicit base width makes the automatic addition zero.
+      \emph{Off} always adds zero. \emph{Custom} can widen either
+      an automatic or a manual base on any Adaptive engine. The
+      editor's \emph{Fill from Auto} button shows the extra bits
+      the automatic rule would choose for the present settings.
+      Confirm to apply. Selecting \emph{Auto -- Adaptive} preserves
+      both precision controls.
+
+      The reference coordinate stays fixed. The starting engine
+      must support the widened arithmetic. A custom value can
+      increase the allocation. Check \emph{Reference precision}
+      in Render Details for the effective width, reason and number
+      of added bits. \Cref{par:hybrid-guard} explains the formula
+      and the separate error allowance.
+
       \item \emph{CPU ST -- Adaptive}, \emph{CPU MT2 -- Adaptive},
       \emph{CPU MT3 -- Adaptive}, \emph{GPU Direct -- Adaptive} and
       \emph{GPU NTT -- Adaptive} keep one recurrence engine while
@@ -678,11 +715,25 @@ A red star identifies a separate calculation such as a high-resolution export.
       CPU choices also keep fitting on the host. CPU ST uses one thread.
 
       A successful Adaptive attempt bounds each component's error
-      before storage to less than one unit in the last place at
-      renderer precision. The comparison uses the starting engine
-      at full width throughout. The published pair drives stopping,
+      before storage to less than one unit in the last place (ULP)
+      at renderer precision. The comparison value is the component
+      before conversion, computed with the starting engine at full
+      arithmetic width throughout, including any guard bits. An
+      ordinary run with a narrower width can give a different
+      answer near zero. The published pair drives stopping,
       so the period and pixels can differ. Lossy storage can add
       further error (\cref{subsec:hybrid-words}).
+
+      \item \emph{Pin reference orbit} keeps the reference used for
+      the displayed image during interactive navigation. Use it to
+      explore an expensive view. The usual radius check can otherwise
+      rebuild the orbit after even a small zoom. A pin can force reuse
+      after that check fails. The overlay and Render Details list
+      each risk separately. A center outside the view, a smaller
+      stopping radius and a changed precision estimate can apply
+      together. Detail may be missing. Uncheck the pin and recalculate
+      to restore normal selection. Incompatible settings can require
+      releasing the pin before rendering.
 
       \item \emph{Fail on Adaptive restart} is checked by default.
       A declined jump or a local checkpoint repair leaves the
@@ -694,12 +745,24 @@ A red star identifies a separate calculation such as a high-resolution export.
       engine must also support the replacement.
 
       In Render Details, compare \emph{Reference selection} with
-      \emph{Reference orbit} and \emph{Reference source}. The
+      the starting engine and \emph{Reference source}. The
       Adaptive section separates ordinary steps, skipped interiors,
       endpoints, replay and polynomial work. A reused projection
       can still require a full recurrence step. Check the CUDA
-      coefficient rows separately from the GPU recurrence samples
+      coefficient rows separately from the GPU orbit points
       (\cref{subsec:return-map-example}).
+
+      A long exact recovery can account for most of a build even
+      when no restart occurs. \emph{Exact recovery} gives the
+      interval and elapsed time. The console reports progress
+      while the generator recomputes it. The published counter
+      can stand still during that work. \emph{Trials without a node set}
+      counts attempts that stopped before endpoint evaluation.
+      The work-limited subset reached the product allowance for
+      the proposed block length. \emph{Jumps using early / deep
+      observations} counts successful fits from the earliest visits
+      and the smallest recorded entrances, respectively. \Cref{fig:measure-wide-jumps}
+      shows where they helped on View~36.
 
       \item \emph{GPU Direct Convolution} computes both parts of each
       product column in one warp, reusing the input words. It avoids
@@ -788,12 +851,28 @@ A red star identifies a separate calculation such as a high-resolution export.
   includes the full-precision coordinates of the reported view, even if
   another frame has finished in the meantime.
 
+  An orbit point is one complex pair \(Z_j\). A step produces the
+  next point. A projection is the pair rounded for the renderer.
+  A pixel sample is one antialiasing location. Many pixel samples
+  can read the same orbit point. A node is the squared entrance
+  to an observed block. Counts of nonzero nodes exclude the fixed
+  observation at zero. The five ranges show how often a successful
+  jump used up to 8, 9--16, 17--32, 33--64 or 65--128 nonzero
+  inputs. When no set qualifies, the report distinguishes a lack
+  of initial error margin from a poor score after accounting for
+  the weights. If even the optimistic remainder needs more inputs,
+  the report identifies the limiting resource. The search may have
+  exhausted its usable observations, the work allowed for that
+  length, or the 128-node ceiling. Only the last count directly
+  implicates the ceiling. Node selection and endpoint arithmetic
+  have separate timers.
+
   For a hybrid run, check the arithmetic and capture widths
   separately. The CPU checks the leading bits it captures while
   the GPU can keep a much wider state. A \emph{projection reused}
   still counts as an ordinary step. A successful jump replaces
   wide arithmetic for its block interiors and endpoint. The
-  \emph{GPU samples including lookahead} count also covers work
+  \emph{GPU orbit points including lookahead and recapture} count also covers work
   discarded at a jump, recapture and local restores. A long
   repeated prefix can therefore coexist with zero skipped steps.
 
@@ -805,7 +884,7 @@ A red star identifies a separate calculation such as a high-resolution export.
   the part of a final block actually used. A protected prefix still
   uses ordinary arithmetic. The level details show where the fit began,
   its coefficient precisions and the rows trained on each processor.
-  A whole restart reports the rejected sample, reason and
+  A whole restart reports the rejected orbit point, reason and
   discarded time (\cref{subsec:return-map-delivery,subsec:return-map-example}).
 
   \item \emph{Show Current Settings} describes the most recently applied
@@ -1587,6 +1666,15 @@ AdaptiveGpuNtt
 \end{minipage}
 \par
 
+  \item[\code{-{}-reference-precision auto|BITS}]
+    Select the base reference precision. Zero also restores Auto.
+    Use \code{reference-precision} in batch and movie settings.
+  \item[\code{-{}-adaptive-guard-bits auto|off|BITS}]
+    Select extra arithmetic bits on Adaptive references. A positive
+    value rounds up to a whole MPIR limb. Zero means Off. Use
+    \code{adaptive-guard-bits} in batch and movie settings.
+    \Cref{par:hybrid-guard} explains how a fixed coordinate can
+    use a wider recurrence.
   \item[\code{-{}-allow-adaptive-restart}]
     Allow a new ordinary orbit from zero if an Adaptive calculation
     cannot complete. The default is to report failure. Local

@@ -6,6 +6,7 @@
 #include "RefOrbit/RefOrbitAdaptiveInterpolation.h"
 #include "RefOrbit/RefOrbitAdaptiveTrajectory.h"
 #include "RefOrbit/RefOrbitBlockWords.h"
+#include "RefOrbit/RefOrbitProgress.h"
 
 #include <algorithm>
 #include <array>
@@ -339,22 +340,28 @@ public:
           uint64_t limit,
           RefOrbitSampleFormat format,
           const RefOrbitDecision &decision,
-          Platform::TaskWorkers *workers)
+          Platform::TaskWorkers *workers,
+          const RefOrbitProgressSink *progress)
         : m_Limit(limit), m_Format(format), m_Cx(cx), m_Cy(cy),
           m_Full(static_cast<uint32_t>(mpf_get_prec(cx))), m_Cap(std::min(m_Full, RefOrbitFitCeiling)),
           m_Noise(ReturnMapStepNoise(m_Full)), m_Hints(m_Full), m_Decision(decision), m_Workers(workers),
-          m_Trajectory(cx,
-                       cy,
-                       limit,
-                       m_Full,
-                       m_Cap,
-                       DeferTraining() ? ProbeWindow() : m_Cap,
-                       m_Decision,
-                       workers,
-                       m_Stats),
+          m_Progress(progress), m_Trajectory(cx,
+                                             cy,
+                                             limit,
+                                             m_Full,
+                                             m_Cap,
+                                             DeferTraining() ? ProbeWindow() : m_Cap,
+                                             m_Decision,
+                                             workers,
+                                             m_Stats),
           m_H(WorkBits()), m_Base(WorkBits()), m_Return(WorkBits()), m_Output(WorkBits()),
           m_Temp(WorkBits()), m_Delta(WorkBits())
     {
+        m_Stats.Precision = decision.Precision;
+        m_Stats.ProjectionFormat = format == RefOrbitSampleFormat::Native32   ? "32-bit float"
+                                   : format == RefOrbitSampleFormat::Native64 ? "64-bit double"
+                                   : format == RefOrbitSampleFormat::Hdr32    ? "HDR 32-bit float"
+                                                                              : "HDR 64-bit double";
         // Only the full history can train shifted maps. Sparse
         // interpolation uses its own measured projection margins.
         if (!DeferTraining()) {
@@ -388,6 +395,12 @@ public:
             m_Stats.Reason = "capture unavailable or unsupported seed";
             m_Stats.FailureIndex = 1;
         }
+    }
+
+    auto
+    CurrentProgress() const
+    {
+        return m_Trajectory.CurrentProgress();
     }
 
     RefOrbitReturnMapStats
@@ -532,8 +545,20 @@ private:
         m_FullOnly = m_NoMoreFits = true;
         m_Discovery.reset();
         m_RequestHistory = false;
+        Log::LogLine(__FILE__, __LINE__)
+            << "Adaptive exact recovery starting at Z" << first << " for Z" << index << " ("
+            << index - first << " updates, " << reason << ", " << m_Stats.FailureComponent
+            << "). Previously published rows remain valid.";
+        const auto begin = std::chrono::steady_clock::now();
+        ScopedRefOrbitPhase phase(m_Progress, RefOrbitPhase::Recovering);
         if (!m_Trajectory.RestoreExact(index, m_H, m_Cancelled))
             return m_Cancelled ? CancelledSample() : Reject(index, reason);
+        m_Stats.RecoveryFirst = first;
+        m_Stats.RecoveryThrough = index;
+        m_Stats.RecoveryReason = reason;
+        m_Stats.RecoveryMilliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                           std::chrono::steady_clock::now() - begin)
+                                           .count();
         m_Phase = Phase::Ordinary;
         m_Pending.reset();
         m_MaybeJump = m_ResumeJump = false;
@@ -575,6 +600,7 @@ private:
             const auto plan = *m_Pending;
             m_Pending.reset();
             const auto start = std::chrono::steady_clock::now();
+            ScopedRefOrbitPhase phase(m_Progress, RefOrbitPhase::Fitting);
             if (!Train(plan) && m_Cancelled)
                 return CancelledSample();
             m_Stats.FitNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -583,6 +609,7 @@ private:
         }
         if (m_MaybeJump) {
             m_MaybeJump = false;
+            ScopedRefOrbitPhase phase(m_Progress, RefOrbitPhase::Interpolating);
             m_JumpLength =
                 m_Sparse->Prepare(index - 1, m_Limit - index + 1, *m_Probe, m_Hints.Gain(), m_Cancelled);
             if (m_Cancelled)
@@ -858,8 +885,12 @@ private:
     // coordinate is regenerated or rounded during thinning.
     static constexpr size_t TrainingLanes = 16;
     struct CpuBoundaries {
-        size_t Count{};
-        size_t Stride{RefOrbitCaptureBatchSize};
+        // Keep construction available to optional::emplace while the
+        // enclosing generator is still incomplete on Clang.
+        CpuBoundaries() : Count(0), Stride(RefOrbitCaptureBatchSize) {}
+
+        size_t Count;
+        size_t Stride;
         std::array<std::unique_ptr<ScopedMpirComplex>, 2 * TrainingLanes - 1> Points;
 
         void
@@ -1657,6 +1688,7 @@ private:
     RefOrbitReturnMapStats m_Stats;
     RefOrbitDecision m_Decision;
     Platform::TaskWorkers *m_Workers;
+    const RefOrbitProgressSink *m_Progress;
     uint32_t m_GuardBits{};
     bool m_NoMoreFits{}, m_FullOnly{};
     std::optional<CpuBoundaries> m_Discovery;
@@ -1693,8 +1725,9 @@ RefOrbitAdaptiveGenerator::RefOrbitAdaptiveGenerator(mpf_srcptr cx,
                                                      uint64_t limit,
                                                      RefOrbitSampleFormat format,
                                                      const RefOrbitDecision &decision,
-                                                     Platform::TaskWorkers *workers)
-    : m_State(std::make_unique<State>(cx, cy, limit, format, decision, workers))
+                                                     Platform::TaskWorkers *workers,
+                                                     const RefOrbitProgressSink *progress)
+    : m_State(std::make_unique<State>(cx, cy, limit, format, decision, workers, progress))
 {
 }
 
@@ -1722,6 +1755,12 @@ bool
 RefOrbitAdaptiveGenerator::StreamCpuRange(uint64_t first, PublishSample publish, void *context)
 {
     return m_State->StreamCpu(first, publish, context);
+}
+
+std::pair<RefOrbitBackend, uint32_t>
+RefOrbitAdaptiveGenerator::CurrentProgress() const
+{
+    return m_State->CurrentProgress();
 }
 
 RefOrbitReturnMapStats

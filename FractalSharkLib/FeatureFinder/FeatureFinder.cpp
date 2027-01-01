@@ -1267,24 +1267,29 @@ RefinePeriodicPoint(Platform::TaskWorkers &workers,
     };
     const auto onProgress =
         +[](uint64_t completed, void *ctx) { (*static_cast<decltype(saveProgress) *>(ctx))(completed); };
+    FeatureFinderExecution execution;
     const auto evaluate = [&](mp_bitcnt_t width) {
         if (AbortMonitor::GetStopCalculatingGlobal())
             return FeatureFinderPolishStatus::Cancelled;
 
-        const auto completed = EvaluateCriticalOrbitAndDerivs(workers,
-                                                              gpuWorkspace,
-                                                              backend,
-                                                              cCoord,
-                                                              period,
-                                                              zCoord,
-                                                              dzdcDeriv,
-                                                              d2rHdr,
-                                                              d2iHdr,
-                                                              width,
-                                                              derivPrec,
-                                                              start,
-                                                              save ? onProgress : nullptr,
-                                                              &saveProgress);
+        auto actual = backend;
+        const auto completed = EvaluateCriticalOrbitAndDerivsTracked(workers,
+                                                                     gpuWorkspace,
+                                                                     backend,
+                                                                     cCoord,
+                                                                     period,
+                                                                     zCoord,
+                                                                     dzdcDeriv,
+                                                                     d2rHdr,
+                                                                     d2iHdr,
+                                                                     width,
+                                                                     derivPrec,
+                                                                     start,
+                                                                     save ? onProgress : nullptr,
+                                                                     &saveProgress,
+                                                                     actual);
+        if (completed > start)
+            execution.Observe(actual);
         start = 0;
         progress(completed);
         if (AbortMonitor::GetStopCalculatingGlobal()) {
@@ -1523,7 +1528,7 @@ RefinePeriodicPoint(Platform::TaskWorkers &workers,
         diagState.activePrecisionBits = gpu ? coordPrec : 0;
         checkpointWriter.TriggerWrite(snapshot(FeatureFinderCheckpointPhase::Complete, 0));
     }
-    return {FeatureFinderPolishStatus::Accepted, it};
+    return {FeatureFinderPolishStatus::Accepted, it, execution};
 }
 
 // ------------------------------------------------------------
@@ -2556,6 +2561,8 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
     // improves coordinates but doesn't recompute intrinsic radius.
     feature.SetFound(cXHp, cYHp, (IterType)period, feature.GetResidual2(), feature.GetIntrinsicRadius());
     feature.SetRefined();
+    feature.m_Execution = polish.Execution;
+    feature.m_Execution.Selection = automatic ? FeatureFinderBackend::Auto : backend;
 
     // Optionally keep candidate (or clear it)
     // feature.ClearCandidate();

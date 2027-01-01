@@ -65,6 +65,8 @@ enum class RadioGroup : uint16_t {
     OrbitStorage,
     LaStorage,
     PerturbationMode,
+    ReferencePrecision,
+    AdaptiveGuard,
     PaletteType,
     PaletteBitDepth,
     MemoryAutosave,

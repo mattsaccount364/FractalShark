@@ -478,6 +478,14 @@ one legible line. Windows shorter than \(240\) pixels on either axis and
 histograms occupying more than \(0.25\%\) of the display retain the
 plain density layer.
 
+The live preview retains each magnified neighborhood for three
+seconds while it still occurs in the rolling history. It rebuilds
+the magnification from current points on every update. The previous
+position has priority only while it clears the occupied cells, the
+other lens and the strip. A disappearing neighborhood can release
+its position immediately. The retained-orbit view has no such
+time dependence.
+
 \paragraph{A temporary density during a reference build.}
 The interactive worker attaches one scoped observer to the reference
 builder. GPU Direct Convolution and GPU NTT offer the prefix after
@@ -491,6 +499,8 @@ the growing storage. A callback obtains the current pointer each
 time because appending can relocate it.
 
 A blocked Adaptive restart throws \code{AdaptiveRestartRequired}.
+It shares the recoverable \code{RefOrbitRenderError} boundary with
+unsupported precision requests and an unavailable pinned reference.
 The worker completes the queue entry without publishing a new frame.
 The presenter drops the preview and restores the previous texture.
 A native window can display the diagnostic while the pool remains
@@ -501,7 +511,11 @@ A local recovery inside the generator never reaches this boundary.
 The first CPU probe follows 16 updates. For \(a\) advances over
 \(\Delta t\) milliseconds the next interval approximates
 \(100a/\Delta t\) updates, limited to \([1,2^{20}]\).
-The target of five opportunities per half second adapts to arithmetic
+An Adaptive build further caps this interval at 1,024 steps.
+Copying a large interior can otherwise increase the estimated
+throughput so much that the next probe is far away when ordinary
+multiplication resumes. The target of five opportunities per
+half second adapts to arithmetic
 cost without a clock read on every iteration. The display waits at
 least 500~ms before opening and at least 500~ms between publications.
 The first eligible nonterminal observation projects the prefix
@@ -512,6 +526,13 @@ while no hit or new endpoint is drawn. The cursor counts physical
 entries. For an append-only sequence, adding the suffix after that
 cursor gives the same histogram as projecting the entire prefix,
 even across skipped callbacks (\cref{subsec:proof-cache-and-preview}).
+
+A long batch or endpoint calculation can have no complete new
+points. The worker publishes an activity code for the presenter.
+After one second the presenter can redraw the caption with the
+activity and age of the last visible update, once per elapsed
+second. It leaves the density and confirmed iteration count
+unchanged. No percentage is inferred from elapsed time.
 
 Many successive batches can end on the same display pixel. Each
 publication records the last projected address in an eight-slot

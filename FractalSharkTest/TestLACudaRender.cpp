@@ -2766,7 +2766,7 @@ TEST(CudaReference_LiveProgress)
                         ++updates;
                         latest.emplace(density);
                     }};
-                RefOrbitCalc::ProgressScope observer(calculator, enabled ? &sink : nullptr);
+                RefOrbitCalc::RenderScope observer(calculator, enabled ? &sink : nullptr, false);
                 const auto start = std::chrono::steady_clock::now();
                 const auto *orbit =
                     calculator.GetAndCreateUsefulPerturbationResults<uint32_t,

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RefOrbit/RefOrbitBackendPolicy.h"
+
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -77,11 +79,39 @@ struct RefOrbitReturnMapStats {
     // Includes rejected endpoint evaluations, excluding selection and interior checks.
     uint64_t InterpolationEvaluations{};
     uint64_t InterpolationNanoseconds{};
+    uint64_t InterpolationSelectionNanoseconds{};
+    // Counts refer to accepted jumps. The common zero input is implicit.
+    uint64_t InterpolationUpTo8{};
+    uint64_t Interpolation9To16{};
+    uint64_t Interpolation17To32{};
+    uint64_t Interpolation33To64{};
+    uint64_t Interpolation65To128{};
+    uint64_t InterpolationDeepSets{}; // Accepted using the retained low-magnitude inputs.
+    uint32_t MaxInterpolationNodes{};
     uint32_t MaxInterpolationThreads{};
     uint64_t LongestJump{};
     uint64_t InterpolationRejected{};
+    uint64_t InterpolationSelectionMisses{};
+    // Mutually exclusive reasons for a selection miss. These describe the
+    // search only. A proposed endpoint still has to pass the arithmetic checks.
+    uint64_t InterpolationNoMargin{};
+    uint64_t InterpolationHistoryLimited{};
+    uint64_t InterpolationWorkLimited{};
+    uint64_t InterpolationOrderLimited{};
+    uint64_t InterpolationWeightLimited{};
+    uint64_t InterpolationEarlySets{}; // Accepted with the early, better separated labels.
+    RefOrbitPrecisionPlan Precision{};
+    RefOrbitBackend StartingEngine{RefOrbitBackend::Auto};
+    // Projection precedes conversion to a paired renderer or lossy storage.
+    const char *ProjectionFormat{};
     uint64_t SparseBytes{};
     uint64_t Replayed{};
+    // A committed recovery may re-execute far more rows than a local
+    // checkpoint restore. These counters describe the one exact suffix.
+    uint64_t RecoveryFirst{};
+    uint64_t RecoveryThrough{};
+    uint64_t RecoveryMilliseconds{};
+    const char *RecoveryReason{"none"};
     // One-based first unpublishable sample, or zero on completed attempts.
     // Restart counters describe discarded work, never the replacement stream.
     uint64_t FailureIndex{};

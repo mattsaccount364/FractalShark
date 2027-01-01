@@ -36,8 +36,8 @@ TEST(RenderDetailsDimensions)
         std::string summary, clipboard;
         fractal.GetRenderDetails(summary, clipboard);
         ASSERT_TRUE(summary.contains("Dimensions: 320 x 200\r\n"));
-        ASSERT_TRUE(summary.contains(aa == 1 ? "Sample dimensions: 320 x 200\r\n"
-                                             : "Sample dimensions: 1280 x 800\r\n"));
+        ASSERT_TRUE(summary.contains(aa == 1 ? "Pixel sample dimensions: 320 x 200\r\n"
+                                             : "Pixel sample dimensions: 1280 x 800\r\n"));
         ASSERT_TRUE(clipboard.starts_with(summary));
     }
 }

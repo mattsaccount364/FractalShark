@@ -347,6 +347,22 @@ executable entry points.
   \code{factor\_\allowbreak two}, \code{unique\_\allowbreak anchor},
   \code{read\_\allowbreak iff}, \code{pair\_\allowbreak iff}, \code{wide\_\allowbreak width}.
 
+\item[Finite passages and nested returns.]
+  Interior repetition over a finite horizon, propagation of smaller
+  returns along a zoom path, transferable component margins, and
+  the number of historical entrances available for interpolation.
+  See \cref{par:proof-return-passages,subsec:proof-interpolated-return}.
+
+  Modules \code{ReturnMapPassages}, \code{ReturnMapPassagesChecks}.
+
+  Results \code{spare\_of\_reserved}, \code{Spare.move},
+  \code{Spare.publish}, \code{promote\_interior}, \code{Passage.scan},
+  \code{Passage.return\_bound}, \code{depth\_step}, \code{Passage.returns},
+  \code{Passage.interiors}, \code{Passage.nested\_centers},
+  \code{Passage.spacing}, \code{Passage.history\_room},
+  \code{Passage.cluster}, \code{view34\_interiors},
+  \code{view34\_squares}, \code{view34\_four\_nodes}.
+
 \item[Observation accuracy and separation.] Radial remainder, bits
   per node, growth of weights, and transport to fixed input squares.
   See \cref{subsec:proof-interpolated-return}.
@@ -355,7 +371,11 @@ executable entry points.
 
   Results \code{radial\_\allowbreak remainder}, \code{at\_\allowbreak node},
   \code{square\_\allowbreak gap}, \code{squared\_\allowbreak cluster},
+  \code{deep\_\allowbreak exchange}, \code{extension\_\allowbreak saving},
+  \code{shared\_\allowbreak products}, \code{span\_\allowbreak necessary},
+  \code{larger\_\allowbreak order\_\allowbreak iff},
   \code{gained\_\allowbreak bits}, \code{uniform\_\allowbreak bits},
+  \code{required\_\allowbreak gain}, \code{order\_\allowbreak ceiling},
   \code{weight\_\allowbreak norm}, \code{condition\_\allowbreak bound},
   \code{data\_\allowbreak bound}, \code{uniform\_\allowbreak data},
   \code{conditioned\_\allowbreak endpoint}, \code{added\_\allowbreak budget},
@@ -369,7 +389,9 @@ executable entry points.
   Modules \code{ReturnMapCertificates}, \code{ReturnMapCertificatesChecks}.
 
   Results \code{measured\_\allowbreak gate}, \code{prefix\_\allowbreak upper},
-  \code{component\_\allowbreak lower}, \code{distinct}, \code{Remainder.\allowbreak bound},
+  \code{component\_\allowbreak lower}, \code{distinct}, \code{distinct\_\allowbreak scaled},
+  \code{Remainder.\allowbreak bound}, \code{shared\_\allowbreak term},
+  \code{checked\_\allowbreak shared\_\allowbreak term}, \code{Correction.\allowbreak bound},
   \code{Evaluation.\allowbreak separate}, \code{evaluated}.
 
 \item[Mixed reference walks.] Finite comparison source, validity through
@@ -425,6 +447,38 @@ executable entry points.
   \code{Trace.\allowbreak quadratic\_\allowbreak rates},
   \code{Trace.\allowbreak quadratic\_\allowbreak order},
   \code{Trace.\allowbreak no\_\allowbreak reuse}.
+
+\item[Adaptive guard bits and interpolation order.] Limb alignment, the local
+  interpolation allowance, the conditional suffix bound and the
+  unchanged dyadic parameter of a widened reference.
+  See \cref{par:proof-adaptive-guard,subsec:proof-hybrid-pipeline}.
+
+  Modules \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+
+  Results \code{guard\_size}, \code{guard\_u64}, \code{guarded\_noise},
+  \code{guard\_charge\_iff}, \code{guard\_minimal}, \code{spend\_maximal},
+  \code{limbCeil\_spec}, \code{start\_preserved},
+  \code{auto\_manual}, \code{auto\_geometry}, \code{custom\_plan},
+  \code{interpolation\_spend}, \code{auto\_spend},
+  \code{spend\_monotone}, \code{reserve\_noise},
+  \code{guarded\_\allowbreak interpolation}, \code{guarded\_contract},
+  \code{nearest\_screen}, \code{earlier\_first},
+  \code{endpoint\_work}, \code{worker\_partition}.
+
+\item[Accumulated guard costs.] Exact effective-bit thresholds
+  on fixed affine paths, sufficient ULP margin, checked endpoints
+  and a limit of width-only guarantees. See \cref{par:proof-guard-chain}.
+
+  Modules \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+
+  Results \code{guardCharge\_pos}, \code{charge\_sum},
+  \code{summed\_charge\_iff}, \code{guard\_bit\_slack},
+  \code{guard\_limb\_slack},
+  \code{charge\_spacing}, \code{guard\_obstruction} and, in
+  \code{GuardStage}, \code{split\_push}, \code{room\_iff},
+  \code{uncharged\_iff}, \code{exhausted},
+  \code{required\_bits}, \code{fits\_iff}, \code{budget\_iff},
+  \code{checked\_chain}, \code{headroom\_admits} and \code{guarded\_chain}.
 
 \item[Future accuracy after a return.] Backward budgets, composable passage summaries, sufficient precision and failure tests.
   See \cref{subsec:proof-return-horizon}.
@@ -1063,12 +1117,24 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{Journal.\allowbreak envelope}, \code{Journal.\allowbreak domain}, \code{forecast},
   \code{first\_\allowbreak bid}, \code{firstGoal\_\allowbreak bounds},
   \code{training\_\allowbreak floor}, \code{training\_\allowbreak bounds},
+  \code{seed\_bounds}, \code{bare\_seed}, \code{value\_node\_factor},
   \code{half\_\allowbreak slope}, \code{constant\_\allowbreak screen}, \code{outside\_\allowbreak half},
   \code{node\_\allowbreak factor}, \code{table\_\allowbreak screen},
   \code{value\_\allowbreak factor}, \code{value\_\allowbreak screen}, \code{capped},
   \code{no\_\allowbreak underbid}, \code{transform\_\allowbreak drop},
   \code{Received.\allowbreak prefix}, \code{Received.\allowbreak drain},
   \code{Received.\allowbreak failed}.
+
+\item[Streaming wide fits.] Reconstruction from saved disks,
+  work at intermediate cuts, window bounds and preservation of
+  the packed sequence. See \cref{par:proof-newton-stream}.
+
+  Modules \code{NewtonAdaptiveReplay}, \code{NewtonAdaptiveChecks}.
+
+  Results \code{suffix}, \code{cut\_saved}, \code{cut\_index},
+  \code{cut\_exact}, \code{cut\_work}, \code{cut\_span}, \code{cut\_pair},
+  \code{window\_handoff}, \code{window\_size}, \code{packed\_join},
+  \code{stream\_order}.
 
 \item[Device training and reduction.] Integer convolution, triangle
   indexing, error propagation and ordered Horner merges on a
@@ -1082,7 +1148,8 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{entrance\_\allowbreak budget}, \code{shape\_\allowbreak budget}, \code{triangle},
   \code{representative\_\allowbreak exact}, \code{impulse\_\allowbreak value},
   \code{impulse\_\allowbreak column}, \code{unit\_\allowbreak exact},
-  \code{accumulate\_\allowbreak exact}, \code{row}, \code{quotient}, \code{writer},
+  \code{accumulate\_\allowbreak exact}, \code{row}, \code{quotient},
+  \code{entrance\_launch}, \code{reciprocal\_fits}, \code{writer},
   \code{disjoint}, \code{normalize}, \code{sign\_\allowbreak magnitude},
   \code{unpack\_\allowbreak folds}, \code{unpack\_\allowbreak error}.
 
@@ -1133,7 +1200,8 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   Modules \code{NewtonAdaptiveTable}, \code{NewtonAdaptiveChecks}.
 
   Results \code{difference}, \code{fold}, \code{channel}, \code{Triangular.\allowbreak solve},
-  \code{Diagonal.\allowbreak distinct}, \code{Diagonal.\allowbreak correct}.
+  \code{Diagonal.\allowbreak distinct}, \code{Diagonal.\allowbreak correct},
+  \code{Diagonal.\allowbreak factor}, \code{Prepared.\allowbreak evaluate}.
 
 \item[Chained adaptive jumps.] Observation labels, analytic domains and the retained endpoint after ordinary steps, jumps and restarts.
   See \cref{subsec:proof-newton-adaptive}.
@@ -1142,7 +1210,14 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
 
   Results \code{magnitude\_\allowbreak pos}, \code{tube}, \code{gain\_\allowbreak eq}, \code{label},
   \code{entrance}, \code{Trained.\allowbreak sound}, \code{EntranceFit.\allowbreak sound},
-  \code{half\_\allowbreak bound}, \code{Interpolated.\allowbreak sound}, \code{fresh},
+  \code{half\_\allowbreak bound}, \code{JetPart.bounds},
+  \code{JetPart.observed}, \code{JetPart.reverse}, \code{JetPart.product},
+  \code{part\_components}, \code{part\_move}, \code{part\_label},
+  \code{reweight\_label}, \code{Path.\allowbreak reweightedJump},
+  \code{partProduct\_append}, \code{extension\_gain},
+  \code{part\_collision}, \code{part\_remainder},
+  \code{Path.\allowbreak extendedTableJump},
+  \code{Interpolated.\allowbreak sound}, \code{fresh},
   \code{Path.\allowbreak sharedJump},
   \code{Path.\allowbreak sound}, \code{Path.\allowbreak account}, \code{Path.\allowbreak restart}.
 
@@ -1177,7 +1252,8 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   Modules \code{NewtonAdaptiveRates}, \code{NewtonAdaptiveRatesChecks}.
 
   Results \code{remainder}, \code{linear}, \code{stored}, \code{center},
-  \code{newton}, \code{halley}.
+  \code{mixed\_minimum}, \code{mixed\_slope}, \code{newton}, \code{halley}.
+  The slope reserve is derived in \cref{subsec:proof-newton-adaptive}.
 
 \item[Guarded numerical acceptance.] Positive restart, coverage of every proper divisor and conditions for turning a measured residual into a mathematical bound.
   See \cref{subsec:proof-newton-adaptive}.
@@ -1380,7 +1456,9 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
 
   Results \code{Prepared.\allowbreak count}, \code{Prepared.\allowbreak evaluate},
   \code{cached\_\allowbreak iff}, \code{triangle\_\allowbreak count},
-  \code{saved\_\allowbreak cells}, \code{full\_\allowbreak count},
+  \code{visit\_\allowbreak window}, \code{extend\_\allowbreak cells},
+  \code{saved\_\allowbreak cells},
+  \code{full\_\allowbreak count},
   \code{break\_\allowbreak even}, \code{scaled}, \code{strict\_\allowbreak order},
   \code{validation\_\allowbreak floor}, \code{example\_\allowbreak saving},
   \code{example\_\allowbreak order}.

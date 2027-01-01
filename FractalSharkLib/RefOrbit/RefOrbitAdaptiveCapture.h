@@ -437,7 +437,7 @@ public:
             }
             if (!Active()) {
                 if (forceDirect)
-                    throw FractalSharkSeriousException(
+                    throw RefOrbitRenderError(
                         "Insufficient cooperative capacity for Adaptive GPU Direct capture");
                 gpu.Arithmetic = HpShark::OrbitProduct::Transform;
                 launch.Arithmetic = gpu.Arithmetic;

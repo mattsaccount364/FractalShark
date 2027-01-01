@@ -40,11 +40,12 @@ InsideReturnMapDisk(ReturnMapErrorBound value)
 // On the open disk |Z|<4, 4096 ulps at unit scale cover a full ST step
 // and another ST or normalized fused GPU step, including the parameter
 // load. Use the coarser grid for the local allowance, not for history.
+inline constexpr int64_t ReturnMapNoiseBits = 12;
+
 inline ReturnMapErrorBound
 ReturnMapStepNoise(uint32_t bits)
 {
-    constexpr int64_t allowance = 12;
-    return ReturnMapErrorBound::PowerOfTwo(allowance - bits);
+    return ReturnMapErrorBound::PowerOfTwo(ReturnMapNoiseBits - bits);
 }
 
 inline uint32_t

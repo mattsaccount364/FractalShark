@@ -33,6 +33,9 @@ struct RefOrbitReturnObservation {
     const ScopedMpirComplex *Node;
     const ScopedMpirComplex *Value;
     ReturnMapErrorBound Radius;
+    // Product grid for a proposed term. Zero keeps the endpoint width.
+    // The node and ordinate differences are always taken before narrowing.
+    uint32_t ProductBits{};
 };
 
 // The caller can try a shorter length on rejection, but must stop on cancellation.
@@ -57,11 +60,15 @@ RefOrbitInterpolationResult InterpolateRefOrbitEndpoint(
 // and endpoint pairs are stored here, in separate file-backed tapes.
 class RefOrbitSparseReturns {
 public:
-    // Quadratic work in the node count applies only at a jump boundary.
-    // Amortize it over at least one double-buffered batch per possible
-    // nonzero node. Neither bound depends on the preset or a timer.
-    static constexpr size_t MaxNodes = 8;
-    static constexpr size_t MinimumLength = 2 * RefOrbitCaptureBatchSize * MaxNodes;
+    // Count nonzero inputs, in addition to the known value at zero. Keep
+    // the original minimum block length and worker team independent of how
+    // many extra terms a difficult endpoint might need.
+    static constexpr size_t InitialNodes = 8;
+    // Double only after the smaller fits fail. This ceiling bounds the
+    // quadratic product work, independently of precision and mask word size.
+    static constexpr size_t MaxNodes = 128;
+    static constexpr uint32_t MaxWorkers = 16;
+    static constexpr size_t MinimumLength = 2 * RefOrbitCaptureBatchSize * InitialNodes;
 
     RefOrbitSparseReturns(uint32_t full,
                           uint32_t storageBits,

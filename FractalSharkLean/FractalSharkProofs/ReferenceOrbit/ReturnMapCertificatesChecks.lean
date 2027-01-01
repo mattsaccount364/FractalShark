@@ -24,7 +24,11 @@ example {z : ℂ} (h : 1/16 ≤ |z.im|) : 2*(1/32) ≤ ‖z‖ :=
 #print axioms measured_gate
 #print axioms prefix_upper
 #print axioms component_lower
+#print axioms distinct_scaled
 #print axioms distinct
+#print axioms shared_term
+#print axioms checked_shared_term
+#print axioms Correction.bound
 #print axioms Remainder.bound
 #print axioms Evaluation.separate
 #print axioms evaluated

@@ -265,6 +265,8 @@ RunMovieJob(MovieJob &job,
     Fractal fractal(target.Width, target.Height, nullptr, false, commitCapBytes, true, gpuMode);
     fractal.SetIterType(IterTypeEnum::Bits64);
     const auto initialBackend = fractal.GetRequestedPerturbationAlg();
+    fractal.SetReferencePrecisionOverride(target.ReferencePrecision);
+    fractal.SetAdaptiveGuard(target.AdaptiveGuard);
     fractal.SetFailOnAdaptiveRestart(!target.AllowAdaptiveRestart);
     if (target.Perturbation) {
         fractal.SetPerturbationAlg(*target.Perturbation);

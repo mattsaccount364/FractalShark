@@ -250,6 +250,7 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
         return false;
     // Pair the status with the latest refinement attempt. Never infer
     // adaptive work from the menu setting or a saved coordinate.
+    m_LastExecution = {};
     m_LastAdaptiveFeatureFinder.reset();
     if (IsAdaptiveFeatureFinderBackend(m_FeatureFinderBackend) && !feature.HasCandidate())
         return false;
@@ -273,6 +274,7 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
         }
     }
 
+    m_LastExecution = feature.GetExecution();
     m_LastAdaptiveFeatureFinder = feature.GetAdaptiveStats();
     const size_t featurePrec = feature.GetPrecision();
     if (featurePrec > m_Fractal.GetPrecision()) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CommandCatalog.h"
+#include "Exceptions.h"
 #include "LaunchParams.h"
 
 #include <cstddef>
@@ -83,6 +84,40 @@ struct RefOrbitGpuPlan {
     void CheckWidth() const;
 };
 
+// One atomic setting travels through the GUI, CLI and movie paths. Zero in
+// the precision override means Auto. Off here explicitly disables widening.
+enum class RefOrbitGuardMode : uint32_t { Auto, Off, Custom };
+
+struct RefOrbitGuard {
+    RefOrbitGuardMode Mode{RefOrbitGuardMode::Auto};
+    uint32_t Bits{};
+    bool operator==(const RefOrbitGuard &) const = default;
+
+    static std::optional<RefOrbitGuard> Parse(std::string_view value);
+    std::string Text() const;
+};
+
+// The coordinate is rounded once at BaseBits. ExtraBits widens only arithmetic.
+// The engine is chosen at the base width, before allocating a wider GPU grid.
+// Reasons are static strings and remain valid in a detached report snapshot.
+struct RefOrbitPrecisionPlan {
+    RefOrbitGuard Guard{};
+    uint32_t BaseBits{};
+    uint32_t ExtraBits{};
+    uint32_t InterpolationBits{};
+    RefOrbitBackend Start{RefOrbitBackend::Auto};
+    const char *Reason{};
+    const char *Error{};
+
+    bool Matches(const RefOrbitPrecisionPlan &other) const;
+};
+
+// An incompatible pin or a failed Adaptive request rejects just this frame.
+// The previous image remains available for inspection and the next command.
+struct RefOrbitRenderError : FractalSharkSeriousException {
+    explicit RefOrbitRenderError(const std::string &message) : FractalSharkSeriousException(message) {}
+};
+
 // Requested is the user's setting. Backend is the cache key and the best
 // pre-launch estimate. Only the session that runs knows the actual producer.
 struct RefOrbitDecision {
@@ -90,6 +125,7 @@ struct RefOrbitDecision {
     uint64_t RequestedBits{};
     RefOrbitBackend Backend{RefOrbitBackend::Auto};
     std::optional<RefOrbitGpuPlan> Gpu;
+    RefOrbitPrecisionPlan Precision{};
 
     RefOrbitBackend InitialGenerator() const;
     std::string PlannedName() const;
@@ -145,8 +181,17 @@ public:
                                     uint64_t requestedBits,
                                     uint64_t defaultBits,
                                     uint64_t iterations);
+    static uint32_t AutomaticGuardBits(uint64_t iterations);
+    static RefOrbitDecision PlanAdaptive(RefOrbitBackend requested,
+                                         uint64_t requestedBits,
+                                         RefOrbitGuard guard,
+                                         uint64_t defaultBits,
+                                         uint64_t iterations,
+                                         bool gpuAvailable,
+                                         size_t logicalProcessorCount);
     static RefOrbitDecision Resolve(RefOrbitBackend requested,
                                     uint64_t requestedBits,
+                                    RefOrbitGuard guard,
                                     const Fractal &fractal,
                                     size_t logicalProcessorCount);
     static std::string Description();

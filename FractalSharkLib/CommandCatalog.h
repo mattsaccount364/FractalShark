@@ -167,6 +167,10 @@ enum class FractalCommand : uint32_t {
     PerturbClearMed = 40501,
     PerturbClearHigh = 40502,
     OverrideReferenceOrbitPrecision = 40503,
+    ReferencePrecisionAuto = 40504,
+    AdaptiveGuardAuto = 40505,
+    AdaptiveGuardOff = 40506,
+    AdaptiveGuardCustom = 40507,
 
     PerturbationAuto = 40510,
     PerturbationSinglethread = 40511,
@@ -191,6 +195,7 @@ enum class FractalCommand : uint32_t {
     PerturbationAdaptiveGpuNtt = 40535,
     PerturbationMT2Periodicity = 40536,
     FailOnAdaptiveRestart = 40537,
+    PinReferenceOrbit = 40539,
 
     PerturbationLoad = 40530,
     PerturbationSave = 40531,

@@ -178,6 +178,14 @@ Letter(char c, const Draw &draw)
             draw({{0, 12}, {0, 0}, {8, 0}});
             draw({{0, 6}, {6.5, 6}});
             break;
+        case 'H':
+            draw({{0, 0}, {0, 12}});
+            draw({{0, 6}, {8, 6}});
+            draw({{8, 0}, {8, 12}});
+            break;
+        case '-':
+            draw({{1, 6}, {7, 6}});
+            break;
         case 'I':
             draw({{4, 0}, {4, 12}});
             break;
@@ -214,6 +222,9 @@ Letter(char c, const Draw &draw)
         case 'U':
             draw({{0, 0}, {0, 8.5}, {1, 11}, {3, 12}, {5, 12}, {7, 11}, {8, 8.5}, {8, 0}});
             break;
+        case 'W':
+            draw({{0, 0}, {1, 12}, {4, 5}, {7, 12}, {8, 0}});
+            break;
         case 'Y':
             draw({{0, 0}, {4, 6}, {8, 0}});
             draw({{4, 6}, {4, 12}});
@@ -243,6 +254,28 @@ Advance(char c)
     if (c == ',')
         return 6;
     return c == ' ' || c == 'I' ? 7 : 12;
+}
+
+// The preview bitmap and the OpenGL overlay use the same stroke font.
+template <class Draw>
+void
+TraceCaption(Point origin, double scale, std::string_view text, const Draw &line)
+{
+    const auto project = [&](Point p) { return Point{origin.X + p.X * scale, origin.Y + p.Y * scale}; };
+    const auto stroke = [&](std::initializer_list<Point> path) {
+        auto from = project(*path.begin());
+        for (auto it = path.begin() + 1; it != path.end(); ++it) {
+            const auto to = project(*it);
+            line(from, to);
+            from = to;
+        }
+    };
+    for (char c : text) {
+        if (c == 'I')
+            origin.X -= 2.5 * scale;
+        Letter(c, stroke);
+        origin.X += scale * (Advance(c) + (c == 'I' ? 2.5 : 0.0));
+    }
 }
 
 Color16
@@ -363,20 +396,43 @@ Canvas::Line(Point from, Point to, double thickness, Color16 ink, Color16 backgr
 void
 Canvas::Caption(Point origin, double scale, std::string_view text, Color16 ink, Color16 background) const
 {
-    const auto project = [&](Point p) { return Point{origin.X + p.X * scale, origin.Y + p.Y * scale}; };
-    const auto stroke = [&](std::initializer_list<Point> path) {
-        auto from = project(*path.begin());
-        for (auto it = path.begin() + 1; it != path.end(); ++it) {
-            const auto to = project(*it);
-            Line(from, to, 1.76 * scale, ink, background);
-            from = to;
-        }
+    TraceCaption(origin, scale, text, [&](Point from, Point to) {
+        Line(from, to, 1.76 * scale, ink, background);
+    });
+}
+
+void
+AppendPinWarnings(RenderOverlaySnapshot &overlay,
+                  std::span<const std::string> warnings,
+                  size_t width,
+                  size_t height)
+{
+    if (warnings.empty() || !width || !height)
+        return;
+    constexpr std::string_view title = "PINNED ORBIT - DETAIL MAY BE MISSING";
+    constexpr double lineHeight = 20; // twelve units of ink and eight of leading
+    double longest = Length(title);
+    for (const auto &warning : warnings)
+        longest = std::max(longest, Length(warning));
+    const double scale =
+        std::min({1.25, width / (longest + 16), height / ((warnings.size() + 1) * lineHeight + 8)});
+    // Lay out at the bottom left, then invert the font's downward Y axis.
+    Point origin{8 * scale, -(warnings.size() * lineHeight + 16) * scale};
+    const auto pixel = [](Point p) {
+        return RenderOverlayPoint{int(std::lround(p.X)), int(std::lround(-p.Y))};
     };
-    for (char c : text) {
-        if (c == 'I')
-            origin.X -= 2.5 * scale;
-        Letter(c, stroke);
-        origin.X += scale * (Advance(c) + (c == 'I' ? 2.5 : 0.0));
+    const auto draw = [&](std::string_view text) {
+        TraceCaption(origin, scale, text, [&](Point from, Point to) {
+            overlay.PinWarningLines.push_back({pixel(from), pixel(to)});
+        });
+        origin.Y += lineHeight * scale;
+    };
+    draw(title);
+    for (auto warning : warnings) {
+        for (auto &c : warning)
+            if (c >= 'a' && c <= 'z')
+                c = char(c - 'a' + 'A');
+        draw(warning);
     }
 }
 

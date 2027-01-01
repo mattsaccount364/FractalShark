@@ -15,13 +15,32 @@ search radius and target precision. The default \emph{Auto} keeps
 the ordinary solver. Both families permit serial CPU, multithreaded
 CPU, GPU Direct Convolution and GPU NTT evaluation. The reference
 orbit menu independently selects the generator used for rendering.
+The screen searches and fixed-seed comparisons in
+\cref{subsec:measure-nr-search,subsec:measure-nr-seeds} illustrate
+how the seed and the final check affect the time to reach a center.
 
-Two properties distinguish refinement from the reference generator
-of \cref{sec:ref-orbit-return-maps}. The solver can skip interior
-samples entirely, since only the endpoint and its derivatives enter a
-correction. The next correction changes \(c\), so reuse must account
-for motion of both the initial state and the parameter. A tolerance
-on the projected rendering samples would give no such control.
+A \emph{pass} traverses the critical orbit for a fixed parameter.
+A \emph{correction} updates the parameter using Newton or Halley.
+One correction can require multiple passes after a retry. An
+\emph{ordinary step} updates the orbit point and its derivatives.
+A \emph{jump} advances those quantities over a block and counts
+all the covered steps as mapped. The progress counter for mapped
+steps starts over on the next pass. A separate validation scan,
+when required, adds ordinary work without another correction.
+
+As in \cref{sec:ref-orbit-return-maps}, an \emph{observation}
+associates an entrance with a measured endpoint. Refinement can
+omit interior points entirely because only the endpoint and its
+derivatives enter a correction. No projected pair for an interior
+point is needed by the renderer. The next correction changes \(c\),
+so reuse must account for motion of both the entrance and the
+parameter. A refinement table counts the critical entrance at
+zero among its nodes. The scalar search in \cref{subsec:hybrid-jumps}
+counts only nonzero entrances because it handles zero separately.
+Both start with small tables. Refinement chooses the order using its
+own derivative bounds, independently of the rendering guard settings.
+Render Details reports the requested solver and the actual engines
+used for refinement separately from the subsequent render reference.
 
 \subsection{Following the moving entrance}
 \label{subsec:newton-moving-entrance}
@@ -182,6 +201,24 @@ reduction \(\rho\sigma\). Since \(b_0=0\), the solver adds
 with \(r\) as above. The value still pays for the omitted high
 powers of \(t\). A change of parameter requires a translated model.
 
+The slope allowance must also anticipate the next correction. A
+relative slope error of \(2^{-k}\) acting on a displacement of
+size \(2^{-n}\) contributes about \(2^{-(k+n)}\) in parameter
+units. With a proposed next goal of \(G\) bits the solver requests
+\begin{equation}
+ k=\max(128,G-n),\qquad M_m\rho\sigma < r S\,2^{-k},
+ \label{eq:newton-mixed-reserve}
+\end{equation}
+where \(S\) is the estimated slope scale. The prior correction
+supplies the prediction \(n\), clamped to the range from zero
+to \(G\). A fresh solve or a restored checkpoint with no forecast
+uses the two-limb minimum. At widths up to \(12{,}288\) bits
+the mixed contribution must also fit the value tolerance to
+favor this specialization over a reusable two-variable model.
+A successful forecast saves training. The solver still carries
+the actual mixed remainder into the derivative tests. A small
+value residual alone cannot establish the accuracy of a quotient.
+
 \begin{table}[!htbp]
 \centering
 \caption[Training products for adaptive refinement]{Complex
@@ -210,7 +247,7 @@ prices the leading response \(M_m\rho\) relative to the tolerance,
 reserves \(\max(0,-\log_2 R)\) further bits for the scalar prefix,
 and adds two guard limbs and the bit length of \(m\). If this
 request exceeds the usual limit, an eligible CUDA fit can use
-up to \(36{,}864\) bits when at least \(d+1\) applications fit
+up to \(79{,}872\) bits when at least \(d+1\) applications fit
 in the remaining interval. The actual width never exceeds the
 guarded width. The solver declines an excessive leading precision
 request. Any clipping of the proposed reserve is subject to the
@@ -320,13 +357,61 @@ before any workspace changes ownership.
 Forced CPU ST and small fits stream the scalar prefix and
 update coefficients in descending degree. Otherwise a length
 above 512 qualifies for pieces if the degree exceeds two or
-the length exceeds \(1{,}024\). Host work is distributed across
-at most 16 lanes including the caller. A batch targets at most
+the length exceeds \(1{,}024\). Host arithmetic uses at most 16
+lanes. Normally the caller occupies one of them. A batch targets at most
 32 host pieces or 256 device pieces, with extra splits for
 snapshots. A batch contains at most \(65{,}536\) rows, reduced
 to \(16{,}384\) for device widths of at least \(4{,}096\) bits.
 A failed piece plan can use serial fitting. Cancellation stops
 the fit. A speculative extra diagonal can be dropped on retry.
+
+\paragraph{Streaming a wide scalar history.}
+\label{par:newton-fit-stream}
+Reconstructing two million complex values with \(65{,}472\) bits
+per component requires over 30~GiB just for the significands. A
+pure entrance fit cannot shift to the next parameter. Keeping
+all those words would mainly benefit a subsequent fit at exactly
+the same parameter and width. The GPU path instead streams fits
+above \(12{,}288\) bits with more than one batch of training rows.
+
+Let \(H_i\) denote a scalar reconstruction at the training width.
+After \(s\) updates a batch of \(m\le16{,}384\) rows reconstructs
+\(H_{s+1},\ldots,H_{s+m+1}\), each with an error radius. The device
+needs the first \(m\) rows. The last row is the initial disk of
+the next batch. The owner waits for packing to finish and retains
+this disk before recycling the mapping. While the device reads
+the separate digit and grid buffers, up to 16 workers fill the
+next window. The owner submits the kernel and joins the workers
+before reusing either buffer. Only a completed final composition
+publishes an extendible coefficient checkpoint. For a compatible
+extension the saved disk and that checkpoint have the same index.
+
+A jump earlier in the trajectory leaves a gap between observed
+states. Even a gap that fits inside one launch can occupy a single
+worker for most of the window. The relevant unit is one worker's
+share of a full window. With 16 lanes that share is
+\(a=16{,}384/16=1{,}024\) updates. When at least two gaps
+each contain at least \(2a\) missing updates, the workers first
+advance those gaps independently. They save a complete disk at
+each multiple of \(a\) within such a gap and keep the original
+anchors. To obtain any missing row in the dense pass, a worker
+then needs fewer than \(a\) consecutive updates. A gap shorter
+than \(2a\) uses its original anchor. A single qualifying gap
+has no partner for parallel preparation, so the solver also
+omits the extra traversal in that case.
+
+The added disks live in file-backed storage for one fit. They
+supply coefficient inputs only and never become observations
+of the current trajectory.
+For a gap of \(g\) rows and stride \(a\), let \(j=\lfloor g/a\rfloor\).
+Preparing the intermediate disks takes \(aj\) updates. The window
+passes use \(g-j\) updates because the stored rows need only a copy.
+The extra work is bounded by one traversal and is included in the
+scalar work count. A fitting row and a skipped high-precision
+iteration therefore measure different work.
+\Cref{par:proof-newton-stream} gives the handoff and ordering
+guarantees. The measured memory and time tradeoff appears in
+\cref{subsec:measure-wide-hybrid}.
 
 \paragraph{Paying for rounding by degree.}
 A mixed polynomial of degree seven can have 35 live
@@ -377,6 +462,20 @@ banks keep inputs intact while the next row is formed.
 The base and coefficient widths are independent of the
 per-pixel renderer. The reference generator uses a different
 column budget (\cref{subsec:proof-device-fit}).
+
+The wide entrance fit still uses integer convolution. The NTT
+engine used for some very wide ordinary recurrences has a
+different role. A pure coefficient of order \(k\) has \(k-1\)
+nonlinear product contributions and a doubled linear product.
+For \(k\le7\) a component therefore has at most 16 real product
+streams. For \(D\) digits the signed column bound requires
+\(9\cdot16D<2^{19}\). Rounding the capacity down to a multiple
+of 1,024 bits gives the \(79{,}872\)-bit ceiling. The mixed
+triangle has more summands and retains its \(12{,}288\)-bit
+ceiling. The ordinary trajectory and the coefficient fit can
+thus differ by orders of magnitude in precision. If no eligible
+model meets the required width, the ordinary engine can still
+advance the orbit.
 
 On a device supporting cooperative launch, the grid can compose
 neighboring intervals in the same kernel. The driver caps the
@@ -497,14 +596,32 @@ index leaves a hole. A jump \emph{to} the index can supply the
 endpoint together with its error disks.
 
 \paragraph{Fixing a node.}
-Suppose the stored dyadic label \(x_i\) differs from the true
-entrance triple by at most \(\eta_i\) in \(W_r\). Moving the
-observed ordinate to that label adds \(K_m\eta_i\) to the
-ordinate error, by \eqref{eq:newton-map-mass}. The label can
-then be treated as exact. The solver retains at most eight
-scheduled pairs per length, including the one starting at zero.
-The wide observations use file-backed storage. Each pair belongs
-to the current \(c\).
+An accurate value can accompany a much less accurate curvature.
+Carrying the largest error of the triple into every component
+would discard the useful value precision. For a triple
+\(v=(v_0,v_1,v_2)\), define
+\begin{equation}
+ W_{r,0}(v)=|v_0|,\qquad
+ W_{r,1}(v)=|v_0|+r|v_1|,\qquad
+ W_{r,2}(v)=W_r(v)=W_{r,1}(v)+r^2|v_2|/2 .
+ \label{eq:newton-part-weights}
+\end{equation}
+Every quantity is in value units. The first two components of a
+product depend only on the first two components of its factors.
+Likewise the constant term depends only on the constant terms.
+The equations for division below have the same property.
+
+Let \(x_i\) be a fixed dyadic label with input error radii \(e_i\).
+The solver checks the common full disk, then charges
+\(K_m W_{r,j}(e_i)\) to the corresponding part \(j\) of the
+ordinate using the sensitivity of \eqref{eq:newton-map-mass}.
+The conversion from the three bounds to component radii uses
+the factors \(1,1/r,2/r^2\), respectively. The label can then
+be treated as exact in every denominator. Wide observations reside
+in file-backed storage. The solver shares a squared entrance across
+the lengths requesting it at the same index. All the pairs belong
+to the current \(c\). A new parameter clears their indices even
+when a Taylor model survives the change.
 
 \paragraph{A divided difference of triples.}
 Newton interpolation requires division by differences of nodes.
@@ -519,18 +636,33 @@ The solver checks the residual of each scalar division and carries
 its uncertainty into the next equation. Colliding nodes cannot
 enter the table. A rejected node leaves the earlier diagonal
 available. At a fixed scale the solver extends this diagonal as
-new visits arrive. A change of \(r\) requires rechecking the
-labels and rebuilding the diagonal.
+new visits arrive.
+
+\paragraph{Reusing a diagonal at a different derivative scale.}
+Changing \(r\) changes the bounds used to select and evaluate
+a table. The stored coefficients, however, have absolute radii
+in units of value, slope and curvature after the label transfer
+of \eqref{eq:newton-part-weights}. When all the requested labels
+are already present in the same order at the same parameter,
+the solver first tries the stored diagonal. It checks each
+label against the new half-disk, evaluates at the current inlet,
+recomputes the three remainder products and applies the current
+endpoint checks. Success saves \(n(n-1)/2\) divisions of triples
+for \(n\) labels. Failure, an incomplete prefix or a different
+prefix at a new scale requires a fresh table for that attempt.
+Changing the Newton parameter always retires the visit table.
 
 At least two nodes are needed. The solver requires
 \(W_r(x_i)<R/2\) and charges the interpolation remainder
 \begin{equation}
  \label{eq:newton-interpolation-remainder}
- E_{\rm int}
- = M_m\prod_i \frac{2 W_r(t-x_i)}{R} .
+ E_{{\rm int},j}
+ = M_m\prod_i \frac{2 W_{r,j}(t-x_i)}{R},\qquad j=0,1,2.
 \end{equation}
-The factor two replaces the denominator \(R-W_r(x_i)\) by a
-lower bound. A small product can make a useful jump even when
+All three products use the full half-disk test. The factor two
+replaces the denominator \(R-W_r(x_i)\) by a lower bound.
+Conversion back to the value, slope and curvature disks uses
+the same three factors as for the label charge. A small product can make a useful jump even when
 a low-degree expansion at zero fails. The arithmetic errors
 of the table still count. Closely spaced nodes can make those
 errors large. Before paying for divisions the solver estimates
@@ -538,26 +670,77 @@ the analytic remainder with the helpful factors only. It also
 estimates amplification of the ordinate and label errors from
 the exponents in the Lagrange products. An unfavorable estimate
 can defer a table. A favorable one only admits the attempt.
-The solver builds and checks the full table before accepting
-an interpolated endpoint.
+For the selected prefix, the solver checks the actual diagonal,
+the three remainder products and the resulting endpoint disks
+before accepting a jump.
 
-Two inexpensive tests can rule out even the optimistic product.
-Write \(R=2^d\). If a component of the input slope has magnitude
-at least \(2^{a+1}\) and all label slopes have magnitude at most
-\(2^a\), their differences have weighted magnitude at least
-\(r2^a\). A cached maximum over the labels makes the test
-independent of the number of wide coordinates. If the slope
-test is inconclusive, the solver reads just the two value
-components of each label. The leading bit of the larger
-component of the computed difference gives a lower bound on
-the distance charged by the full estimate. For either lower
-bound \(2^e\), a factor in \eqref{eq:newton-interpolation-remainder}
-can save at most \(\max(0,d-1-e)\) bits. If even the sum over
-all scheduled pairs with known endpoints cannot make the
-product small enough, the solver skips the divisions.
-A zero or indistinguishable difference takes the longer path.
+Two inexpensive tests can rule out the optimistic \emph{value}
+product before building a table. Write \(R=2^d\). If a component
+of the input value center has magnitude at least \(2^{a+1}\)
+and all label values have magnitude below \(2^a\), each distance
+is at least \(2^a\). A cached maximum often answers the question
+without loading the wide labels. Otherwise the two actual center
+subtractions on the working grid supply a per-node lower bound.
+For either bound \(2^e\), a helpful factor can save at most
+\(\max(0,d-1-e)\) bits. The solver can defer the divisions if
+the sum over all available pairs is insufficient. A vanishing
+difference goes through the more detailed evaluation. A gap in
+the slopes alone cannot exclude a useful value approximation.
 \Cref{subsec:proof-newton-table,subsec:proof-newton-adaptive}
 give the analytic and arithmetic arguments.
+
+\paragraph{When to collect more visits.}
+A scheduled endpoint can interrupt a GPU batch. Adding a node to
+a table of \(n\) accepted labels also requires \(n\) divisions of
+triples. Each length therefore starts each pass with space for
+eight requests, including the critical entrance at zero. A
+request retires when the trajectory reaches or crosses its
+endpoint. Only an exact index match supplies an observation.
+After all the requests have retired, the solver can double the
+limit successively to 16, 32, 64 and 128. A larger schedule opens at a return
+inside the half-domain. The available pairs must lack two
+eligible nodes or still need analytic gain at the requested
+accuracy. A polynomial must also fail to supply a usable jump.
+The current entrance can supply the first request of the new
+tier. A large estimate for ordinate noise alone cannot trigger
+growth.
+
+Let \(P\) be the requested period and \(s\) the current index.
+A pair requested here becomes usable at \(s+m\). Its earliest
+possible jump then ends at \(s+2m\). For any new nonzero
+entrance, the scheduler therefore requires
+\(m\le\lfloor(P-s)/2\rfloor\). At equality a final use can still
+fit. The check avoids forcing a batch boundary to acquire a pair
+that would expire before its first possible use
+(\cref{subsec:proof-newton-work}). A valid level can still
+supply a polynomial late in the pass. The solver keeps the
+variation bound of a self-admissible level even when no new pair
+can be scheduled. Otherwise each subsequent close return in
+the same length range could trigger a scan of the full prefix.
+
+The forecast allows eight bits of slack when deciding whether
+to try a table. With more than eight observations available, the
+solver stops reading at the first prefix of at least eight that
+meets the estimate without that slack, retaining terms already
+prepared at the same scale. If none does, the original admission
+test applies to all available pairs. The reported peak counts
+nodes actually inserted. For a fresh table with no collisions,
+the five capacities require at most 28, 120, 496, 2,016 and 8,128
+divisions, respectively. Growing a fixed diagonal from 64 to 128
+entries adds 6,112 divisions. Only inserted entries allocate wide
+coefficients. A table entry holds two triples, one for the
+node and one for the coefficient. At \(b\) bits per real
+component, \(n\) entries therefore occupy approximately
+\(12nb/8\) bytes of significands, excluding the archive and
+scratch. The projected cost of a full table grows linearly in
+storage and quadratically in checked divisions. In contrast to
+the reference count in
+\cref{subsec:hybrid-jumps}, the count here includes the entrance
+at zero. Rebuilding at a different scale incurs a separate
+cost. The bound in \cref{subsec:proof-newton-adaptive} explains
+why closer labels can reduce the analytic remainder while the
+noise test remains necessary. A failed proposal leaves ordinary
+recurrence and other checked lengths available.
 
 \subsection{Choosing precision and an engine}
 \label{subsec:newton-adaptive-width}
@@ -595,6 +778,16 @@ at more parameters. Later corrections predict the remaining
 displacement from their error and local curvature. The goal
 never decreases after the initial bid. Search estimates affect
 scheduling only.
+
+A bare seed can lack a search residual. For a zero residual
+field, \(s>12{,}288\) and \(p\ge64\), the initial proposal uses
+zero predicted residual bits, giving \(\min(P_c,s+64)\).
+The period gate allows at least two minimum-size blocks.
+Starting directly at \(P_c\) could make every early coefficient
+request exceed its grid. A very close seed can instead require
+a higher-goal retry. A saved correction has its own goal and
+resumes under the checkpoint rules below. No zeros are inferred
+in the orbit from the missing search data.
 
 The width proposal begins at \(G\) plus one limb. On the initial
 training pass and on a fresh family retry the solver first raises
@@ -940,7 +1133,11 @@ can also be polynomial jumps. Counts accumulate over all
 corrections, so the number of skips can exceed the period.
 
 Preparation time includes scalar reconstruction and the CPU
-joins shown separately. A shared snapshot saves a fit at a
+joins shown separately. Scalar reconstruction can overlap a CUDA
+batch, so adding the individual durations can double count time.
+The measured peak counts logical map data, including the active
+window, replay cuts, packed grids and digit buffers. It excludes
+allocator capacity, process working set and device residency. A shared snapshot saves a fit at a
 shorter length. Reused coefficient rows save the beginning
 of a longer one. A reused scalar row saves the base recurrence
 even if a different degree requires new coefficients. Device

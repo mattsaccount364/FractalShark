@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AbortMonitor.h"
+#include "ConsoleLog.h"
 #include "Environment.h"
 #include "RefOrbit/RefOrbitAdaptivePolynomial.h"
 
@@ -108,7 +109,7 @@ public:
         // A GPU quote is not evidence of a GPU start. Auto can begin
         // below its crossover. Freeze the target before the first row,
         // even if a later stage runs on a different engine.
-        m_Stats.GpuTarget = Route(full, false) != RefOrbitProductRoute::Cpu;
+        m_Stats.GpuTarget = StartingRoute() != RefOrbitProductRoute::Cpu;
         m_Anchor.SetWorkingBits(full);
         mpf_set(m_Anchor.Real(), cx);
         mpf_set(m_Anchor.Imag(), cy);
@@ -136,6 +137,22 @@ public:
     }
 
     RefOrbitProductRoute
+    StartingRoute() const
+    {
+        // Explicit extra bits may cross a performance threshold. The
+        // nominal start still defines the full-width comparison arithmetic.
+        const auto start = m_Decision.Precision.Start;
+        if (start == RefOrbitBackend::AdaptiveGpuDirect)
+            return RefOrbitProductRoute::Direct;
+        if (start == RefOrbitBackend::AdaptiveGpuNtt)
+            return RefOrbitProductRoute::Transform;
+        if (RefOrbitBackendPolicy::IsAdaptiveCpu(start))
+            return RefOrbitProductRoute::Cpu;
+        // Direct generator tests can supply a raw device plan.
+        return Route(m_Full, false);
+    }
+
+    RefOrbitProductRoute
     Route(uint32_t bits, bool resident) const
     {
         // Only the automatic policy may cross from one engine to another.
@@ -149,6 +166,10 @@ public:
             case RefOrbitBackend::AdaptiveGpuNtt:
                 return RefOrbitProductRoute::Transform;
             case RefOrbitBackend::AdaptiveReturnMap:
+                // An exact recovery at the full CPU width must use MPIR,
+                // even if Custom raised that width past GPU admission.
+                if (bits == m_Full && RefOrbitBackendPolicy::IsAdaptiveCpu(m_Decision.Precision.Start))
+                    return RefOrbitProductRoute::Cpu;
                 return SelectRefOrbitProductRoute(bits, resident);
             default:
                 throw FractalSharkSeriousException("Invalid adaptive reference backend");
@@ -519,7 +540,15 @@ public:
         m_Error = {};
         ++m_Stats.CheckpointRestores;
         m_Stats.Replayed += uint64_t(m_ExactAfterStep);
+        // A terminal miss can be many millions of steps from the retained
+        // checkpoint. Report deciles without advancing the publication cursor.
+        const auto stride = std::max<uint64_t>(RefOrbitCaptureBatchSize, (index - first) / 10);
+        uint64_t nextReport = stride;
         for (auto j = first; j < index; ++j) {
+            if (j - first == nextReport) {
+                Log::LogLine(__FILE__, __LINE__) << "Adaptive exact recovery Z" << j << " / Z" << index;
+                nextReport += stride;
+            }
             if ((j & (AbortMonitor::AbortCheckInterval - 1)) == 0 &&
                 AbortMonitor::GetStopCalculatingGlobal()) {
                 cancelled = true;
@@ -594,6 +623,18 @@ public:
         }
     }
 
+    std::pair<RefOrbitBackend, uint32_t>
+    CurrentProgress() const
+    {
+        const auto engine =
+            m_LastRoute == RefOrbitProductRoute::Transform          ? RefOrbitBackend::AdaptiveGpuNtt
+            : m_LastRoute == RefOrbitProductRoute::Direct           ? RefOrbitBackend::AdaptiveGpuDirect
+            : m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT3 ? RefOrbitBackend::AdaptiveCpuMT3
+            : ParallelCpu(m_LastBits)                               ? RefOrbitBackend::AdaptiveCpuMT2
+                                                                    : RefOrbitBackend::AdaptiveCpuST;
+        return {engine, m_LastBits};
+    }
+
 private:
     void
     SaveExact(uint64_t index, const ScopedMpirComplex &state, bool afterStep)
@@ -626,6 +667,8 @@ private:
         m_Stats.FractionBits = window;
         m_LastRoute = route;
         m_LastBits = bits;
+        if (m_Stats.StartingEngine == RefOrbitBackend::Auto)
+            m_Stats.StartingEngine = CurrentProgress().first;
     }
 
     bool
@@ -662,7 +705,7 @@ private:
     StartBatch(uint64_t index, uint32_t requested, bool restoring)
     {
         const bool initial = index == 1 && !restoring;
-        const auto route = Route(requested, m_Capture.Active());
+        const auto route = initial ? StartingRoute() : Route(requested, m_Capture.Active());
         if (route == RefOrbitProductRoute::Cpu) {
             Stop();
             RecordWidth(requested, std::min(m_Anchor.Bits(), m_Window), route);
@@ -689,7 +732,9 @@ private:
                                  initial ? nullptr : &m_Anchor,
                                  m_Window,
                                  m_Window < m_Cap,
-                                 m_Decision.Backend == RefOrbitBackend::AdaptiveGpuDirect))
+                                 m_Decision.Backend == RefOrbitBackend::AdaptiveGpuDirect ||
+                                     (initial && route == RefOrbitProductRoute::Direct &&
+                                      m_Decision.Precision.Guard.Mode == RefOrbitGuardMode::Custom)))
                 return false;
             // Transfer to a new grid can only add error, even when a
             // previous state is widened. Keep the incoming uncertainty.
@@ -737,6 +782,8 @@ private:
     bool
     ParallelCpu(uint32_t bits) const
     {
+        if (bits == m_Full && m_Decision.Precision.Start == RefOrbitBackend::AdaptiveCpuST)
+            return false;
         return m_Decision.Backend == RefOrbitBackend::AdaptiveCpuMT2 ||
                (m_Decision.Backend == RefOrbitBackend::AdaptiveReturnMap && m_Workers &&
                 bits >= RefOrbitBackendPolicy::AdaptiveParallelBits && m_ParallelCapable);

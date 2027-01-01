@@ -88,6 +88,11 @@ public:
                                                              size_t height) const;
     static HighPrecision ComputeZoomFactorForRadius(const HighPrecision &radius);
     HighPrecision ComputeZoomFactor(const PointZoomBBConverter &ptz) const;
+    const FeatureFinderExecution &
+    GetExecution() const
+    {
+        return m_Execution;
+    }
     void SetRefined();
     bool IsRefined() const;
     bool
@@ -126,6 +131,7 @@ private:
     IterTypeFull NumIterationsAtFind{};
 
     bool Refined{false};
+    FeatureFinderExecution m_Execution{};
     std::optional<FeatureFinderAdaptiveStats> m_AdaptiveStats;
 };
 

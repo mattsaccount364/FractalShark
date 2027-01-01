@@ -107,6 +107,7 @@ struct Layout {
     std::vector<RefOrbitDrawing::Point> Occupied;
     std::vector<Box> Reserved;
     std::vector<Link> Links;
+    RefOrbitLensLayout *Live{};
 
     bool
     Free(Box box) const
@@ -134,14 +135,22 @@ struct Layout {
         const double right = Width - left;
         const double first = second ? lower : upper;
         const double last = second ? upper : lower;
-        for (const RefOrbitDrawing::Point p : {RefOrbitDrawing::Point{left, first},
-                                               {right, first},
-                                               {left, last},
-                                               {right, last},
-                                               {Width / 2, first},
-                                               {Width / 2, last},
-                                               {left, Height / 2},
-                                               {right, Height / 2}}) {
+        const std::array<RefOrbitDrawing::Point, 8> positions{{{left, first},
+                                                               {right, first},
+                                                               {left, last},
+                                                               {right, last},
+                                                               {Width / 2, first},
+                                                               {Width / 2, last},
+                                                               {left, Height / 2},
+                                                               {right, Height / 2}}};
+        const size_t preferred = Live ? Live->Slots[second] : SIZE_MAX;
+        // Try the previous slot first. A moving source, a new orbit point
+        // or a wider caption can invalidate it even during the hold.
+        for (size_t i = 0; i <= positions.size(); ++i) {
+            const auto slot = i == 0 ? preferred : i - 1;
+            if (slot >= positions.size() || (i && slot == preferred))
+                continue;
+            const auto p = positions[slot];
             // In a portrait window the source can be directly below
             // the lens. Move the caption above it to keep the link clear.
             const Link link{p, source};
@@ -159,6 +168,8 @@ struct Layout {
                 continue;
             Reserved.push_back(bounds);
             Links.push_back(link);
+            if (Live)
+                Live->Slots[second] = slot;
             return LensPosition{p, above ? p.Y - radius - 22 * Scale : p.Y + radius + 10 * Scale};
         }
         return std::nullopt;
@@ -331,7 +342,9 @@ struct RefOrbitDensity::Cluster {
 };
 
 void
-RefOrbitDensity::DrawReturns(std::span<Color16> pixels, size_t reservedRows) const
+RefOrbitDensity::DrawReturns(std::span<Color16> pixels,
+                             size_t reservedRows,
+                             RefOrbitLensLayout *live) const
 {
     const double side = double(std::min(m_Width, m_Height));
     // Leave small or crowded displays as plain density maps. A long
@@ -454,6 +467,26 @@ RefOrbitDensity::DrawReturns(std::span<Color16> pixels, size_t reservedRows) con
     if (second && before(*second, *first))
         std::swap(first, second);
 
+    if (live) {
+        layout.Live = live;
+        // Preserve the subjects, never stale magnified pixels. A cluster
+        // which has left the rolling history gives up its slot immediately.
+        const auto retained = [&](size_t peak, const Cluster *other) -> const Cluster * {
+            if (peak != SIZE_MAX)
+                for (const auto &cluster : clusters)
+                    if (&cluster != other && cluster.Extent && neighbors(point(peak), cluster.Source))
+                        return &cluster;
+            return nullptr;
+        };
+        const auto *a = retained(live->Peaks[0], nullptr);
+        const auto *b = retained(live->Peaks[1], a);
+        if (a || b) {
+            first = a ? a : busiest(b);
+            second = b ? b : busiest(first);
+        }
+        live->Peaks = {first ? first->Peak : SIZE_MAX, second ? second->Peak : SIZE_MAX};
+    }
+
     const RefOrbitDrawing::Canvas canvas{pixels, m_Width};
     const double pixelsPerUnit = std::min(m_ScaleX, m_ScaleY);
     // Clipped samples still occupy the recent history. Panning can change
@@ -480,12 +513,12 @@ RefOrbitDensity::DrawReturns(std::span<Color16> pixels, size_t reservedRows) con
 }
 
 void
-RefOrbitDensity::Colorize(std::span<Color16> pixels, size_t reservedRows) const
+RefOrbitDensity::Colorize(std::span<Color16> pixels, size_t reservedRows, RefOrbitLensLayout *live) const
 {
     if (!m_Width || !m_Height || m_Width > SIZE_MAX / m_Height || pixels.size() != m_Width * m_Height)
         return;
     std::fill(pixels.begin(), pixels.end(), Background);
-    DrawReturns(pixels, reservedRows);
+    DrawReturns(pixels, reservedRows, live);
     ForEachOccupied(
         [&](size_t x, size_t y, uint64_t visits) { pixels[y * m_Width + x] = VisitColor(visits); });
 }

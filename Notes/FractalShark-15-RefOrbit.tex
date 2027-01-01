@@ -109,10 +109,12 @@ policy decision through cache lookup and construction.
         and residency and checks any proposed shortcuts
         (\cref{subsec:hybrid-width}). In conventional \code{Auto},
         the estimated precision selects \code{STPeriodicity}
-        below $640$ bits, \code{MTPeriodicity3} from $640$ through $4{,}095$ bits,
-        \code{MTPeriodicity3PerturbMTHighMTMed3} from $4{,}096$ through
-        $8{,}191$ bits, and MT9 from $8{,}192$ bits when at least nine logical
+        below $640$ bits, \code{MTPeriodicity3} from $640$ through $8{,}191$ bits,
+        and dynamic MT9 from $8{,}192$ bits when at least nine logical
         processors are available. The CPU branch otherwise uses MT3.
+        High-precision intermediate reuse requires an explicit choice.
+        Its additional padding and tapes would change the cost and width
+        of a conventional baseline.
         When dynamic MT9 is available, CUDA takes priority from
         $14{,}336$ estimated bits. With fewer than nine logical processors
         the threshold is $12{,}288$ bits. Both cases require a compatible
@@ -223,7 +225,7 @@ alternatives on each machine.
 \subsection{Manual reference orbit precision}
 \label{subsec:reference-precision-override}
 
-The \emph{Override Reference Orbit Precision} item in the
+The \emph{Reference precision} submenu in the
 \emph{Reference Orbit} menu controls the precision of newly computed
 reference orbits. Enter a width in bits or enter zero to restore the
 viewport-based calculation described in \cref{par:precision-heuristics}.
@@ -237,14 +239,17 @@ precision; the library rounds the request up to its minimum and whole
 limbs. For example, on a 64-bit-limb build a request of 214 bits uses a
 width of 256 bits. If the selected CPU backend is dynamic MT9,
 its fixed-width implementation computes the reference. For the
-return maps in \cref{sec:ref-orbit-return-maps}, the rounded width
-sets the full-width comparison for the starting engine. Adaptive can vary the
+return maps in \cref{sec:ref-orbit-return-maps}, the rounded base
+sets the coordinate grid. A custom guard can widen the comparison
+arithmetic at that fixed coordinate. Automatic guards add zero when
+the base is explicit (\cref{par:hybrid-guard}). Adaptive can vary the
 arithmetic and capture widths independently of that target
 (\cref{subsec:hybrid-width}). A replacement orbit follows its own
 generator's precision policy (\cref{subsec:return-map-delivery}).
 Backends with authoritative orbit reuse request \(b+680\) bits
 for the authoritative orbit, preserving the difference between
-the automatic reuse and ordinary guards. Intermediate replay
+the reuse and ordinary margins at an automatically calculated
+base width. Intermediate replay
 continues to request 800 bits.
 Auto still uses the viewport estimate to decide GPU eligibility.
 If the GPU qualifies, the arithmetic choice uses the requested
@@ -270,6 +275,32 @@ request at the same setting asks for $214+(800-120)=894$ bits
 before rounding, or 14 limbs (896 bits). The 680-bit increment
 preserves the difference between the two guard policies. It does
 not change the sampling lattice or the pixel arithmetic.
+
+\paragraph{Pinning an interactive reference.}
+The normal cache checks require a reference center inside the current
+view. After a periodic stop, they also require a positive generation
+radius no larger than the current view radius. Zooming in can break
+that condition in one wheel movement. A smaller radius can postpone
+the stopping decision. The stored orbit alone need not contain
+enough points to answer the new test.
+
+\emph{Pin reference orbit} records the generation of the displayed
+source. An orbit converted to paired floats retains the identity of
+its binary64 source. While pinned, an interactive render can keep
+that source outside the new view, below the new precision estimate,
+or after a change in the required stopping radius. Render Details
+and the image overlay identify the failed checks. A visible warning
+means that the old reference may miss detail. The error guarantee
+for its original coordinate and published points does not prove
+that the pin supplies the new view's required length or accuracy.
+
+The pin does not authorize incompatible arithmetic types, storage
+settings, explicit precision requests or incomplete iteration ranges.
+A missing compatible source produces a recoverable error instead of a
+silent full rebuild. The LA table still has to satisfy its own key.
+Explicit cache clearing or changing the base precision releases
+the pin. Offline exports and feature refinement use their own
+selection rules.
 
 \subsection{Single-threaded authoritative orbit}
 \label{subsec:ref-orbit-st}

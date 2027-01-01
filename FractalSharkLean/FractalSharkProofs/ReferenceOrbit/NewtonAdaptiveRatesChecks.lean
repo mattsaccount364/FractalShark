@@ -131,6 +131,12 @@ example : ‖(-1073741825/1073741824 : ℂ) - (-1)‖ ≤ 1/4*dyadic 24 := by
 #print axioms linear
 #print axioms stored
 #print axioms center
+-- At the end of a long solve a value-only fit can appear attractive
+-- even when its 10820-bit relative slope is insufficient.
+example : mixedBits 74392 58863 = 15529 := by decide
+example : mixedBits 86960 86960 = 128 := by decide
+#print axioms mixed_minimum
+#print axioms mixed_slope
 #print axioms newton
 #print axioms halley
 

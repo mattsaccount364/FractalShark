@@ -129,6 +129,7 @@ struct RenderFacts {
     uint32_t Antialiasing{}, PaletteDepth{};
     uint64_t CoordinateBits{}, PolicyBits{};
     uint64_t OverallMs{}, PixelMs{}, SaveMs{}, LoadMs{}, FeatureMs{}, RefinementMs{};
+    FeatureFinderExecution LastRefinement{};
     std::optional<FeatureFinderAdaptiveStats> LastAdaptiveFeatureFinder;
     bool Recolored{};
     bool Progressive{};
@@ -667,6 +668,7 @@ private:
     void RememberSettings(const PresentedViewState &view);
     bool PreviewIsCurrent(uint64_t displayEpoch, uint64_t enqueueGeneration) const;
     bool PreparePreview(RenderFrame &frame);
+    bool RefreshPreviewStatus();
     void ForgetPreview();
     RenderWorkItem SnapshotCurrentState() const;
 
@@ -770,6 +772,7 @@ private:
     RenderFrame m_HostLastFrame{};
     // Only accessed by the active presenter (native worker or host GL thread).
     RenderFrame m_VisiblePreview{};
+    std::atomic<RefOrbitPhase> m_ReferencePhase{RefOrbitPhase::Advancing};
     FractalShark::FeatureOverlayVisibility m_FeatureOverlay{
         FractalShark::FeatureOverlayVisibility::Visible};
 

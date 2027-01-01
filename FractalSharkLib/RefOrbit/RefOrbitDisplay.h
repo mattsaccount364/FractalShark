@@ -15,6 +15,14 @@
 
 namespace FractalShark {
 
+// Only live previews retain this small preference between frames. Pixel
+// addresses identify the two neighborhoods. Slots index the fixed, collision-
+// checked lens positions. Neither points nor images survive in this record.
+struct RefOrbitLensLayout {
+    std::array<size_t, 2> Peaks{SIZE_MAX, SIZE_MAX};
+    std::array<size_t, 2> Slots{SIZE_MAX, SIZE_MAX};
+};
+
 // The reference generation is the identity of the orbit (including its exact c).
 // Coordinates are projected once per redraw. No orbit pointers survive the visit.
 struct RefOrbitDisplay {
@@ -123,7 +131,12 @@ public:
         Colorize(std::span<Color16>{pixels}, 0);
     }
 
-    void Colorize(std::span<Color16> pixels, size_t reservedRows) const;
+    void
+    Colorize(std::span<Color16> pixels, size_t reservedRows) const
+    {
+        Colorize(pixels, reservedRows, nullptr);
+    }
+    void Colorize(std::span<Color16> pixels, size_t reservedRows, RefOrbitLensLayout *live) const;
 
 private:
     // An HDR sample can be nonzero even when its overview projection
@@ -197,7 +210,7 @@ private:
     }
 
     struct Cluster;
-    void DrawReturns(std::span<Color16> pixels, size_t reservedRows) const;
+    void DrawReturns(std::span<Color16> pixels, size_t reservedRows, RefOrbitLensLayout *live) const;
 
     // 2 KiB per occupied tile balances scattered orbits against the cost
     // of a hash lookup for every point in a dense cluster.

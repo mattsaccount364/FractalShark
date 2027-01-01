@@ -5,8 +5,11 @@
 #include "TaskWorkers.h"
 
 #include <memory>
+#include <utility>
 
 namespace FractalShark {
+
+struct RefOrbitProgressSink;
 
 enum class RefOrbitAdaptiveSource { Direct, Repeat, Endpoint, Cancelled, Restart };
 
@@ -35,7 +38,8 @@ public:
                               uint64_t limit,
                               RefOrbitSampleFormat format,
                               const RefOrbitDecision &decision,
-                              Platform::TaskWorkers *workers);
+                              Platform::TaskWorkers *workers,
+                              const RefOrbitProgressSink *progress);
     ~RefOrbitAdaptiveGenerator();
     RefOrbitAdaptiveGenerator(const RefOrbitAdaptiveGenerator &) = delete;
     RefOrbitAdaptiveGenerator &operator=(const RefOrbitAdaptiveGenerator &) = delete;
@@ -61,6 +65,8 @@ public:
             [](void *p, mpf_srcptr x, mpf_srcptr y) { return (*static_cast<Publish *>(p))(x, y); },
             &publish);
     }
+    // Current recurrence engine and active bit width, for a live preview.
+    std::pair<RefOrbitBackend, uint32_t> CurrentProgress() const;
     RefOrbitReturnMapStats FinishRefOrbit() const;
 
 private:

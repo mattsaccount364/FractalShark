@@ -2166,6 +2166,20 @@ GetViewPreset(size_t view,
             break;
         }
 
+        case 36: {
+#include "LargeCoords36.h"
+
+            PointZoomBBConverter convert{HighPrecision{strX},
+                                         HighPrecision{strY},
+                                         HighPrecision{strZoomFactor},
+                                         PointZoomBBConverter::TestMode::Enabled};
+            CopyBounds(convert, result);
+            result.numIterations = 2'147'483'646;
+            result.gpuAntialiasing = 4;
+            result.iterType = IterTypeEnum::Bits64;
+            break;
+        }
+
         case 0:
         default:
             // minX = HighPrecision{ "-2.5" };

@@ -90,6 +90,29 @@ theorem triangle_count (m : ℕ) : 2 * cells m + m = m^2 := by
     rw [cells]
     nlinarith only [ih]
 
+/-- A pair requested at i is ready at i+p, and may only be used
+in this pass at the same length p. The quotient test is exact as
+a scheduling constraint. Geometry and precision may still rule out
+all of these endpoints. -/
+theorem visit_window {i p last : ℕ} (inside : i ≤ last) :
+    (∃ s : ℕ, i + p ≤ s ∧ s + p ≤ last) ↔ p ≤ (last - i) / 2 := by
+  constructor
+  · rintro ⟨s, ready, finish⟩
+    omega
+  · intro room
+    exact ⟨i+p, le_rfl, by omega⟩
+
+/-- Extending a fixed diagonal by n distinct labels divides against
+all m old nodes and against the growing suffix. Rechecking a complete
+diagonal by evaluation alone needs no new quotient cells. -/
+theorem extend_cells (m n : ℕ) : cells (m+n) = cells m + m*n + cells n := by
+  induction n with
+  | zero => simp [cells]
+  | succ n ih =>
+    change cells (m+n) + (m+n) = cells m + m*(n+1) + (cells n+n)
+    rw [ih]
+    ring
+
 /-- Exact savings in checked divisions at fixed nodes and error
 allowances. Recomputing gates for new parameters is still required. -/
 theorem saved_cells (m n : ℕ) : cells m + n*cells m = (n+1)*cells m := by ring

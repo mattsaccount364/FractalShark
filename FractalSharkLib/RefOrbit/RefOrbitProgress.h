@@ -3,6 +3,7 @@
 #include "RefOrbit/RefOrbitBackendPolicy.h"
 #include "RefOrbit/RefOrbitDisplay.h"
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -41,11 +42,40 @@ struct RefOrbitProgressInfo {
     std::string Description() const;
 };
 
+// The worker can be busy for seconds without publishing another orbit
+// point. The presenter reads this hint independently of the queued frame.
+// No renderer data or progress counts are synchronized by the hint.
+enum class RefOrbitPhase { Advancing, Fitting, Interpolating, Recovering, Rendering };
+
 // One scoped sink, owned by the interactive render worker during CalcFractal.
 struct RefOrbitProgressSink {
     size_t Width, Height;
     std::function<bool()> Current;
     std::function<void(const RefOrbitProgressInfo &, const RefOrbitDensity &)> Publish;
+    std::atomic<RefOrbitPhase> *Phase{};
+};
+
+// Nested operations restore the previous hint even on cancellation. The
+// producer owns the scope and the render pool outlives all of its workers.
+class ScopedRefOrbitPhase {
+public:
+    ScopedRefOrbitPhase(const RefOrbitProgressSink *sink, RefOrbitPhase phase)
+        : m_Hint(sink ? sink->Phase : nullptr)
+    {
+        if (m_Hint)
+            m_Previous = m_Hint->exchange(phase, std::memory_order_relaxed);
+    }
+    ~ScopedRefOrbitPhase()
+    {
+        if (m_Hint)
+            m_Hint->store(m_Previous, std::memory_order_relaxed);
+    }
+    ScopedRefOrbitPhase(const ScopedRefOrbitPhase &) = delete;
+    ScopedRefOrbitPhase &operator=(const ScopedRefOrbitPhase &) = delete;
+
+private:
+    std::atomic<RefOrbitPhase> *m_Hint;
+    RefOrbitPhase m_Previous{};
 };
 
 class RefOrbitProgress {
@@ -173,7 +203,16 @@ struct RefOrbitProgressFrame {
     // together when a regular frame replaces the live preview.
     std::unique_ptr<Color16[]> Spare{};
 
+    // Presenter-only state. The live status can change while the density,
+    // iteration counter and activity marker remain exactly as published.
+    RefOrbitLensLayout Lenses{};
+    std::chrono::steady_clock::time_point HoldUntil{}, Presented{};
+    int64_t IdleSeconds{};
+    double StripScale{};
     void Colorize(std::span<Color16> pixels);
+    bool RefreshStatus(std::span<Color16> pixels,
+                       RefOrbitPhase phase,
+                       std::chrono::steady_clock::time_point now);
 };
 
 } // namespace FractalShark

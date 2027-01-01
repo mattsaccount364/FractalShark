@@ -33,6 +33,7 @@ enum class FeatureFinderPolishStatus {
 struct FeatureFinderPolishResult {
     FeatureFinderPolishStatus status;
     uint32_t iterations;
+    FeatureFinderExecution Execution{};
 };
 
 template <class IterType, class T, PerturbExtras PExtras>

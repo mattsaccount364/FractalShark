@@ -153,7 +153,7 @@ TEST(MenuState_WindowsNativeRadioIndicators)
         }
     };
     visit(visit, root.GetPopup(), menu);
-    ASSERT_EQ(checked, size_t{15});
+    ASSERT_EQ(checked, size_t{17});
     ASSERT_TRUE(sawRestart && sawMnemonic);
 }
 

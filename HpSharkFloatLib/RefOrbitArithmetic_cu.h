@@ -72,20 +72,12 @@ SubP(uint64_t a, uint64_t b)
     return (a >= b) ? (a - b) : (a + HpShark::NTT::MagicPrime - b);
 }
 
-template <class SharkFloatParams>
+// The independent interpolation products share the field operation
+// with the fused orbit kernels, without fabricating an orbit debug
+// context. The instrumented entry point below still charges every call.
 static __device__ SharkForceInlineReleaseOnly uint64_t
-MontgomeryMul(cooperative_groups::grid_group &grid,
-              cooperative_groups::thread_block &block,
-              DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
-              uint64_t a,
-              uint64_t b)
+MontgomeryProduct(uint64_t a, uint64_t b)
 {
-    // Debug instrumentation (optionally compiled out via if constexpr).
-    // Count as 7 "64-bit mul-equivalents": 3 for a*b, 3 for m*p, 1 for the add path.
-    if constexpr (HpShark::DebugGlobalState) {
-        DebugMultiplyIncrement<SharkFloatParams>(debugCombo, grid, block, 7);
-    }
-
     // ---------------------------------------------------------------------
     // The modulus for this Montgomery domain is HpShark::NTT::MagicPrime.
     // Montgomery reduction computes:
@@ -107,9 +99,9 @@ MontgomeryMul(cooperative_groups::grid_group &grid,
     // PTX is used to explicitly control 128-bit math via mul.lo/mul.hi and add.cc/addc.
     // ---------------------------------------------------------------------
 
-    uint64_t tLo, tHi;   // 128-bit product of a*b
-    uint64_t m;          // m = tLo * MagicPrimeInv (mod 2^64)
-    uint64_t mpLo, mpHi; // 128-bit product m * MagicPrime
+    uint64_t tLo, tHi;           // 128-bit product of a*b
+    [[maybe_unused]] uint64_t m; // asm intermediate, tLo * MagicPrimeInv (mod 2^64)
+    uint64_t mpLo, mpHi;         // 128-bit product m * MagicPrime
 
     // ---------------------------------------------------------------------
     // Compute:
@@ -188,6 +180,22 @@ MontgomeryMul(cooperative_groups::grid_group &grid,
     }
 
     return r; // Fully normalized Montgomery product mod p
+}
+
+template <class SharkFloatParams>
+static __device__ SharkForceInlineReleaseOnly uint64_t
+MontgomeryMul(cooperative_groups::grid_group &grid,
+              cooperative_groups::thread_block &block,
+              DebugGlobalCount<SharkFloatParams> *SharkRestrict debugCombo,
+              uint64_t a,
+              uint64_t b)
+{
+    // Debug instrumentation (optionally compiled out via if constexpr).
+    // Count as 7 "64-bit mul-equivalents": 3 for a*b, 3 for m*p, 1 for the add path.
+    if constexpr (HpShark::DebugGlobalState) {
+        DebugMultiplyIncrement<SharkFloatParams>(debugCombo, grid, block, 7);
+    }
+    return MontgomeryProduct(a, b);
 }
 
 template <class SharkFloatParams>

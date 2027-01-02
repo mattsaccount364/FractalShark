@@ -1,6 +1,6 @@
 module
 
-import FractalSharkProofs.ReferenceOrbit.ReturnMapPassages
+public import FractalSharkProofs.ReferenceOrbit.ReturnMapPassages
 import Mathlib.Tactic.IntervalCases
 import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Positivity
@@ -81,9 +81,38 @@ theorem view34_squares {c : ℂ} {z : ℕ → ℂ} {ν : ℝ} {n : ℕ} {A m : �
   rw [← zpow_add₀ (by norm_num : (2:ℝ) ≠ 0)]
   exact zpow_le_zpow_right₀ (by norm_num) (by omega)
 
+/-- A separate exclusion hypothesis makes the possible training starts
+exhaustive. For a target at 5p the only nonzero earlier entrances are
+then p, 2p, 3p and 4p. The selector tests squared inputs below 2^-542465,
+so using a radius of 2^-271232 permits a little more than it requires. -/
+theorem view34_starts {c : ℂ} {z : ℕ → ℂ} {ν : ℝ} {n : ℕ} {A m : ℕ → ℝ}
+    (table : Passage z ν ((2:ℝ)^(-542466:ℤ)) 22680804 A m)
+    (run : Trace c z ν n) (noise : ν ≤ (2:ℝ)^(-2161332:ℤ))
+    (first : ‖z 22680804‖ ≤ 3 * (2:ℝ)^(-540179:ℤ))
+    (growth : A 22680804 ≤ (2:ℝ)^(540184:ℤ))
+    (away : ∀ j, 1 ≤ j → j < 22680804 → (2:ℝ)^(-271232:ℤ) + m j < ‖z j‖)
+    {s : ℕ} (available : 5*22680804 ≤ n) (prior : s < 5*22680804)
+    (visit : ‖z s * z s‖ ≤ (2:ℝ)^(-542465:ℤ)) : ∃ i < 5, s = i*22680804 := by
+  refine visit_grid table.positive ?_ away prior ?_
+  · intro i hi
+    cases i with
+    | zero =>
+      intro j lo last
+      rw [zero_mul, zero_add, sub_self, norm_zero]
+      have aj := table.unit j lo last.le
+      have upper := table.fits j lo last
+      have plus := run.nonneg
+      exact le_trans (mul_nonneg (zero_le_one.trans aj) (by positivity)) upper
+    | succ k =>
+      exact view34_interiors table run noise first growth k (by omega) (by omega)
+  · rw [norm_mul] at visit
+    apply le_of_sq_le_sq _ (by positivity)
+    rw [pow_two, pow_two, ← zpow_add₀ (by norm_num : (2:ℝ) ≠ 0)]
+    exact visit.trans (zpow_le_zpow_right₀ (by norm_num) (by decide))
+
 -- Zero and three distinct nonzero squares. Each factor buys at least
 -- 406,830 bits, even if all four distances attain the diameter.
-theorem view34_four_nodes {c : ℂ} {z : ℕ → ℂ} {ν : ℝ} {n : ℕ} {A m : ℕ → ℝ}
+public theorem view34_four_nodes {c : ℂ} {z : ℕ → ℂ} {ν : ℝ} {n : ℕ} {A m : ℕ → ℝ}
     (table : Passage z ν ((2:ℝ)^(-542466:ℤ)) 22680804 A m)
     (run : Trace c z ν n) (available : 22680804 ≤ n)
     (xs : Finset ℂ) (t : ℂ) (count : xs.card = 4)
@@ -113,6 +142,8 @@ theorem view34_four_nodes {c : ℂ} {z : ℕ → ℂ} {ν : ℝ} {n : ℕ} {A m 
 #print axioms Passage.cluster
 #print axioms Passage.spacing
 #print axioms Passage.history_room
+#print axioms visit_grid
+#print axioms view34_starts
 #print axioms view34_interiors
 #print axioms view34_squares
 #print axioms view34_four_nodes

@@ -47,14 +47,17 @@ theorem spare_of_reserved (ready : Reserved fmt x m w) (pos : 0 < m) :
       have d := (abs_add_le (g-x) (x-y)).trans (add_le_add current moved)
       rw [sub_add_sub_cancel] at d
       exact InterpolatedReturnMap.upper lower h.distance d
-  | @fast g E current gate margin =>
+  | @window g E origin current gate margin =>
     have unit : 0 < (2:ℝ)^(gate.e-digits fmt) := by positivity
-    have d := (abs_add_le (g-x) (x-y)).trans (add_le_add current moved)
+    have tri := abs_add_le (origin-x) (x-y)
+    rw [sub_add_sub_cancel] at tri
+    have d := (abs_add_le (g-origin) (origin-y)).trans
+      (add_le_add current (tri.trans (add_le_add le_rfl moved)))
     rw [sub_add_sub_cancel] at d
     have lower : (2:ℝ)^(gate.e-1) ≤ |g| := by
-      have tri := abs_add_le (w-g) g
-      rw [sub_add_cancel] at tri
-      linarith only [tri, gate.interior, prefix_distance gate, unit]
+      have lowerTri := abs_add_le (w-g) g
+      rw [sub_add_cancel] at lowerTri
+      linarith only [lowerTri, gate.interior, prefix_distance gate, unit]
     apply InterpolatedReturnMap.upper lower _ d
     linarith only [prefix_distance gate, gate.small, margin, unit]
 
@@ -303,6 +306,31 @@ theorem Passage.spacing (table : Passage z ν R p A margin) (run : Trace c z ν 
   have tri := norm_add_le (z j) (z (j-i) - z j)
   rw [add_sub_cancel] at tri
   exact (not_lt.mpr (tri.trans (add_le_add right near))) (outside _ pos last)
+
+/-- If each passage tracks the same interior to its stated accuracy,
+every entrance before the current target lies on the passage grid.
+The admissible radius here need not be the radius used for the scan:
+interior exclusion depends on the actual displacement, not on the
+maximum size of an input the selector would consider. -/
+theorem visit_grid {k : ℕ} (positive : 0 < p)
+    (copies : ∀ i < k, ∀ j, 1 ≤ j → j < p → ‖z (i*p+j) - z j‖ ≤ margin j)
+    (away : ∀ j, 1 ≤ j → j < p → r + margin j < ‖z j‖)
+    (before : s < k*p) (visit : ‖z s‖ ≤ r) :
+    ∃ i < k, s = i*p := by
+  have earlier := (Nat.div_lt_iff_lt_mul positive).mpr before
+  have decompose : s/p*p + s%p = s := by
+    rw [Nat.mul_comm, Nat.add_comm, Nat.mod_add_div]
+  refine ⟨s/p, earlier, ?_⟩
+  by_cases aligned : s%p = 0
+  · omega
+  have positiveOffset : 1 ≤ s%p := Nat.pos_of_ne_zero aligned
+  have interior := Nat.mod_lt s positive
+  have near := copies (s/p) earlier (s%p) positiveOffset interior
+  rw [decompose, norm_sub_rev] at near
+  have tri := norm_add_le (z s) (z (s%p) - z s)
+  rw [add_sub_cancel] at tri
+  exact False.elim ((not_lt.mpr (tri.trans (add_le_add visit near)))
+    (away _ positiveOffset interior))
 
 /-- Ordered distinct entrances consist of zero, k historical inputs,
 and the target at k+1. The final application also needs room for p

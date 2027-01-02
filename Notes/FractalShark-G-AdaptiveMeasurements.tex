@@ -2114,3 +2114,481 @@ There were zero differences in 2,414,720 preset and 122,880
 offset pixel iteration counts. The two capped offsets retained
 the same one-row difference. The checks do not establish
 pixel identity for untested inputs.
+
+\subsection{A longer return assembled from shorter passages}
+\label{subsec:adaptive-nested-timing}
+
+An accepted jump can make an entire longer prefix available as a
+return map. The useful comparison is with the work the shorter maps
+would already have avoided. The explicit
+\code{View34\_Hierarchy} test of \cref{sec:testing} follows
+the same coordinate through five passages of \(p=22{,}680{,}804\)
+steps and 1,024 more points. The Windows Release measurements in
+\cref{tab:adaptive-nested-passage} were taken on January 1, 2027
+on a GeForce RTX~5090. The base coordinate had 2,160,896 bits.
+The automatic policy added 448 arithmetic bits. Each elapsed time
+starts with generator construction and includes writing the
+test's disk-backed HDR binary64 pairs and checking the second
+passage. It excludes the pixel renderer.
+
+\begin{table}[!htbp]
+\centering
+\caption[Five bounded passages on View~34]{One run per policy through
+\(Z_{113405044}\). Physical GPU points include batch lookahead.
+The skip count includes 1,024 points from the next partial jump.
+Passage five alone covers \(4p\) through \(5p\).}
+\label{tab:adaptive-nested-passage}
+\smallskip
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\hline
+Proposal policy & GPU points & Skipped steps & Fifth (s) & Total (s)\\
+\hline
+Fixed reserve & 36,455,424 & 77,062,548 & 241.56 & 3,093.88\\
+Protect every observation & 41,353,216 & 72,179,162 & 8.79 & 3,493.18\\
+Protect first traversal & 33,890,304 & 79,602,648 & 8.84 & 2,845.59\\
+\hline
+\end{tabular}
+\end{table}
+
+All three policies retained shorter maps and applied the same
+component, endpoint and continuation checks. The fixed reserve
+required 64 spare bits in every proposal. It found no usable fit
+of length \(p\). The other two policies used the order-dependent
+reserve on a longer map and a stricter proposal for shorter maps
+during observation collection. Both advanced directly from
+\(Z_{90723216}\) to \(Z_{113404020}\) using the origin and three
+nonzero observations. Protecting every observation displaced
+useful shorter jumps. Passage four alone then took 458.77~s,
+compared with 23.56~s under the first-traversal rule.
+
+The first-traversal rule issued 33,802,396 ordinary steps and
+skipped 70.19\% of the requested steps without replay or restart.
+The entire fifth passage required no additional GPU recurrence
+points. Across the whole test the net saving against the fixed
+reserve was 2,565,120 GPU points and 248.29~s. The shorter maps
+had already covered much of the same interval. Both versions
+with the stricter child proposal included diagnostic logging
+of the longer fits. These single observations compare Adaptive
+strategies and give no estimate for ordinary Auto or the time
+to complete the preset.
+
+All \(p-1\) interior pairs of the first two passages agreed
+exactly. That agreement alone cannot justify copying later
+passages. At \(5p\) the next long proposal failed the weighted
+error screen. The conditional obstruction in
+\cref{subsec:proof-interpolated-return} explains the effect
+of the relative input magnitudes. The next 1,024 points came
+from a shorter map of length 2,269,450.
+
+\paragraph{Cost of preserving the first measurement.}
+A shorter proposal sometimes passed the ordinary node screen
+after failing the stricter one during the first observation.
+The corresponding tradeoff was measured twice on January~1,
+2027. Both runs below used the same \(5p+1{,}024\) limit and
+multiplied wide scalar factors on the device concurrently
+with CPU work. Both reached the limit with zero replays,
+but failed the explicit long-jump requirement of the test.
+
+Keeping every such shorter proposal gave 36,455,424 physical
+GPU points and 2,935.98~s. The two decisions responsible for
+the difference from the first-traversal schedule were at
+\(Z_{35730634}\) and \(Z_{44801407}\). At the first position
+the selected length increased from 17,726 to 35,452. At the
+second it increased from zero to 35,452. The additional
+53,178 steps saved before \(2p\) came with a less accurate
+first observation. At \(4p\) there was no acceptable
+long proposal. The net cost through the end of the test
+was 2,565,120 more physical GPU points.
+
+Enlarging only the analytic disk as in
+\eqref{eq:hybrid-radius} while retaining the ordinary proposal
+as a fallback gave 36,151,296 GPU points, 77,365,031 skipped
+steps and 2,893.58~s. The wider disk saved work at shorter
+lengths, but it could not tighten the measured observation
+errors. At \(4p\) the remainder screen allowed the three
+available nonzero nodes. Their weighted estimate missed the
+proposal limit by 23.45~bits. In contrast, at \(2p\) and
+\(3p\) there were too few observations even for the remainder.
+The two runs also differ in device packing and interior
+forecast updates. The times measure the combined changes.
+
+
+\paragraph{Charging only work saved in the prefix.}
+The bounded rule in \cref{subsec:hybrid-promotion} reserved
+accuracy during collection of the first long observation. A
+shorter proposal that passed only the ordinary screen could be
+withheld only while enough previously copied interior points
+remained to pay for its entire length. The run completed on
+January~2, 2027. It withheld four proposals with a combined
+length of 106,356. A shorter replacement can still succeed,
+so the charge bounds the work at issue and need not equal the
+number of extra recurrence steps taken.
+
+Through \(2p\) the run had taken 2,496.33~s, including 31,909,888
+physical GPU points. Through \(5p+1{,}024\) it took 2,677.76~s,
+including 33,602,560 physical GPU points. The 33,517,639 ordinary
+steps and 79,887,405 skipped steps account for the entire logical
+interval. The difference of 84,921 between physical and ordinary
+counts comes from batch lookahead. No steps were replayed.
+The long jump at \(4p\) had 14.61~bits of room in its endpoint
+budget and took 8.85~s including issue of the interior pairs.
+That interval would already have benefited from shorter jumps.
+The reduction over the entire fixed-reserve run was 416.12~s
+(13.45\%), compared with a skip fraction of 70.44\%.
+
+The generator inspected 45,350,835 interior points to build its
+reusable bounds. It recorded 18.29~s for those scans, 20.38~s
+for choosing nodes and 88.16~s for endpoint evaluation. The
+latter interval included 67,068 device scalar products. These
+figures include work concurrent with other threads. They give a
+scale for the possible gain from accelerating just one stage.
+Even eliminating all endpoint work would leave the early
+recurrence as the principal cost.
+
+\paragraph{Where the device helps.}
+The January~2 endpoint comparison used the same Windows Release
+machine. Odd divisors filled both components of dyadic abscissas
+near zero. A separate, wider calculation evaluated
+\(F_2(t)=(t+\mathrm{i}/4)^2+\mathrm{i}/4\) at the target.
+Every endpoint had to enclose that answer. In addition, the
+returned MPIR components and the error radius had to agree
+between implementations. \Cref{tab:adaptive-endpoint-products}
+times one complete endpoint with fixed inputs, including
+division, data transfers and synchronization. It excludes
+choosing the nodes and generating the orbit.
+
+\begin{table}[!htbp]
+\centering
+\caption[CPU and CUDA endpoint evaluation]{Medians of three
+evaluations in milliseconds. Each order counts nonzero nodes
+in addition to the origin. The CPU and hybrid columns use
+up to 16 lanes. In the hybrid column the caller also uses
+CUDA for eligible scalar products. The test deliberately
+exercises that option below the production threshold.}
+\label{tab:adaptive-endpoint-products}
+\smallskip
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}r rrr rr rrr@{}}
+\hline
+& \multicolumn{3}{c}{Small order}
+& \multicolumn{2}{c}{17 nodes}
+& \multicolumn{3}{c}{Larger order}\\
+Bits & Nodes & CPU & Hybrid & CPU & Hybrid & Nodes & CPU & Hybrid\\
+\hline
+87,232 & 7 & 5.8 & 9.0 & 19.5 & 18.1 & 33 & 55.9 & 53.0\\
+196,608 & 8 & 38.8 & 39.0 & 76.4 & 53.2 & 35 & 216.1 & 163.6\\
+327,680 & 8 & 70.4 & 72.3 & 145.2 & 103.2 & 35 & 418.8 & 300.0\\
+524,288 & 8 & 119.5 & 114.3 & 249.6 & 143.6 & 35 & 691.5 & 490.0\\
+811,520 & 8 & 188.1 & 188.4 & 388.8 & 225.6 & 35 & 1,087.5 & 766.2\\
+1,080,896 & 8 & 258.1 & 252.1 & 536.9 & 307.6 & 35 & 1,557.2 & 1,071.4\\
+2,161,344 & 8 & 569.2 & 557.5 & 1,340.8 & 791.3 & 45 & 5,012.4 & 3,632.4\\
+\hline
+\end{tabular}
+\end{table}
+
+At small orders the gain varied in sign. At 17 nonzero nodes
+and 2,161,344 bits the CPU team took 1,340.8~ms and the hybrid
+team took 791.3~ms. Using just the calling lane with device
+products took 1,551.7~ms in a separate single trial. The
+corresponding 45-node figures were 5,012.4, 3,632.4 and
+5,036.4~ms. Device arithmetic was most useful when it could
+overlap independent work on the host. The crossover depends
+on CPU throughput, available parallelism and transfer cost.
+
+A separate Nsight Systems comparison of 126 scalar products
+included deliberate runs of all-one words. The aggregate time in
+\code{FinalizeInterpolationProduct} changed from 70.41 to
+4.31~ms when warps propagated long carries in parallel as
+described in \cref{par:hybrid-endpoint-products}. Both traces
+returned 17,481,552 bytes to the host. The artificial runs
+exercise a worst case. The ratio of those kernel times does
+not predict a corresponding change in endpoint or render time.
+
+\paragraph{More work per proposed fit.}
+A January~2 comparison tested whether faster device products
+justified choosing larger subsets on the full 16-lane team.
+Halving the allowance from 32 to 16 ordinary steps per complex
+factor in \eqref{eq:hybrid-product-work} increased the maximum
+order on the shortest length from 21 to 30. The error checks
+were unchanged. The first jump began at \(Z_{11347577}\)
+instead of \(Z_{13610031}\). By \(2p\) the generator had
+issued 14,553,125 skipped steps and 30,909,440 physical
+GPU points, with a cumulative time of 2,487.42~s.
+
+The run produced two nested jumps of length 13,610,031, at
+\(3p\) and \(4p\). At \(4p\) the data error estimate for
+length \(p\) exceeded the admissible proposal level by
+40.47~bits. The explicit requirement for a jump of length
+\(p\) therefore failed. The run reached the same final
+index in 2,783.08~s with 33,821,696 physical GPU points,
+79,715,584 skipped steps and no replay. Endpoint evaluation
+took 156.06~s. The earlier jumps and the greater number of
+steps in nested jumps did not reduce the total elapsed time.
+The production rule retains the same work allowance for CPU
+and GPU arithmetic.
+
+\paragraph{Retrying after a conditioning failure.}
+The next January~2 trial retained the 32-step allowance.
+When the remainder estimate permitted a fit but the data
+estimate failed, the second ordering required each partial set
+to respect the data budget. It left the original arithmetic
+and acceptance tests in place. One example at \(Z_{15879481}\)
+advanced 141,785 steps with 43 nonzero nodes instead of
+70,899 steps with 26. Through \(2p\) the improved selection
+had saved a further 4,485,120 physical GPU points and
+286.58~s relative to the bounded first-observation run.
+
+The trial spent part of its conditioning allowance at
+\(Z_{21553058}\), before length \(p\) was known.
+By \(2p\) it had withheld five proposals costing 1,631,351
+steps of credit. No nested jump succeeded. The run failed the
+long-jump requirement but reached \(5p+1{,}024\) in 2,581.24~s
+with 31,385,600 physical GPU points and 82,122,980 skipped
+steps. The first two passages explain the gain in total time.
+Passages three through five took 371.19~s, compared with
+181.25~s under the bounded first-observation rule.
+
+\paragraph{Preserving the conditioning allowance on a retry.}
+The final trial asked the additional selection order to leave
+the entire conditioning allowance in the proposal estimate.
+That condition also applied when a longer prefix had yet to
+be discovered. A successful first ordering was unchanged.
+At \(2p\) the two trials had nearly identical work counts.
+The protected retry skipped just seven fewer steps through
+that index. The difference became evident later.
+\Cref{tab:adaptive-nested-retry} gives cumulative physical
+work and time. No recurrence steps were replayed.
+
+\begin{table}[!htbp]
+\centering
+\caption[Bounded View~34 with the protected retry]{January~2,
+2027. Each row includes the preceding rows. Physical GPU points
+include lookahead. The fifth passage used the prefix of length
+\(p=22{,}680{,}804\) that already contained 16 completed jumps.}
+\label{tab:adaptive-nested-retry}
+\smallskip
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\hline
+Through & Ordinary steps & GPU points & Skipped steps & Jumps & Seconds\\
+\hline
+\(p\)     & 20,979,332 & 21,004,288 &  1,701,472 &  16 & 1,624.08\\
+\(2p\)    & 27,351,431 & 27,426,816 & 18,010,177 &  82 & 2,207.26\\
+\(3p\)    & 28,614,471 & 28,699,648 & 39,427,941 & 109 & 2,333.33\\
+\(4p\)    & 28,749,310 & 28,835,840 & 61,973,906 & 116 & 2,352.51\\
+\(5p\)    & 28,749,310 & 28,835,840 & 84,654,710 & 117 & 2,361.50\\
+\(5p+1{,}024\) & 28,749,310 & 28,835,840 & 84,655,734 & 117 & 2,361.80\\
+\hline
+\end{tabular}
+\end{table}
+
+The long jump at \(4p\) used the origin and three distinct
+nonzero observations. The endpoint check had 11.85~bits of
+margin. Issuing the entire passage took 8.99~s. The next
+1,024 pairs came from a shorter map of length 4,538,869.
+All \(p-1\) interior pairs agreed between the first two
+passages. The independent endpoint and margin checks remained
+necessary for the later jump. The reported 117 jumps count
+completed blocks only.
+
+Across the bounded interval the protected retry skipped
+74.65\% of logical steps. It used 7,619,584 fewer physical GPU
+points and 732.08~s less time than the fixed-reserve control
+in \cref{tab:adaptive-nested-passage}. The elapsed reduction
+was 23.66\%. Relative to the retry without the added reserve
+it saved 219.44~s. Execution included 18.33~s of interior
+scans, 13.03~s of selection and 133.83~s of endpoint work.
+The first two passages still accounted for 93.46\% of total
+elapsed time. All timings cover single bounded runs. The first
+control already used Adaptive jumps, and the remaining
+passages of the full preset were outside the test.
+
+\subsection{Full-width controls for hierarchical reuse}
+\label{subsec:adaptive-nested-controls}
+
+A faster bounded passage need not produce a usable reference
+at the final stopping test. The complete deep controls in
+\cref{tab:adaptive-nested-full} therefore generated the full
+HDR binary64 sources and compared both components of every
+pair. The ordinary control kept the same parameter, added the
+same arithmetic guard and ran the fused NTT recurrence. The
+Windows Release measurements on January~2, 2027 exclude the
+subsequent word comparison, LA construction and pixel work.
+
+\begin{table}[!htbp]
+\centering
+\caption[Complete references at matched arithmetic precision]{One
+timing per generation in seconds. The bit count includes 384
+guard bits. Each ratio divides the ordinary time by the Adaptive
+time. Both View~36 comparisons use the same control.}
+\label{tab:adaptive-nested-full}
+\smallskip
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llrrr rr@{}}
+\hline
+View & Adaptive engine & Bits & Ordinary & Adaptive & Ratio & Skipped\\
+\hline
+32 & Auto & 811,904   & 1,053.576 & 342.458 & \(3.08\times\) & 64.17\%\\
+33 & Auto & 1,080,896 & 1,084.706 & 571.524 & \(1.90\times\) & 47.99\%\\
+36 & Auto & 87,232    &   867.534 & 102.089 & \(8.50\times\) & 86.83\%\\
+36 & NTT  & 87,232    &   867.534 & 111.592 & \(7.77\times\) & 86.83\%\\
+\hline
+\end{tabular}
+\end{table}
+
+Views~32 and~33 each stopped after 22,680,804 steps. They
+skipped 14,554,393 and 10,884,347 steps in 95 and 74 jumps,
+respectively. Their largest orders were 34 and 44 nonzero
+nodes. Neither required a nested jump. The protected retry
+and the wider analytic disk apply to ordinary sparse maps
+as well. The generators issued 8,206,336 and 11,863,040
+physical GPU points. Endpoint work cost 19.01 and 28.74~s,
+including 29,409 and 41,877 device scalar products.
+
+Both Adaptive selections on View~36 stopped after 30,283,355
+steps and skipped 26,293,576 in 208 jumps, including one
+of length 2,137,918. The automatic engine issued 4,041,728
+physical GPU points and the pinned engine issued 4,015,104.
+Choosing the engine and choosing a length are separate
+decisions. Fewer physical points need not give a lower time.
+
+All four comparisons gave identical HDR pairs, including the
+origin and the stopping point, and no replay. Equality in
+these runs is stronger than the per-component acceptance
+criterion. It establishes neither universal equality nor
+the timing of a complete pixel render.
+
+\begin{table}[!htbp]
+\centering
+\caption[Effect of first-observation policy on View~36]{Separate
+View~36 trials on January~1 and~2, 2027. All times are seconds.
+The middle generation of each set was the matched ordinary NTT
+control. The January~2 row repeats the common result in
+\cref{tab:adaptive-nested-full}.}
+\label{tab:adaptive-nested-v36}
+\smallskip
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrr r@{}}
+\hline
+Policy & Adaptive Auto & Control & Adaptive NTT & Skipped steps\\
+\hline
+Before promotion   &117.340 &874.628 &127.154 &26,022,762\\
+Require first      &134.041 &866.698 &142.988 &25,360,024\\
+Prefer first       &109.946 &867.946 &120.019 &26,293,576\\
+Bounded first      &102.470 &867.403 &111.844 &26,293,576\\
+Protected retry    &102.089 &867.534 &111.592 &26,293,576\\
+\hline
+\end{tabular}
+\end{table}
+
+\Cref{tab:adaptive-nested-v36} illustrates why the scheduling
+choice matters. Requiring tighter child proposals throughout the
+first observation admitted a jump more than 18 times as long
+as the previous maximum of 116,694. It nevertheless skipped
+fewer steps in total. The bounded policy recovered earlier
+opportunities. The last two trials did the same logical work,
+so their small timing difference supplies little evidence for
+a speed difference.
+
+\subsection{Effect of hierarchical reuse at smaller precisions}
+\label{subsec:adaptive-nested-smaller}
+
+A search for larger blocks could impose a fixed cost even when
+no block qualifies. The Windows Release comparison on January~2,
+2027 used the 22 presets of \cref{tab:measure-wide-ref} and
+the 30 navigation positions of \cref{subsec:measure-ref-pan}.
+Each position used four pairs of fresh references. Two pairs
+from the preceding Adaptive build bracketed two from the build
+with hierarchical reuse. Each pair also timed ordinary Auto.
+Both method orders occurred in each build. Timings exclude LA
+construction and pixel work.
+
+\begin{table}[!htbp]
+\centering
+\caption[Reference times with hierarchical reuse]{Sums of
+position medians in seconds. Each column uses two timings per
+position. Ordinary Auto uses the same executable as the new
+Adaptive column. The final column counts positions where the new
+Adaptive median was lower than the ordinary Auto median.}
+\label{tab:adaptive-nested-smaller}
+\smallskip
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\hline
+Positions & Auto & Prior Adaptive & New Adaptive & Faster than Auto\\
+\hline
+Presets & 146.206 & 80.127 & 79.757 & 15 of 22\\
+Pans and zooms & 113.969 & 73.442 & 72.613 & 20 of 30\\
+\hline
+\end{tabular}
+\end{table}
+
+The totals in \cref{tab:adaptive-nested-smaller} give the
+longest references the most influence. To give each neighborhood
+equal weight, first take the median percentage change in Adaptive
+time within each of the 15 neighborhoods, then the median across
+neighborhoods. The result was a \(0.09\%\) increase. Only View~30
+and its two navigation positions changed the number of skips.
+At 380,928 bits each gained one block of 21,263 steps. Skips
+rose from 63,789 to 85,052, physical GPU points fell from
+614,400 to 593,920, and elapsed time fell by 0.47--0.52~s.
+The extra block used a single level. No position in this set
+required a nested jump.
+
+\paragraph{Short CPU references.}
+Nine locations with an initial increase above \(5\%\) received
+26 timed pairs per build after warmup. Two retained
+an increase above \(5\%\). The median on View~9 rose from 5.74
+to 6.22~ms, and on the recentered zoom near View~19 it rose
+from 178.78 to 190.69~ms. The ordinary controls in the same
+processes also rose, by \(10.92\%\) and \(2.90\%\), respectively.
+Neither location scanned a sparse prefix, trained a polynomial
+or skipped any steps.
+
+A separate comparison restricted the test processes to the
+same four logical processors and collected 42 timed pairs per
+build. \Cref{tab:adaptive-nested-cpu} shows both controls. On
+View~9 even the ordinary ST time increased. The extra half
+millisecond in Adaptive remained measurable. The recentered
+View~19 difference fell below one percent. The two studies
+do not isolate the cause of the CPU differences.
+
+\begin{table}[!htbp]
+\centering
+\caption[Short references with fixed CPU placement]{Median
+milliseconds per reference after warmup. The ordinary columns
+use Auto in each executable. View~9 uses ST in both modes.
+View~19 uses ordinary MT3 and Adaptive MT2.}
+\label{tab:adaptive-nested-cpu}
+\smallskip
+\small
+\begin{tabular}{@{}lrrrr@{}}
+\hline
+ & \multicolumn{2}{c}{Ordinary Auto} & \multicolumn{2}{c}{Adaptive}\\
+\cline{2-3}\cline{4-5}
+Position & Prior & New & Prior & New\\
+\hline
+View~9 & 4.246 & 4.557 & 4.578 & 5.088\\
+View~19 & 191.093 & 198.682 & 187.824 & 196.874\\
+View~19 zoom & 191.274 & 186.538 & 191.780 & 192.866\\
+\hline
+\end{tabular}
+\end{table}
+
+\paragraph{Numerical comparisons.}
+The matched full-width and rendering tests of
+\cref{subsec:testing-adaptive-reference} ran separately at
+all 52 positions. Every one of the 120,602,011 HDR binary64
+pairs agreed exactly with its full-width counterpart. All
+2,537,600 pixel iteration counts agreed with ordinary Auto
+and the previous Adaptive checksums were unchanged. On both
+navigation positions of View~15, ordinary MT3 emitted
+2,000,000 rows and Adaptive emitted 2,000,001. Both reached
+the configured limit without detecting a period. The
+difference in row counts also occurred before the hierarchy
+change. Neither the equality of the projected words nor the
+timing results extend to arbitrary coordinates.

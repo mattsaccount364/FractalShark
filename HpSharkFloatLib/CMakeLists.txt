@@ -54,6 +54,8 @@ target_sources(HpSharkFloatLib PRIVATE
     DirectConvolution.cuh
     RefOrbitPolynomialFit.h
     RefOrbitPolynomialFit.cu
+    RefOrbitInterpolationProducts.h
+    RefOrbitInterpolationProducts.cu
     PolynomialFitDevice.cuh
     FeatureFinderPolynomialFit.h
     FeatureFinderPolynomialFit.cu

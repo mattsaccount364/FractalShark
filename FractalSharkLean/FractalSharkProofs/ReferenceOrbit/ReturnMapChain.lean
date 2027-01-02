@@ -1,6 +1,7 @@
 module
 
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapNodes
+public import FractalSharkProofs.ReferenceOrbit.ReturnMapRadius
 import Mathlib.Tactic.FieldSimp
 import Mathlib.Tactic.GCongr
 import Mathlib.Tactic.Linarith
@@ -111,7 +112,7 @@ structure Jump (fmt : SampleConversion.Format) (c : ℂ) (z w : ℕ → ℂ) (ν
   arithmetic : ℝ
   data : Accumulate (fun u => block c u p) nodes t (nodes.erase 0) y.value arithmetic
   added : ℝ
-  analytic : arithmetic + profile.variation p * ∏ j ∈ nodes, (2*‖t-j‖/R) ≤ added
+  analytic : ReturnMapRadius.Allowance profile p R nodes t arithmetic added
   budget : ℝ
   preserve : added < budget
   total : added + (profile.slope p * (round + (2*‖x.value‖+x.error)*x.error) +
@@ -134,11 +135,13 @@ theorem Jump.certify (jump : Jump fmt c z w ν x y p) (run : Trace c z ν n)
   have disks := jump.scan.disks run done inside target err
   have full := disks p jump.scan.positive le_rfl
   rw [← jump.next] at full
-  obtain ⟨state,pub⟩ := InterpolatedReturnMap.endpoint jump.zero jump.positive target
-    jump.inside full jump.data jump.analytic jump.total jump.real jump.imag
-  have err' := endpoint_error jump.zero jump.positive target jump.inside full.expression jump.data
-  refine ⟨state,?_,(full.resume (err'.trans jump.analytic)).trans_lt
-    (add_lt_add_left jump.preserve _)⟩
+  have estimate := jump.analytic.enclosed run (by omega) jump.scan jump.positive jump.zero
+    target jump.inside full.expression jump.data
+  have estimate' := full.resume estimate
+  have state := estimate'.trans jump.total
+  have pub : Published fmt z y.index (w y.index) :=
+    .checked (.ordinary (.mapped (.record state)) jump.real jump.imag)
+  refine ⟨state,?_,estimate'.trans_lt (add_lt_add_left jump.preserve _)⟩
   intro i hi old
   rcases old.eq_or_lt with rfl | earlier
   · exact pub

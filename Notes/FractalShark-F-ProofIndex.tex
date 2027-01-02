@@ -360,8 +360,68 @@ executable entry points.
   \code{Passage.return\_bound}, \code{depth\_step}, \code{Passage.returns},
   \code{Passage.interiors}, \code{Passage.nested\_centers},
   \code{Passage.spacing}, \code{Passage.history\_room},
+  \code{visit\_grid}, \code{view34\_starts},
   \code{Passage.cluster}, \code{view34\_interiors},
   \code{view34\_squares}, \code{view34\_four\_nodes}.
+
+\item[Longer prefixes containing interpolated jumps.]
+  Per-component reserve transfer, separate observation and endpoint
+  budgets, partial publication, scan work and the comparison with
+  an existing schedule. See
+  \cref{subsec:hybrid-promotion,par:proof-adaptive-promotion,subsec:proof-interpolated-return}.
+
+  Modules \code{ReturnMapHierarchy}, \code{ReturnMapHierarchyChecks},
+  \code{InterpolatedReturnMap}, \code{AdaptiveReferencePipeline}.
+
+  Results \code{Reserved.fast}, \code{Reserved.transfer},
+  \code{credit\_pos}, \code{credit\_add}, \code{credit\_mono},
+  \code{credit\_exponent}, \code{half\_credit},
+  \code{tight\_credit}, \code{tight\_limit}, \code{Prefix.fast},
+  \code{Prefix.weaken}, \code{Prefix.append}, \code{Prefix.endpoint},
+  \code{Prefix.upper}, \code{Prefix.promote}, \code{siblings},
+  \code{Snapshot.observation}, \code{Application.jump},
+  \code{Application.accept}, \code{Application.partial},
+  \code{Application.promote}, \code{Application.continuePrefix},
+  \code{Application.complete}, \code{Application.stopped},
+  \code{Fragment.publish}, \code{firstFit\_after\_rejections},
+  \code{slot\_discount}, \code{scan\_work}, \code{linear\_scan},
+  \code{sparse\_forecast}, \code{visible\_component},
+  \code{net\_gain}, \code{measured\_endpoint},
+  \code{centered\_data}, \code{proposal\_room},
+  \code{outward\_extension}, \code{prefix\_obstruction},
+  \code{training\_reserve}, \code{preferred\_proposal},
+  \code{within\_prefix}, \code{disjoint\_charge}, \code{charged\_prefix},
+  \code{early\_weight},
+  \code{separated\_weight}, \code{proposal\_obstruction},
+  \code{protected\_span}, \code{view34\_computed},
+  \code{view34\_admission}, \code{view34\_next}.
+
+\item[Analytic radius of an endpoint fit.]
+  A larger weighted disk available from the original variation scan.
+  See \cref{par:proof-adaptive-radius} and \eqref{eq:hybrid-radius}.
+
+  Module \code{ReturnMapRadius}.
+  Results \code{grow}, \code{exponent\_room}, \code{wider},
+  \code{saving}, \code{Allowance.enclosed}.
+
+\item[Parallel endpoint evaluation.]
+  Dependence of the terms, exact convolution of clipped MPIR
+  significands, carry merging and final rounding. See
+  \cref{par:hybrid-endpoint-products,par:proof-adaptive-products}.
+
+  Modules \code{ReturnMapHierarchy}, \code{ReturnMapProducts},
+  \code{ReturnMapProductsChecks}.
+  Results \code{prepared\_terms}, \code{preparation\_overlap},
+  \code{input\_window}, \code{packed\_width}, \code{staging},
+  \code{allowed}, \code{full\_product}, \code{butterfly},
+  \code{injective}, \code{pair\_unique}, \code{warp\_pair},
+  \code{center\_pair}, \code{digit\_carry}, \code{digit\_carry20},
+  \code{split\_four}, \code{group20}, \code{split\_full20},
+  \code{split\_short20}, \code{merge}, \code{propagate},
+  \code{assignment}, \code{ballot\_owner}, \code{ballot\_tail},
+  \code{ballot\_segments}, \code{owner\_carry}, \code{column\_identity},
+  \code{no\_overflow}, \code{retained\_suffix}, \code{normalize},
+  \code{mpir\_product}.
 
 \item[Observation accuracy and separation.] Radial remainder, bits
   per node, growth of weights, and transport to fixed input squares.

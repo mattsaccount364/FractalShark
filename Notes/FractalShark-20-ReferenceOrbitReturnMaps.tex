@@ -1,25 +1,63 @@
 \section{Return Maps for Reference Orbit Generation}
 \label{sec:ref-orbit-return-maps}
 
-Suppose the critical orbit comes close to zero after \(p\) updates
-and the viewport test in \cref{subsec:ref-orbit-periodicity} calls
-for more samples. How much work must the generator repeat over
-the next \(p\) updates? A \emph{return map} predicts the next
-endpoint from the first passage. The renderer still needs every
-intervening sample.
+At a deep zoom, constructing a single reference orbit can take
+longer than rendering all the pixels that use it.
+A pixel near the reference usually carries
+only a small displacement. The reference itself must distinguish
+the chosen parameter from nearby parameters, sometimes to millions
+of bits. A straightforward calculation repeats a multiplication
+at that precision for every step, even on a second passage that
+looks identical to the first at the renderer's precision.
 
-The Adaptive reference generator exploits the square at the critical
-point. It can reconstruct a block with a polynomial or interpolate
-its endpoint from earlier visits. The six selections in
-\cref{tab:reference-backends} use the same acceptance rules.
-The experimental default, \emph{Auto -- Adaptive}, chooses the engine
-for ordinary steps. Five manual choices pin that engine. Ordinary
-\emph{Auto} remains available for a conventional calculation.
-Pixel rendering and orbit storage are independent choices.
-Adaptive builds a fresh trajectory when a new orbit is needed.
-Intermediate precision reuse has its own generators and controls.
-For measured construction times, including the cases in which
-recovery cost more than the skipped work, see
+A useful opportunity occurs when the critical orbit approaches
+zero and the viewport test in \cref{subsec:ref-orbit-periodicity}
+still requires more points. Squaring a small offset makes it much
+smaller. A long passage can then follow the beginning of the
+orbit closely. The generator can save the expensive multiplications
+if it can answer two questions independently.
+\begin{enumerate}
+\item Which earlier coordinates may the renderer use at the new
+indices? Each must still meet the component error bound. The
+renderer needs them in order, even if the orbit stops halfway
+through the proposed passage.
+\item What state can the generator use to continue beyond the
+passage? A rounded coordinate suitable for the first question
+can lack thousands of bits needed for the second. A
+\emph{return map} computes that last state from the state at
+the entrance, together with an error bound.
+\end{enumerate}
+
+An \emph{orbit point} is a complex value at one iteration index.
+An \emph{orbit sample} is the pair of real and imaginary coordinates
+projected to the reference format at that index. It is distinct
+from a pixel sample taken for antialiasing. A \emph{passage} of
+length \(p\) starting at index \(s\) consumes one input point
+and supplies \(p\) successors. Its \emph{interior} consists of
+indices \(s+1,\ldots,s+p-1\). Its \emph{endpoint} is at \(s+p\).
+A \emph{jump} supplies some or all of those successors without
+the corresponding ordinary recurrence updates. The endpoint
+costs arithmetic of its own.
+
+Adaptive uses two ways to compute a return map. It can build a
+short polynomial from the original passage, or interpolate an
+endpoint from a few earlier passages of the same length. In the
+second case a passage that already contains short jumps can
+supply evidence for a much longer jump. The worked example in
+\cref{par:hybrid-five-passes} follows the first five passages at
+one deep zoom. It illustrates why the first large saving can
+occur late in a computation.
+
+The six selections in \cref{tab:reference-backends} use the same
+acceptance rules. The experimental default, \emph{Auto -- Adaptive},
+chooses the engine for ordinary steps. Five manual choices pin
+that engine. Ordinary \emph{Auto} remains available for a
+conventional calculation. Pixel rendering and orbit storage are
+independent choices. Adaptive builds a fresh trajectory when a
+new orbit is needed. Intermediate precision reuse has its own
+generators and controls. For measured construction times,
+including cases in which recovery cost more than the skipped
+work, see
 \cref{subsec:measure-ref-preset,subsec:measure-ref-work,subsec:measure-ref-pan}.
 
 \subsection{Rebasing a reference on its own prefix}
@@ -187,6 +225,10 @@ training decisions appear in
 \cref{subsec:hybrid-polynomial,subsec:hybrid-device-fit}.
 For very wide states, \cref{subsec:hybrid-jumps} describes the
 alternative based on sparse observations.
+\item Can an earlier jump supply part of a still longer passage?
+\Cref{subsec:hybrid-promotion} describes how the generator
+accounts for the margin left on each copied coordinate and the
+error in the shared endpoint.
 \item What happens at the end of the run? The next step can be an
 ordinary bounded step, an exact rejoin or a repair from an earlier
 checkpoint. \Cref{subsec:hybrid-rejoin,subsec:return-map-delivery}
@@ -209,8 +251,10 @@ per coordinate while its consumer needs only a significand and an
 exponent. Rounding every state to its displayed value would destroy
 the low bits needed at a later close return. Each engine therefore
 advances an unprojected state. The host coordinates observation,
-fitting, interpolation and acceptance. Eligible
-coefficient products can also run on CUDA (\cref{subsec:hybrid-device-fit}).
+fitting, interpolation and acceptance. CUDA can also train
+independent polynomial pieces and multiply large factors of
+an interpolation term
+(\cref{subsec:hybrid-device-fit,par:hybrid-endpoint-products}).
 
 \begin{description}
 \item[CPU ST.] The serial loop forms \((x+y)(x-y)\) and \((2x)y\)
@@ -1109,13 +1153,13 @@ These \(A_j,B_j\) are independent of the fitted series in
 \cref{subsec:hybrid-polynomial}.
 
 Each interior word must be nonzero in both components and retain
-a margin of one thirty-second of the smaller component spacing
-in \eqref{eq:hybrid-sample}. The original word check reserves
-that margin. The fast comparison already leaves enough room.
-At every \(j<p\) the scan requires \(V_j\) below the margin
+a positive margin under the check in \eqref{eq:hybrid-sample}.
+The initial allowance is one thirty-second of the smaller
+component spacing. \Cref{subsec:hybrid-promotion} describes the
+reduced allowance when the source prefix contains earlier jumps.
+At each \(j<p\) the scan requires \(V_j\) below that allowance
 and \(H_j^++V_j<4\). A length is scanned at most once, when
-the first usable observations arrive. One failed interior can
-rule out longer lengths while leaving shorter ones available.
+the first usable observations arrive.
 
 \paragraph{Computing a new endpoint.}
 Use \(n\) distinct nodes, including zero and at most 128 other
@@ -1123,7 +1167,8 @@ observations. The exact ordinate \(F_p(x_i)\) lies within
 \(a_i+A_p\delta_i+B_p\) of \(y_i\). Paying the input uncertainty
 in the ordinate keeps each interpolation denominator a product
 of differences of fixed numbers. At the target square \(t\) the
-CPU evaluates
+host organizes the following evaluation, with optional GPU
+products as described in \cref{par:hybrid-endpoint-products}.
 \begin{equation}
  y_0+\sum_{i=1}^{n-1}(y_i-y_0)
        \prod_{\substack{0\le j<n\\j\ne i}}\frac{t-x_j}{x_i-x_j}.
@@ -1137,6 +1182,40 @@ interpolating the exact polynomial is at most
 \end{equation}
 Close nodes can reduce this product dramatically. Nodes too
 close to \emph{each other} can amplify errors in their ordinates.
+
+\paragraph{A larger radius for the remainder.}
+The scan in \eqref{eq:hybrid-scan} must leave room for copying
+every interior. The polynomial used to bound the error in
+\eqref{eq:hybrid-interpolate} can be studied on a larger disk.
+The distinction matters when one more interpolation node would
+force many additional products.
+
+Let \(k=n-1\), \(w=\lceil\log_2 p\rceil\). During the same scan,
+let \(a_j,b_j\) be the binary exponents of \(H_j^+\) and \(V_j\),
+respectively. For positive bounds the exponent \(b_j\) means
+\(2^{b_j}\le V_j<2^{b_j+1}\). Set
+\begin{equation}
+ h=\max\left(0,\min_{1\le j<p}(a_j-b_j)-w-2\right),\qquad L=2^h .
+ \label{eq:hybrid-radius}
+\end{equation}
+A zero bound, an empty scan or no useful gap keeps the original
+radius. For \(h>0\), the inequalities \(2LpV_j\le H_j^+\)
+allow the weighted coefficient bound to grow to at most
+\(2L V_p\) on radius \(LR\). Each factor in
+\eqref{eq:hybrid-remainder} now has denominator \(LR\).
+The factor at the zero node pays for one power of \(L\).
+For \(k>0\), the selector and the checked evaluation can therefore
+reduce the original remainder by \(kh-1\) bits. For example,
+\(h=61\) and one nonzero node save 60 bits. The selector uses
+the logarithmic estimate. The evaluation scales the outward
+bound by an exact power of two and retains the ordinary bound
+if the exponent cannot be represented.
+
+Only the analytic term shrinks. The original disk still governs
+the finite trajectories, the stored words and the sensitivity
+to the starting state. All observation errors and arithmetic
+residuals are paid in full. \Cref{par:proof-adaptive-radius}
+derives the larger radius and its limits.
 
 \paragraph{Choosing how many observations to use.}
 The zero input is always present. The reported order \(k=n-1\)
@@ -1161,9 +1240,9 @@ coordinates on the file-backed tapes.
 
 For a given \(k\), the \(k\) smallest distances to \(t\) minimize
 the analytic product within a pool. The search adds their logarithms,
-initially ignoring data error. If the optimistic estimate lacks one
-64-bit limb of headroom at every permitted order, no pairwise
-differences are needed. When magnitudes differ by more than 53
+initially ignoring data error. If the optimistic estimate lacks the
+required headroom at every permitted order, no pairwise differences
+are needed. When magnitudes differ by more than 53
 binary orders, the larger magnitude alone estimates the distance.
 Closer magnitudes require a wide subtraction. These estimates only
 schedule work. The final checks always use the actual differences.
@@ -1192,8 +1271,30 @@ multiplies every earlier Lagrange
 weight by one factor, so the selector updates their logarithms
 incrementally. It chooses the candidate minimizing the larger of
 the estimated remainder and the largest amplified data error.
-The first estimate with more than 64 spare bits wins. The engine
-checks at most one proposed endpoint per length at each start.
+The first estimate that clears the proposal reserve wins. The
+usual reserve is 64 bits. \Cref{subsec:hybrid-promotion} explains
+the two changes for nested interpolation. The engine checks at
+most one proposed endpoint per length at each start.
+
+When the estimated remainder fits but every attempted set
+has too much amplified data error, the selector makes one
+further pass on each available final pool. During that pass
+each partial choice must keep the weighted observation errors
+within the proposal budget even before the remainder fits.
+The closest inputs can have very uncertain quotients. For an
+outward excursion, adding nodes may only increase such a
+weight under the separation hypothesis in
+\cref{subsec:proof-interpolated-return}. Outside that regime
+a later node can reduce the weight. The original search
+therefore runs first. The extra pass reuses measured gaps.
+The combined search still evaluates at most one endpoint.
+For a calculation with conditioning allowance \(a\),
+the extra pass also requires \(a\) spare bits in the estimate
+when that is stronger than the normal reserve. The restriction
+applies even before a longer return has been discovered.
+Otherwise an early gain can consume the accuracy needed by its
+future observations. It imposes no new precision requirement
+on a fit found by the first ordering.
 
 A selection miss records the stage that prevented a proposal.
 First, the base error must leave room to try a fit. If some
@@ -1311,6 +1412,13 @@ number of available logical processors. Auto -- Adaptive follows the
 selected engine. The GPU can continue its speculative batch while
 the CPU works. A parallel CPU stage first releases its product workers.
 
+When \eqref{eq:hybrid-shared-term} applies, the other lanes
+begin the denominators while the caller forms \(P(t)\). Those
+denominators depend only on \(t\) and the fixed nodes. A lane
+waits for the complete product only when it needs the numerator.
+The caller publishes a separate cancellation state if the
+product cannot be completed.
+
 The terms have different widths, so a free lane claims the next
 index with an atomic counter. Each thread preserves the factor order
 within its term and uses private MPIR temporaries. It writes the quotient and its radius into a slot
@@ -1334,6 +1442,59 @@ storage grows linearly with the selected order and the arithmetic
 precision. The temporary storage per lane is independent of the
 number of terms assigned to it.
 
+\paragraph{Exact products for wide endpoints.}
+\label{par:hybrid-endpoint-products}
+When a GPU supplies the full-width target and the reference
+precision reaches \(524{,}288\) bits (8,192 MPIR limbs), the
+calling lane can use the GPU for scalar products while the other
+lanes work on their denominators. The threshold is an execution
+choice based on the transfer cost in the endpoint measurements
+of \cref{tab:adaptive-endpoint-products}. It does not depend on
+the view or the iteration number. At least 256 limbs of each
+factor must survive the input clipping described below. The arithmetic remains the same as
+for a host product at the selected precision. In particular,
+the renderer's two-float or binary64 storage format has no role
+in these multiplications.
+
+The host clips each significand to the destination's MPIR limb
+limit. For \(u\) and \(v\) occupied 64-bit limbs, a digit width
+\(b\) requires \(d_b(u)+d_b(v)\) slots, where
+\(d_b(u)=\lceil64u/b\rceil\). The base transform has length
+\(N=2^{\lceil\log_2(4(u+v))\rceil}\) with \(b=16\).
+If \(d_{20}(u)+d_{20}(v)\le N/2\le 2^{19}\), the caller uses
+20-bit digits and half the length. For example, two operands
+of 33,773 limbs need 270,184 slots with 16-bit digits and
+216,148 slots with 20-bit digits. The rounded sizes are
+\(2^{19}\) and \(2^{18}\).
+
+The GPU computes one exact integer convolution over the Goldilocks
+field. A kernel boundary on the caller's stream orders stages
+that cross blocks. Within each block the two operands have the
+same permutation. At the six innermost stages each warp owns 64
+consecutive entries in each operand, so it can synchronize
+independently. Each lane combines the last forward butterfly,
+two pointwise products and the first inverse butterfly. Wider
+stages retain a block barrier.
+
+For each output limb the GPU splits the convolution into a low
+word and the carry to the next limb. A second kernel adds the two
+arrays with that one-limb offset. Only a preliminary sum of
+\(2^{64}-1\) transmits an incoming carry unchanged. Each lane
+following any other sum therefore knows its incoming bit.
+A warp ballot identifies the last such lane up to each position.
+If the run continues past the warp, that warp writes the next
+32 columns at a time through the end of the run. The kernel
+reads immutable inputs, so even a carry chain spanning several
+blocks needs no inter-block synchronization.
+All low limbs participate in the carry calculation. Only the
+suffix needed for either possible normalized length and an
+overflow check travel back to the host. Final normalization,
+truncation, complex division and error checks remain on the host. The scratch allocation
+and roots are reusable across shorter products. An unsupported
+size or unavailable device workspace leaves the product with
+MPIR. \Cref{par:proof-adaptive-products} states the arithmetic
+contract and its implementation assumptions.
+
 A useful storage estimate counts the active endpoint inputs
 separately from the file-backed history. Let \(b_x\) and \(b_y\)
 be the allocated bit widths per real component for the node and
@@ -1351,11 +1512,325 @@ The CPU tries the longest available length first. A rejected
 proposal leaves the ordinary cursor in place. Only a successful
 trial discards unused device work. The driver consumes the
 interiors in order and, if still needed, emits the endpoint
-once. The new endpoint can supply another anchor and start a
-shorter jump immediately, without an intervening launch.
-Only lengths verified against the original prefix are eligible
-after the first jump. Ordinary arithmetic resumes from the last
-enclosed endpoint when the chain ends.
+once. The checked endpoint can supply another anchor and start
+another jump immediately, without an intervening launch.
+Ordinary arithmetic resumes from the last enclosed endpoint
+when the chain ends.
+
+\subsection{Building a longer jump from shorter ones}
+\label{subsec:hybrid-promotion}
+
+Successive zooms along the boundary of a miniature copy of the
+Mandelbrot set can leave the final parameter close to several
+different centers. A center of period \(p\) sends the critical
+point exactly back to zero after \(p\) steps. Moving slightly
+away from that center usually changes the return. To first
+order its size is the distance moved in the parameter plane
+times the magnitude of the parameter derivative of that return.
+The derivative can be enormous. Two centers at the same distance
+can therefore offer very different opportunities for reuse.
+The bounds in \eqref{eq:hybrid-center-band} include the nonlinear
+and finite arithmetic errors in this estimate.
+
+The generator needs neither the centers nor the zoom history.
+It measures returns on the orbit of the final parameter. If
+several survive, each supplies a possible block length. The
+lengths need not divide one another. For example, a short jump
+can start in the middle of the first long passage and finish
+well before its end. By the time the long return is visible,
+the prefix may already contain many such jumps. Requiring a
+wide value at every earlier index would discard that prefix
+precisely because the shorter maps had succeeded.
+
+The solution is to retain just enough information to check a
+future copy of each interior and to keep wide states at selected
+boundaries. A later jump uses the earlier words directly. It
+does not execute a tree of the shorter maps again.
+\Cref{fig:hybrid-promotion} illustrates the distinction.
+\Cref{par:proof-return-passages} gives sufficient conditions
+for repeated passages. Neither the zoom factor nor the presence
+of a visible component determines which returns pass.
+
+\begin{figure}[!htbp]
+\centering
+\begin{tikzpicture}[x=1cm,y=1cm,font=\small,
+  base/.style={fill=blue!7,draw=blue!55!black},
+  child/.style={fill=teal!18,draw=teal!65!black},
+  parent/.style={fill=orange!15,draw=orange!70!black}]
+  \foreach \x/\name in {0/0,3/p,6/2p,9/3p,12/4p}{
+     \draw[gray!55,densely dashed] (\x,0.10) -- (\x,-2.52);
+     \node[above] at (\x,0.10) {\(\name\)};
+  }
+  \foreach \x in {0,3,6}{
+     \draw[base] (\x,-0.18) rectangle +(3,-0.65);
+     \draw[child] (\x+0.54,-0.18) rectangle +(0.67,-0.65);
+     \draw[child] (\x+1.71,-0.18) rectangle +(0.67,-0.65);
+  }
+  \draw[parent] (9,-0.18) rectangle +(3,-0.65) node[midway] {One long jump};
+  \foreach \x in {0,3,6,9,12}
+     \fill[black] (\x,-0.50) circle (1.8pt);
+  \draw[->,thick,blue!55!black] (0,-1.08) -- (3,-1.08) node[midway,below] {Zero node};
+  \draw[->,thick,blue!55!black] (3,-1.08) -- (6,-1.08) node[midway,below] {Pair 1};
+  \draw[->,thick,blue!55!black] (6,-1.08) -- (9,-1.08) node[midway,below] {Pair 2};
+  \draw[->,thick,orange!70!black] (9,-1.08) -- (12,-1.08) node[midway,below] {New endpoint};
+  \draw[->,teal!65!black] (1.5,-1.78) -- (1.5,-2.18) -- (10.5,-2.18) -- (10.5,-1.78);
+  \node[fill=white,inner sep=2pt] at (6,-2.18) {Checked words of the first passage};
+\end{tikzpicture}
+\caption[Reusing a prefix that contains jumps]{A possible schedule
+with two nonzero observations. Green intervals use shorter jumps.
+The black dots are enclosed states. For the last interval the
+generator reuses the first passage's interior words and computes
+one new endpoint. The two observed pairs are sufficient only if
+the numerical checks pass.}
+\label{fig:hybrid-promotion}
+\end{figure}
+
+\paragraph{Two kinds of evidence.}
+An \emph{anchor} is a wide complex value with a radius enclosing the
+target state at a known index. Only a consumed recurrence state or
+an accepted endpoint can supply one. The history retains the input
+square and endpoint errors described in \cref{subsec:hybrid-jumps}.
+No anchor is manufactured for a copied interior. A long observation
+can straddle shorter jumps because it needs only the two enclosed
+states exactly \(p\) steps apart. If a short jump passes over a
+desired index, that pair is unavailable. The generator uses the
+observations it reaches naturally.
+
+The \emph{interior} evidence is different. A projected word that
+is still accurate after some displacement can participate in a
+larger prefix without a wide value at that index. In
+\cref{fig:hybrid-promotion} the observation at \(2p\) supplies
+the first nonzero pair, from \(p\) to \(2p\). It does not by
+itself validate the next \(p-1\) interior words, or imply that
+one pair will suffice. Each length has its own disk, observations,
+conditioning and endpoint checks.
+
+\paragraph{Charging the remaining component margin.}
+Write \(w_j\) for the projected pair and \(q_j\) for the smaller
+of its two component spacings, calculated at the stored exponents.
+For a nonzero component \(x\) with \(d\) significant bits, the
+spacing used here is \(2^{1+\lfloor\log_2|x|\rfloor-d}\).
+The generator maintains a nonnegative integer \(h\) such that
+each eligible prefix word remains valid after any additional
+complex displacement of magnitude at most
+\begin{equation}
+ M_j(h)=q_j\,2^{-5-h}.
+ \label{eq:hybrid-prefix-margin}
+\end{equation}
+Initially \(h=0\). An ordinary point must pass the component
+check with this extra radius. A fresh fast comparison against
+the current GPU result also supplies the margin, regardless of
+how its prediction was obtained. A zero component or an
+insufficient reserve limits the prefix to lengths ending at
+or before that point. Such a point can still serve as an endpoint.
+The ordinary publication test is unchanged.
+
+Each newly discovered length \(p\) saves the current \(h_p=h\).
+On its first trial the scan in \eqref{eq:hybrid-scan} checks
+\(V_j<M_j(h_p)\) for all \(1\le j<p\). It chooses the least
+positive integer \(k_p\) for which
+\begin{equation}
+ V_j+M_j(h_p+k_p)\le M_j(h_p),\qquad 1\le j<p .
+ \label{eq:hybrid-margin-transfer}
+\end{equation}
+The scan takes the maximum charge over the interiors.
+A variation at most half the available margin costs one bit.
+In the last factor of two below the margin, write
+\(V_j=aM_j(h_p)/2\), \(1\le a<2\).
+The required charge is \(1-\lfloor\log_2(2-a)\rfloor\).
+The significand \(a\) is a normalized binary64 upper bound.
+The difference from two is exact and the exponent suffices,
+so the implementation uses no rounded logarithm to admit a copy.
+
+An accepted jump sets \(h\gets\max(h,h_p+k_p)\).
+For example, a variation of \(3M/4\) consumes two bits. Repeating
+the same source block a hundred times still charges two bits.
+A new block containing those copies starts from the reduced
+margin. If it consumes half of that margin, its copies retain
+\(q_j/256\). The implementation needs only a running maximum
+and two integers per length for this accounting. The file-backed
+word tape already holds the data for each scan. The margin
+changes neither the parameter nor the width of the starting
+engine.
+
+\paragraph{Choosing a length.}
+The generator continues to look for record returns after the
+first interpolation. Once a prefix contains skipped interiors it
+cannot supply every wide input for polynomial training, so that
+form of discovery ends. Sparse discovery continues. A failed
+interior scan retires only the tested length. Missing pairs,
+an unfavorable node set or an uncertain endpoint leave the
+previous state intact for the next shorter candidate. The first
+successful trial commits the jump. Endpoint errors, including
+the errors of previously interpolated observations, still enter
+\eqref{eq:hybrid-continuation}. An endpoint needs its own extra
+margin only to become an interior of a still longer length.
+
+\paragraph{Leaving accuracy for the next length.}
+Consider a short jump that finishes inside a longer passage.
+Its projected coordinates may be adequate at once, yet a later
+fit can multiply the error of the passage's final point by a
+large Lagrange weight. The longest admissible short jump may
+then cost the next long jump.
+
+A newly discovered length that already includes shorter jumps
+can have a very small first nonzero input. When later inputs
+grow, every factor in that first node's Lagrange weight can
+amplify its measurement error. If no pair is available at the
+first eligible entrance \(s\), the selector protects the interval
+\([s,s+p)\) provided that at least \(2p\) steps remain. One
+passage can supply the observation and another can use it.
+That preference expires at \(s+p\) even if the generator has yet
+to collect a useful pair. Extending it across several passages
+can displace large, accurate short jumps and increase total work.
+The generator never forces a landing at \(s+p\).
+
+In the protected interval, shorter fits aim to keep the largest
+estimated contribution below the unscaled noise allowance.
+If \(a\) bits are available for conditioning, the proposal
+therefore reserves at least \(\max(64,a)\) bits. If the stricter
+search finds no candidate, the selector repeats the ordinary
+search on the same state and observations. Only the selected
+proposal incurs the wide evaluation.
+
+Declining an otherwise available short jump can preserve a
+valuable measurement for the longer fit. It can also force the
+engine to compute the entire short passage. To bound that risk,
+let \(I_p\) count interpolated interiors already issued when
+the prefix of length \(p\) was recorded, excluding its endpoints.
+Let \(D\) be the total length of looser child proposals already
+declined during observation intervals. For a new proposal of
+length \(q\), decline it only if \(D+q\le I_p\), then add \(q\)
+to \(D\). The search can continue at shorter lengths. Even a
+successful replacement does not refund the charge. When several
+intervals are open, the largest eligible \(I_p\) applies, and
+all intervals share the same \(D\).
+
+For example, if the prefix has only one completed jump of length
+\(q\), its \(q-1\) interior rows cannot justify declining another
+jump of that size. A prefix with many saved interiors can afford
+to preserve a more accurate measurement. The rule bounds the
+cumulative length of declined proposals. It cannot guarantee
+fewer seconds or a successful longer fit. Outside
+the interval a depth-one fit keeps its usual 64-bit reserve.
+A nested fit can have just a few nodes. For \(k\) nonzero nodes
+it initially reserves
+\(2+\lceil\log_2(k+1)\rceil\) bits. The estimate allows for
+both ordinates in each centered difference, their sum, and
+rounding. \Cref{par:proof-adaptive-conditioning} derives the
+factor. A proposal that passes still has to satisfy the same
+outward error bound, component checks and continuation rule as
+every other interpolation. The estimate affects which jump the
+renderer tries. It never relaxes the error allowance.
+
+\paragraph{Forecasting the next ordinary step.}
+Each completed length also saves the three coefficients of
+\eqref{eq:hybrid-forecast-summary} for its interior. The first
+application collects them while issuing the stored points. Later
+applications apply the summary once, immediately before observing
+the new endpoint. An incomplete interior cannot initialize a
+summary. For example, copying the same \(p-1\) points in ten
+applications needs one set of \(p-1\) forecast updates and ten
+compositions. The renderer still receives all \(10(p-1)\) points
+in order, and each endpoint has its own error check.
+Regrouping rounded operations can change the proposed width.
+The forecast has no authority to accept it.
+
+\paragraph{Five passages at one deep zoom.}
+\label{par:hybrid-five-passes}
+Consider View~34 with \(p=22{,}680{,}804\). This length is an
+observed return of the critical orbit. The calculation does not
+assume that it is the least period at the chosen parameter.
+The initial width was 2,160,896 bits. For a 50-billion-step
+limit, \(w_N=36\) in \eqref{eq:hybrid-guard}. The resulting
+393-bit proposal rounded up to 448 guard bits, giving a
+2,161,344-bit arithmetic target. The test stopped after the
+fifth passage and a short continuation, well before the
+configured limit.
+
+The first interpolated jump began at index 13,610,031. It advanced 141,785
+steps, using 39 nonzero observations of that shorter length.
+By \(p\), 16 jumps had already supplied 1,701,472 successors.
+The endpoint at \(p\) supplied the value at the zero input of a
+new length-\(p\) map. Its prefix had a one-bit margin reduction.
+The generator could now test a second use of those words with
+\(M_j(1)=q_j/64\), even where no wide interior had been calculated.
+
+For a compact description, write \(X_r\) for the saved dyadic
+square near \(S_{rp}^2\) and \(Y_r\) for the enclosed value near
+\(S_{(r+1)p}\). The observations for the new length are
+\[
+  (0,Y_0),\quad (X_1,Y_1),\quad (X_2,Y_2),\quad (X_3,Y_3).
+\]
+At \(2p\) only the first two are available. All \(p-1\)
+interior pairs of the second passage matched those of the
+first. Even so, the long map could not yet place its endpoint
+accurately enough. The next attempt, with two nonzero
+observations at \(3p\), also failed to yield a jump. Shorter
+maps remained available throughout.
+
+At \(4p=90{,}723{,}216\) all four observations were available.
+The generator evaluated \eqref{eq:hybrid-interpolate} at
+\(t=X_4\). The checked upper bound on the new error left 11.85 bits of room in the
+first inequality of \eqref{eq:hybrid-continuation}. That
+figure measures \(\log_2(2^a\nu g_s A_p/\alpha)\).
+It does not count correct digits in the final image.
+The inherited error still entered the second expression in
+\eqref{eq:hybrid-continuation}. The total passed both
+component tests.
+
+The fifth passage therefore copied 22,680,803 interior pairs
+and emitted one newly computed endpoint at \(5p=113{,}404{,}020\).
+The margin reduction rose to two bits. The physical GPU
+recurrence count stayed at 28,835,840. The endpoint and
+publication still took 8.99~s in the bounded test. The next
+1,024 pairs came from a length-4,538,869 map and counted
+toward skipped steps without completing another jump.
+\Cref{tab:adaptive-nested-retry} gives the cumulative counts.
+The first two passages took over 93\% of the elapsed time.
+Consequently a schedule that obtains the longest jump at the
+cost of many early short jumps can lose overall.
+
+\paragraph{Reading the counters.}
+Depth one means the source prefix contains no interpolated
+interiors. A new length has depth one greater than the largest
+such depth in its prefix. \emph{Nested} counts describe uses of
+lengths of depth two or greater. They are already included in
+the interpolation totals. A completed application counts once.
+A stop inside the block counts only the points actually issued.
+A scan reads at most \(p-1\) words once per retained length.
+At most one length occupies each interval \([2^i,2^{i+1})\),
+so the total number scanned before reaching index \(N>0\)
+is less than \(4N\). The scan cost, arithmetic checks, publication
+of every point and unused GPU lookahead still count toward elapsed
+time. \Cref{par:proof-adaptive-promotion} gives the margin and work
+proofs.
+
+The following distinctions help explain a run with little reuse.
+\begin{description}
+\item[Long projection run, few skips.]
+A projection match saves a conversion after the ordinary engine
+has computed the state. It supplies evidence for the interior,
+but the engine still needs a usable endpoint.
+\item[Long candidate, few observations.]
+The pair and trial counters next to the longest candidate refer
+to that length alone. Each pair needs two wide states exactly
+that far apart. Many anchors for a shorter length may supply
+no such pair. A trial also needs a suitable current entrance and
+enough remaining iterations.
+\item[Many trials, few endpoint evaluations.]
+The interior scan, available observations, product allowance
+and conditioning screens can all rule out a proposal before
+the wide arithmetic starts. Increasing the maximum node count
+only addresses a binding order limit. It cannot repair an
+exhausted component margin or a noisy observation.
+\item[Large skip count, modest time saving.]
+Compare physical GPU points and CPU updates with ordinary steps,
+then inspect the scan, selection and evaluation times. The
+count of CUDA scalar products for endpoints describes separate
+work from the ordinary recurrence. The CPU can be issuing
+millions of checked pairs while the recurrence count is stationary.
+\end{description}
 
 \subsection{Recovering the exact next input at a near return}
 \label{subsec:hybrid-rejoin}
@@ -1578,11 +2053,12 @@ can overstate the total reference time.
 \begin{table}[!htbp]
 \centering
 \caption[Examples of Adaptive return-map work]{Logical successor
-counts for HDR binary64 references supplying the \(2\times32\)
-renderer, except for the HDR binary32 example on View~32.
-The last two columns count physical CPU updates and ordinary GPU
-samples, including prefix reconstruction, unused lookahead and
-recapture. Neither counts coefficient products.}
+counts for HDR binary64 references. The two rightmost columns
+count CPU recurrence updates and physical GPU points, including
+prefix reconstruction, unused lookahead and recapture. Neither
+counts coefficient products. The deep comparisons recorded
+physical GPU work separately and are detailed in
+\cref{tab:hybrid-lengths,tab:adaptive-nested-full}.}
 \label{tab:return-map-work}
 \smallskip
 \small
@@ -1594,8 +2070,7 @@ View & Ordinary & Interiors & Endpoints & CPU updates & GPU samples\\
 13 & 69,078 & 0 & 0 & 0 & 70,656\\
 14 & 29,295 & 87,390 & 9 & 0 & 44,527\\
 28 & 16,045 & 882,420 & 55 & 32,073 & 0\\
-30 & 627,246 & 42,524 & 2 & 0 & 633,856\\
-32 & 14,809,941 & 7,870,825 & 38 & 0 & 14,869,504\\
+30 & 584,720 & 85,048 & 4 & 0 & 593,920\\
 35 & 147,354 & 304,914 & 8 & 200,186 & 0\\
 \hline
 \end{tabular}
@@ -1640,14 +2115,16 @@ and a coefficient row have different product counts and costs.
 Elapsed time depends on those costs and their overlap.
 
 \paragraph{Counting device lookahead.}
-View~30 in \cref{tab:return-map-work} has 627,246 ordinary
-positions, 42,524 interpolated interiors and two evaluated endpoints.
-The physical GPU count is 633,856. The difference of 6,610 between
-the device and ordinary counts reduces the net saving to
-\(669{,}772-633{,}856=35{,}916\) samples. The full-width comparison
-in \cref{subsec:testing-adaptive-reference} uses HDR binary32
-and a limit equal to the reference period. The number of extra
-queued samples can therefore differ even for the same two jumps.
+On View~30, four interpolations of length 21,263 account for
+85,048 interiors and four endpoints. Of 669,772 successors,
+584,720 require ordinary work. The GPU actually supplies
+593,920 points. The additional 9,200 reduce the net saving
+to \(669{,}772-593{,}920=75{,}852\) device points relative to
+one per successor. None of the four jumps incurs a replay.
+A comparison at a different projection precision or with a
+different final batch can give a different count.
+\Cref{subsec:adaptive-nested-smaller} compares the same workload
+before and after the change in node selection.
 
 \paragraph{Counting the cost of a fit.}
 View~35 is a near-center case at \(P=4{,}928\) bits. In the
@@ -1723,48 +2200,94 @@ parallel reconstruction and transfers also have different costs.
 check the identities under the stated assumptions. Neither a skipped
 step nor a saved product is a measurement of wall time.
 
-\paragraph{Two types of hierarchy.}
-In \cref{tab:return-map-work}, View~14 uses nine blocks of
-length 9,711. View~12 additionally fits a block of length 116,694
-on a history that already contains repeated rows. The 15 longer
-blocks account for another 1,750,410 updates. View~13 illustrates
-why many agreeing projected words need not yield a single usable
-endpoint. The error can be small enough to display an interior while
-still too large for continuation. On View~30, two accepted interpolation jumps
-supply 42,526 positions.
+\paragraph{Repeated, chained and nested blocks.}
+View~14 in \cref{tab:return-map-work} uses nine polynomial blocks
+of length 9,711. View~12 additionally fits a block of length
+116,694 on a history that already contains repeated rows. The
+15 longer blocks account for another 1,750,410 updates. Such a
+fit needs a reconstructed training history. The sparse path uses
+different evidence. It can place one jump after another using
+just the enclosed endpoint and the previously checked prefix.
+A chain may change lengths many times without ever using a prefix
+that contains a jump.
 
-View~32 illustrates a different mechanism. At \(P=811{,}520\)
-bits the ordinary work stays on NTT. Sparse interpolation uses
-lengths \(35{,}452\), \(70{,}899\), \(141{,}785\), \(283{,}577\),
-\(567{,}545\) and \(1{,}134{,}708\), respectively 2, 12, 11, 9,
-3 and 1 times. One chain is
+Consider the full-width comparisons of
+\cref{tab:adaptive-nested-full}. Views~32 and~33 stopped at
+the same index, 22,680,804. Their arithmetic targets were
+811,904 and 1,080,896 bits, respectively. Both used the same
+rule for funding an interpolation. \Cref{tab:hybrid-lengths}
+shows the difference between the maximum order permitted by
+the length and the orders that actually passed.
+
+\begin{table}[!htbp]
+\centering
+\caption[Orders used at different return lengths]{The ceiling
+comes from \eqref{eq:hybrid-product-work} and the limit of 128
+nonzero nodes. The order ranges count nonzero nodes in successful
+jumps only. A dash means that no jump of that length succeeded.}
+\label{tab:hybrid-lengths}
+\smallskip
+\small
+\begin{tabular}{@{}rr rr rr@{}}
+\hline
+& & \multicolumn{2}{c}{View~32} & \multicolumn{2}{c}{View~33}\\
+\cline{3-4}\cline{5-6}
+Length & Ceiling & Jumps & Orders & Jumps & Orders\\
+\hline
+17,726    & 22  &  7 & 14--22 &  0 & ---\\
+35,452    & 31  & 19 & 12--31 &  9 & 23--31\\
+70,899    & 45  & 32 &  6--34 & 31 & 16--44\\
+141,785   & 65  & 17 &  6--23 & 19 &  7--32\\
+283,577   & 92  & 12 &  4--15 & 10 &  7--18\\
+567,545   & 128 &  6 &  4--10 &  5 &  5--12\\
+1,134,708 & 128 &  2 &  3--4  &  0 & ---\\
+\hline
+Total     &     & 95 &       & 74 & \\
+\hline
+\end{tabular}
+\end{table}
+
+The largest admitted order on View~33 was 44 for a block of
+70,899 steps. That length could fund at most 45. Increasing
+the global ceiling alone would not make a 46-node fit available
+there. Conversely, on View~32 a length of 1,134,708 could fund
+all 128 terms, yet three or four nonzero observations sufficed.
+The distances and uncertainties of the measured nodes control
+the usable order. Period and magnification alone cannot predict it.
+
+For example, four consecutive View~32 jumps formed the chain
 \begin{align*}
  13{,}610{,}031 &\xrightarrow{\ +1{,}134{,}708\ }14{,}744{,}739
                  \xrightarrow{\ +567{,}545\ }15{,}312{,}284\\
                &\xrightarrow{\ +283{,}577\ }15{,}595{,}861
-                 \xrightarrow{\ +35{,}452\ }15{,}631{,}313 .
+                 \xrightarrow{\ +141{,}785\ }15{,}737{,}646 .
 \end{align*}
-The first jump has five observations including zero. Its endpoint
-supports a shorter return using six. The final two each use nine.
-All four rely on the small squared inputs, the accumulated expansion
-over the prefix, and sufficiently accurate, well separated nodes.
-\Cref{subsec:proof-return-geometry} relates these conditions to
-proximity to centers of different periods.
-\Cref{tab:newton-hybrid-centers} gives independent distance
-bounds for five such centers near the same input, including one
-of least period \(35{,}452\). Those local results do not establish
-a family tree of miniature copies of the set.
+They used four, five, eight and eleven nonzero observations,
+respectively. The generator checked each new endpoint and
+carried its uncertainty to the next entrance. Every source
+prefix had depth one. In contrast, the length-\(p\) jump in
+\cref{par:hybrid-five-passes} has depth two because its
+\emph{source} contains shorter jumps. The number of consecutive
+jumps and the maximum depth answer different questions.
 
-Of 853 trials, 38 passed. They cover 7,870,863 of 22,680,804
-logical updates. The \emph{Block interiors} count covers the 7,870,825
-interiors. Including all emitted endpoints and subtracting 59,563
-extra device samples leaves 7,811,300 fewer GPU samples than one
-per update. A separate HDR binary64 comparison used 36 jumps and
-agreed with the ordinary NTT reference on all 22,680,805 projected
-pairs, including zero and the HDR exponents. Such agreement is a
-property of the particular run. Neither the Adaptive contract nor
-a reduction in arithmetic count guarantees identical output
-or a reduction in wall time.
+On View~32, 95 of 533 trials passed. They supplied 14,554,393
+successors. The GPU produced 8,206,336 points, including 79,925
+beyond the 8,126,411 ordinary steps. On View~33, 74 of 719
+trials supplied 10,884,347 successors. Of the 645 unsuccessful
+trials, 170 exhausted the observations, 455 reached the work
+allowance and 20 failed the weighted estimate. None reached
+the 128-node ceiling. Each complete orbit matched the ordinary
+NTT control on all 22,680,805 projected pairs, including the
+origin and the HDR exponents. Equality is an observation about
+those two inputs. \Cref{subsec:hybrid-words} gives the general
+guarantee.
+
+\Cref{subsec:proof-return-geometry} relates these opportunities
+to proximity to centers of different periods.
+\Cref{tab:newton-hybrid-centers} gives independent distance
+bounds for five such centers near the View~32 input, including
+one of least period \(35{,}452\). The local bounds do not
+establish a family tree of miniature copies of the set.
 
 Feature Finder changes \(c_\star\) to make a chosen return vanish
 (\cref{sec:feature-finder}). Reusing a block across those changes

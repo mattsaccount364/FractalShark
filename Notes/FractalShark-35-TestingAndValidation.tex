@@ -167,7 +167,98 @@ Allow many minutes and several GiB of working space. The optional
 native \code{RefOrbitSampleWords} trace including \(Z_0\).
 The comparison counts unequal pairs and checks adjacency after
 exponent alignment. Two Adaptive runs agreeing does not establish
-the absolute error of either.
+the absolute error of either. For an independent comparison,
+set \code{FS\_RETURN\_MAP\_VIEW33\_FULL=1} when requesting
+\code{View33\_Reference}. It then builds a second file-backed
+orbit from the same parameter using the ordinary full-width
+GPU recurrence. The View~32 and View~33 controls both check
+the parameter, active and allocated precision, stopping index
+and every projected coordinate including \(Z_0\). The two
+generation times exclude the final comparison scan.
+
+\paragraph{Interpolation arithmetic.}
+The \code{InterpolationConditioning} fixture supplies an exact
+affine map on dyadic inputs. The nearest input is smaller than
+the target by a factor of \(2^{750}\). Taking that input first
+would amplify its ordinate error by the same factor. Other nodes
+are sufficient. The test requires the alternate choice to lead
+to a single checked endpoint enclosing the exact value.
+
+The CPU test \code{AdaptiveReturnMap\_\allowbreak InterpolationAnalyticRadius}
+checks the two-node interpolation of \(F_2(t)=(1+t)^2+1\) at
+\(t=2^{-67}\) from \(0\) and \(2t\). The predicted point exceeds
+the true value by exactly \(t^2\). The outward error must contain
+that difference after the 60-bit reduction in
+\eqref{eq:hybrid-radius}. The test also checks that a single
+later row with too little margin prevents enlargement.
+
+The GPU test \code{AdaptiveReturnMap\_\allowbreak InterpolationDeviceProducts}
+compares the sign, exponent, occupied limb count and each retained
+word with the host product. It includes both digit widths in
+\cref{par:hybrid-endpoint-products}, unequal inputs, maximum
+carries, precision clipping and a return to a shorter transform.
+An optional comparison of complete endpoints runs with
+\begin{lstlisting}
+FractalSharkTest.exe --use-gpu --run-long AdaptiveReturnMap_InterpolationTiming
+\end{lstlisting}
+It compares the CPU team, a team with device products on the
+calling lane, and a single lane with device products. The latter
+two must return the same coordinate words and error bound as
+the CPU team. Each fit also checks its error against an
+independently evaluated quadratic. The timings include product
+transfers and synchronization. They exclude the selection of
+the interpolation nodes and construction of the reference.
+
+\paragraph{A longer prefix containing shorter jumps.}
+The CPU test \code{AdaptiveReturnMap\_\allowbreak InterpolationHierarchy}
+exercises \cref{subsec:hybrid-promotion} with synthetic observations.
+At the first projected point the variation just exceeds half of
+the available margin. Reusing the same prefix twice must charge
+two bits in total. An accepted endpoint establishes a new length
+four times as large. Four pairs of earlier states support that
+length. With the smaller disk it must pass at depth two. With
+the larger disk the inherited reserve is insufficient at the
+first interior. The same target must then admit a shorter jump.
+The fixture also checks that a successful length reuses its
+scan. When the stricter search fails, one fewer previously
+issued interior than the proposed length must preserve the
+ordinary proposal. With exactly the proposed length available,
+the selector can decline once. The next identical request must
+succeed. Additional copies after the prefix was frozen cannot
+expand its allowance. The inputs exercise the selector
+independently of the geometry of any particular Mandelbrot orbit.
+
+The CPU test \code{AdaptiveReturnMap\_\allowbreak NestedOrbitOracle}
+uses the View~35 coordinate to check real orbit data at a smaller
+width. It deliberately withholds the first period of 452,276 as a
+candidate length, retaining the point as an observation. The
+double passage then contains shorter jumps in its second half.
+The test advances an independent full-width ST recurrence through
+the skipped intervals. It checks both components of every copied
+point in units of their own spacing and checks the wide distance
+to each computed endpoint against its returned radius. The
+fixture drives the sparse engine directly. A normal render can
+choose a different map family or stop earlier.
+
+The separate \code{View34\_Hierarchy} test is available only
+by explicit request in a GPU Release build.
+\begin{lstlisting}
+FractalSharkTest.exe --use-gpu --run-long View34_Hierarchy
+\end{lstlisting}
+Allow hours on a slower GPU and several GiB of temporary storage.
+The test uses the preset coordinate and its 64-bit iteration
+limit, with the same automatic arithmetic guards as the renderer.
+It reads the actual generator in order and records the HDR
+binary64 pairs used ahead of the two-float split. It compares
+the first two passages through \(2p=45{,}361{,}608\), excluding
+their endpoints. That comparison is diagnostic. Success requires
+a completed jump of length \(p\) from a prefix containing earlier
+jumps, fewer physical GPU points, no restart or replay, and
+1,024 subsequent points. A separate consumer limit of
+\(5p+1{,}024=113{,}405{,}044\) bounds the experiment. The test
+excludes pixel rendering and the remainder of the preset.
+It checks that the method actually applies. Independent reference
+comparisons on shorter traces test the accuracy contract.
 
 \paragraph{The four long View~36 checks.}
 \label{par:testing-view36}

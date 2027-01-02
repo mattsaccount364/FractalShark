@@ -3,7 +3,6 @@
 
 #include "AbortMonitor.h"
 #include "ConsoleLog.h"
-#include "Environment.h"
 #include "RefOrbit/RefOrbitAdaptiveTrajectory.h"
 #include "TaskWorkers.h"
 
@@ -38,6 +37,14 @@ RefOrbitInterpolationDisk::Advance(ReturnMapErrorBound upper)
     const auto bound = ReturnMapErrorBound::Add(upper, Variation);
     if (!InsideReturnMapDisk(bound))
         return false;
+    // Compare the exponents of the two *bounds* already used by this
+    // recurrence. No lower bound on the actual orbit point is needed.
+    const auto gap = upper.IsZero() || Variation.IsZero()
+                         ? int64_t(0)
+                         : upper.BinaryExponent() - Variation.BinaryExponent();
+    m_MinExponentGap = m_Length == 1 ? gap : std::min(m_MinExponentGap, gap);
+    ++m_Length;
+
     const auto factor = ReturnMapErrorBound::Twice(bound);
     Sensitivity = ReturnMapErrorBound::Multiply(factor, Sensitivity);
     Floor = ReturnMapErrorBound::Add(ReturnMapErrorBound::Multiply(factor, Floor), Noise);
@@ -46,6 +53,19 @@ RefOrbitInterpolationDisk::Advance(ReturnMapErrorBound upper)
             ReturnMapErrorBound::Add(ReturnMapErrorBound::Twice(upper), Variation), Variation),
         ReturnMapErrorBound::Twice(Noise));
     return Sensitivity.IsFinite() && Floor.IsFinite() && Variation.IsFinite();
+}
+
+int64_t
+RefOrbitInterpolationDisk::AnalyticRadiusBits() const
+{
+    // ReturnMapRadius.exponent_room and wider. For p rows and L = 2^h,
+    // 2 L p V_j <= H_j at every interior row lets the majorant grow
+    // from L to at most 2 L times the ordinary one. The two bits cover
+    // the factor 2 and the unknown fractional part of log2 V_j.
+    const auto rows = static_cast<int64_t>(std::bit_width(m_Length - 1));
+    // Keep the final exponent adjustment representable at every order.
+    constexpr int64_t maxBits = std::numeric_limits<int64_t>::max() / RefOrbitSparseReturns::MaxNodes;
+    return std::clamp(m_MinExponentGap - rows - 2, int64_t(0), maxBits);
 }
 
 ReturnMapErrorBound
@@ -61,6 +81,19 @@ RefOrbitInterpolationDisk::Contains(ReturnMapErrorBound input) const
 }
 
 namespace {
+
+struct RefOrbitTermProduct {
+    HpShark::NTT::InterpolationProducts *Device;
+
+    void
+    operator()(mpf_ptr out, mpf_srcptr left, mpf_srcptr right) const
+    {
+        if (Device)
+            Device->Multiply(out, left, right);
+        else
+            mpf_mul(out, left, right);
+    }
+};
 
 // A product has one rounding term per multiply and one inherited
 // uncertainty per operand. Keeping the center separate lets a quotient
@@ -78,9 +111,12 @@ struct Enclosed {
     }
 
     void
-    Multiply(ReturnMapArithmetic &math, const Enclosed &a, const Enclosed &b)
+    Multiply(ReturnMapArithmetic &math,
+             const Enclosed &a,
+             const Enclosed &b,
+             RefOrbitTermProduct product)
     {
-        const auto rounding = math.Multiply(Value, a.Value, b.Value);
+        const auto rounding = math.MultiplyUsing(Value, a.Value, b.Value, product);
         const auto left = ReturnMapErrorBound::Multiply(
             ReturnMapErrorBound::Add(ReturnMapMagnitude(a.Value), a.Error), b.Error);
         const auto right = ReturnMapErrorBound::Multiply(ReturnMapMagnitude(b.Value), a.Error);
@@ -104,11 +140,65 @@ struct Enclosed {
     }
 };
 
+// A term's denominator is independent of the shared target product.
+// Its worker can start those multiplications while the caller builds
+// the product in the same order as the serial evaluator. Publication
+// transfers read access only. Storage outlives the entire worker batch.
+class RefOrbitSharedProduct {
+public:
+    explicit RefOrbitSharedProduct(uint32_t bits) : m_Product(bits) {}
+
+    bool
+    Build(std::span<const RefOrbitReturnObservation> data,
+          const ScopedMpirComplex &target,
+          RefOrbitTermProduct product)
+    {
+        const auto bits = m_Product.Value.Bits();
+        ReturnMapArithmetic math(bits);
+        Enclosed delta(bits), temp(bits);
+        m_Product.Difference(target, *data.front().Node);
+        for (size_t i = 1; i < data.size(); ++i) {
+            if (AbortMonitor::GetStopCalculatingGlobal())
+                return false;
+            delta.Difference(target, *data[i].Node);
+            temp.Multiply(math, m_Product, delta, product);
+            m_Product.Swap(temp);
+        }
+        m_State.store(State::Ready, std::memory_order_release);
+        return true;
+    }
+
+    const Enclosed *
+    Wait() const
+    {
+        auto state = m_State.load(std::memory_order_acquire);
+        while (state == State::Pending) {
+            _mm_pause();
+            state = m_State.load(std::memory_order_acquire);
+        }
+        return state == State::Ready ? &m_Product : nullptr;
+    }
+
+    void
+    Stop() noexcept
+    {
+        // Batch also calls Stop during exception unwinding. Unblock
+        // waiters on an abandoned product without revoking a ready one.
+        if (m_State.load(std::memory_order_relaxed) == State::Pending)
+            m_State.store(State::Cancelled, std::memory_order_release);
+    }
+
+private:
+    enum class State { Pending, Ready, Cancelled };
+    Enclosed m_Product;
+    std::atomic<State> m_State{State::Pending};
+};
+
 class RefOrbitInterpolationMath {
 public:
-    explicit RefOrbitInterpolationMath(uint32_t bits)
-        : m_Math(bits), m_Num(bits), m_Den(bits), m_Delta(bits), m_Temp(bits), m_Product(bits),
-          m_Residual(bits)
+    RefOrbitInterpolationMath(uint32_t bits, RefOrbitTermProduct product)
+        : m_Scalar(product), m_Math(bits), m_Num(bits), m_Den(bits), m_Delta(bits), m_Temp(bits),
+          m_Product(bits), m_Residual(bits)
     {
     }
 
@@ -116,7 +206,7 @@ public:
     Term(std::span<const RefOrbitReturnObservation> data,
          size_t i,
          const ScopedMpirComplex &target,
-         const Enclosed *shared,
+         const RefOrbitSharedProduct *shared,
          Enclosed &term)
     {
         // A small term only needs enough relative digits to fit the same
@@ -130,12 +220,13 @@ public:
         m_Residual.SetWorkingBits(bits);
         // y0 + sum_i (yi-y0) L_i(t). Subtracting the common constant
         // first avoids multiplying a large shared offset by noisy weights.
-        auto &offset = shared ? m_Delta : m_Num;
-        offset.Difference(*data[i].Value, *data.front().Value);
-        offset.Error = ReturnMapErrorBound::Add(
-            offset.Error, ReturnMapErrorBound::Add(data[i].Radius, data.front().Radius));
-        if (shared)
-            m_Num.Multiply(m_Math, offset, *shared);
+        const auto measure = [&](Enclosed &offset) {
+            offset.Difference(*data[i].Value, *data.front().Value);
+            offset.Error = ReturnMapErrorBound::Add(
+                offset.Error, ReturnMapErrorBound::Add(data[i].Radius, data.front().Radius));
+        };
+        if (!shared)
+            measure(m_Num);
         mpf_set_ui(m_Den.Value.Real(), 1);
         mpf_set_ui(m_Den.Value.Imag(), 0);
         m_Den.Error = {};
@@ -148,14 +239,23 @@ public:
                 if (i == j)
                     continue;
                 m_Delta.Difference(target, *data[j].Node);
-                m_Temp.Multiply(m_Math, m_Num, m_Delta);
+                m_Temp.Multiply(m_Math, m_Num, m_Delta, m_Scalar);
                 m_Num.Swap(m_Temp);
             }
             // With P(t) shared, the omitted factor (t-x_i) goes into
             // the denominator. Its error is paid like every other gap.
             m_Delta.Difference(i == j ? target : *data[i].Node, *data[j].Node);
-            m_Temp.Multiply(m_Math, m_Den, m_Delta);
+            m_Temp.Multiply(m_Math, m_Den, m_Delta, m_Scalar);
             m_Den.Swap(m_Temp);
+        }
+        if (shared) {
+            // The differences remain full width even when products are
+            // clipped. No worker ever reads a partially written product.
+            measure(m_Delta);
+            const auto *product = shared->Wait();
+            if (!product)
+                return false;
+            m_Num.Multiply(m_Math, m_Delta, *product, m_Scalar);
         }
         const auto dx = ReturnMapErrorBound::FromMpfLower(m_Den.Value.Real());
         const auto dy = ReturnMapErrorBound::FromMpfLower(m_Den.Value.Imag());
@@ -174,21 +274,21 @@ public:
         auto a = m_Temp.Value.Real();
         auto b = m_Temp.Value.Imag();
         auto norm = m_Delta.Value.Real();
-        mpf_mul(a, d.Real(), d.Real());
-        mpf_mul(b, d.Imag(), d.Imag());
+        m_Scalar(a, d.Real(), d.Real());
+        m_Scalar(b, d.Imag(), d.Imag());
         mpf_add(norm, a, b);
         if (!mpf_sgn(norm))
             return false;
-        mpf_mul(a, n.Real(), d.Real());
-        mpf_mul(b, n.Imag(), d.Imag());
+        m_Scalar(a, n.Real(), d.Real());
+        m_Scalar(b, n.Imag(), d.Imag());
         mpf_add(a, a, b);
         mpf_div(term.Value.Real(), a, norm);
-        mpf_mul(a, n.Imag(), d.Real());
-        mpf_mul(b, n.Real(), d.Imag());
+        m_Scalar(a, n.Imag(), d.Real());
+        m_Scalar(b, n.Real(), d.Imag());
         mpf_sub(a, a, b);
         mpf_div(term.Value.Imag(), a, norm);
 
-        const auto multiply = m_Math.Multiply(m_Product, d, term.Value);
+        const auto multiply = m_Math.MultiplyUsing(m_Product, d, term.Value, m_Scalar);
         const auto subtract = ReturnMapArithmetic::Subtract(m_Residual, n, m_Product);
         const auto residual = ReturnMapErrorBound::Add(ReturnMapMagnitude(m_Residual),
                                                        ReturnMapErrorBound::Add(multiply, subtract));
@@ -200,6 +300,7 @@ public:
     }
 
 private:
+    RefOrbitTermProduct m_Scalar;
     ReturnMapArithmetic m_Math;
     Enclosed m_Num, m_Den, m_Delta, m_Temp;
     ScopedMpirComplex m_Product, m_Residual;
@@ -219,10 +320,10 @@ AccumulateRefOrbitTerms(std::span<const RefOrbitReturnObservation> observations,
                         const ScopedMpirComplex &target,
                         Enclosed &sum,
                         ScopedMpirComplex &scratch,
-                        Platform::TaskWorkers *workers)
+                        RefOrbitInterpolationWorkers workers)
 {
     const auto count = static_cast<uint32_t>(observations.size() - 1);
-    const auto threads = workers && count > 1
+    const auto threads = workers.Team && count > 1
                              ? std::clamp(Platform::LogicalProcessorCount(),
                                           1u,
                                           std::min(count, RefOrbitSparseReturns::MaxWorkers))
@@ -231,25 +332,16 @@ AccumulateRefOrbitTerms(std::span<const RefOrbitReturnObservation> observations,
     // A wide fit would repeat almost the same numerator in every lane.
     // Compute P(t) = product_j (t-x_j) once, including x_0 = 0. If t
     // hits a node, use the original omitted-factor formula to avoid 0/0.
-    std::optional<Enclosed> product;
-    if (count > RefOrbitSparseReturns::InitialNodes) {
+    // Check exact equality before dispatch. A hit uses full-width
+    // omitted factors, including for already scheduled workers.
+    const auto hit = [&](const RefOrbitReturnObservation &slot) {
+        return !mpf_cmp(target.Real(), slot.Node->Real()) && !mpf_cmp(target.Imag(), slot.Node->Imag());
+    };
+    std::optional<RefOrbitSharedProduct> product;
+    if (count > RefOrbitSparseReturns::InitialNodes &&
+        std::ranges::none_of(observations.subspan(1), hit))
         product.emplace(bits);
-        ReturnMapArithmetic math(bits);
-        Enclosed delta(bits), temp(bits);
-        product->Difference(target, *observations.front().Node);
-        for (size_t i = 1; i < observations.size(); ++i) {
-            if (AbortMonitor::GetStopCalculatingGlobal())
-                return {false, true, threads};
-            delta.Difference(target, *observations[i].Node);
-            if (ReturnMapMagnitude(delta.Value).IsZero()) {
-                product.reset();
-                break;
-            }
-            temp.Multiply(math, *product, delta);
-            product->Swap(temp);
-        }
-    }
-    const auto *shared = product ? &*product : nullptr;
+    auto *shared = product ? &*product : nullptr;
     const auto width = [&](size_t i) {
         const auto requested = observations[i].ProductBits;
         return shared && requested ? std::min(requested, bits) : bits;
@@ -257,7 +349,9 @@ AccumulateRefOrbitTerms(std::span<const RefOrbitReturnObservation> observations,
     // Preserve the streaming, single-scratch calculation for ST and for
     // short trials. It also provides the order oracle for the threaded path.
     if (threads == 1) {
-        RefOrbitInterpolationMath math(bits);
+        if (shared && !shared->Build(observations, target, {workers.Products}))
+            return {false, true, threads};
+        RefOrbitInterpolationMath math(bits, {workers.Products});
         Enclosed term(bits);
         for (size_t i = 1; i < observations.size(); ++i) {
             term.Value.SetWorkingBits(width(i));
@@ -279,8 +373,8 @@ AccumulateRefOrbitTerms(std::span<const RefOrbitReturnObservation> observations,
     // Each slot publishes its own data, including a failed index, so the
     // ordered reader never skips a failure or waits on an unclaimed hole.
     std::atomic<size_t> next{};
-    const auto evaluate = [&] {
-        RefOrbitInterpolationMath math(bits);
+    const auto evaluate = [&](uint32_t lane) {
+        RefOrbitInterpolationMath math(bits, {lane == 0 ? workers.Products : nullptr});
         for (;;) {
             const auto i = next.fetch_add(1, std::memory_order_relaxed);
             if (i >= count)
@@ -301,14 +395,19 @@ AccumulateRefOrbitTerms(std::span<const RefOrbitReturnObservation> observations,
     // Borrow threads for this endpoint alone. Completed workers can park
     // immediately, including during the subsequent copy of a long interior.
     Platform::TaskWorkers::Batch batch(
-        *workers,
+        *workers.Team,
         threads - 1,
-        [&](size_t) {
+        [&](size_t lane) {
             MpirTlsScope tls(MpirTlsScope::Mode::Bounded);
-            evaluate();
+            evaluate(static_cast<uint32_t>(lane) + 1);
         },
-        nullptr);
-    evaluate();
+        [&]() noexcept {
+            if (shared)
+                shared->Stop();
+        });
+    if (shared && !shared->Build(observations, target, {workers.Products}))
+        return {false, true, threads};
+    evaluate(0);
 
     // Rounding both the MPIR sum and the outward radius is order sensitive.
     // Consume by observation index regardless of the order of completion.
@@ -345,7 +444,7 @@ InterpolateRefOrbitEndpoint(const RefOrbitInterpolationDisk &disk,
                             const ScopedMpirComplex &target,
                             ScopedMpirComplex &out,
                             ReturnMapErrorBound &error,
-                            Platform::TaskWorkers *workers)
+                            RefOrbitInterpolationWorkers workers)
 {
     if (AbortMonitor::GetStopCalculatingGlobal())
         return {.Cancelled = true};
@@ -367,6 +466,16 @@ InterpolateRefOrbitEndpoint(const RefOrbitInterpolationDisk &disk,
         const auto ratio = ReturnMapErrorBound::ScaleByPowerOfTwo(
             ReturnMapErrorBound::Add(ReturnMapMagnitude(scratch), rounding), 1 - disk.Scale);
         remainder = ReturnMapErrorBound::Multiply(remainder, ratio);
+    }
+    // The k+1 inverse radii pay for 2L growth, leaving a factor 2/L^k
+    // (ReturnMapRadius.saving). Keep the old bound on exponent overflow.
+    // In particular, never scale the measured errors of the observations.
+    const auto bits = disk.AnalyticRadiusBits();
+    if (bits > 0 && observations.size() > 1) {
+        const auto order = static_cast<int64_t>(observations.size() - 1);
+        const auto tighter = ReturnMapErrorBound::ScaleByPowerOfTwo(remainder, 1 - bits * order);
+        if (tighter.IsFinite())
+            remainder = tighter;
     }
     Enclosed sum(out.Bits());
     sum.Error = ReturnMapErrorBound::Add(remainder, observations.front().Radius);
@@ -440,14 +549,34 @@ struct RefOrbitDeepPair {
 struct ReturnLength {
     uint64_t Length;
     size_t Base;
+    // Freeze the source discount at discovery, before any application.
+    // All siblings read this same prefix. Only a new, enclosing length
+    // inherits the additional discount computed by its children's scans.
+    uint32_t Depth;
+    uint32_t SourceDiscount;
+    uint32_t CopyDiscount;
     RefOrbitInterpolationDisk Disk;
+    // Build once as the first accepted interior is issued. A rejected
+    // candidate never pays to compute this forecast.
+    RefOrbitPrecisionHints Interior = RefOrbitPrecisionHints::RunSummary();
+    bool InteriorReady{};
     ReturnMapScratchRows<Traversal> Pairs;
     std::array<RefOrbitDeepPair, CandidateHistory> Deepest;
     bool Checked{};
     bool Usable{};
+    // Only the first open observation asks shorter maps for extra
+    // precision. Zero means that no such passage has started yet.
+    uint64_t ObserveUntil{};
+    uint64_t PriorInteriors{}; // Frozen with the prefix. Never include its subsequent uses.
 
-    ReturnLength(uint64_t length, size_t base, int64_t scale, ReturnMapErrorBound noise)
-        : Length(length), Base(base), Disk(scale, noise)
+    ReturnLength(uint64_t length,
+                 size_t base,
+                 int64_t scale,
+                 ReturnMapErrorBound noise,
+                 uint32_t prefixDepth,
+                 uint32_t discount)
+        : Length(length), Base(base), Depth(prefixDepth + 1), SourceDiscount(discount),
+          CopyDiscount(discount + 1), Disk(scale, noise)
     {
     }
 
@@ -504,8 +633,21 @@ struct RefOrbitFitBudget {
     double Base;
     double Limit;
     size_t MaxOrder;
+    uint32_t MinimumPadding;
     size_t LargestPool{};
     bool RemainderCovered{};
+
+    // The proposal estimates the largest contribution, not their sum.
+    // k centered differences each pay for both endpoints. Together with
+    // the zero node and the remainder this gives 2(k+1) contributions.
+    // Double it to leave a similar allowance for arithmetic. The checked
+    // sum is authoritative even when the log estimate is inaccurate.
+    // See ReturnMapHierarchy.centered_data and proposal_room.
+    double
+    Padding(size_t k) const
+    {
+        return std::max(MinimumPadding, 2u + static_cast<uint32_t>(std::bit_width(k)));
+    }
 };
 
 struct Candidate {
@@ -544,21 +686,38 @@ LogDistance(const ScopedMpirComplex &left, const ScopedMpirComplex &right, Scope
     return d.IsZero() ? -std::numeric_limits<double>::infinity() : d.Log2();
 }
 
-// A normal published coordinate is at most one spacing from ST. Allow
-// the larger spacing across a binade and reserve 1/32 of a spacing on
-// this side for the entire interior perturbation.
+// Use the unbounded-exponent spacing of the published dyadic. This is
+// conservative for native subnormals. Upper allows a binade crossing.
 int64_t
 ProjectionQuantum(const HDRFloat<double> &value, int digits)
 {
     return int64_t(std::ilogb(std::abs(value.getMantissa()))) + value.getExp() + 1 - digits;
 }
 
-ReturnMapErrorBound
-Margin(const RefOrbitSampleWords &word, int digits)
+int64_t
+MarginExponent(const RefOrbitSampleWords &word, int digits, uint32_t discount)
 {
     const auto x = ProjectionQuantum(word.Real(), digits);
     const auto y = ProjectionQuantum(word.Imag(), digits);
-    return ReturnMapErrorBound::PowerOfTwo(std::min(x, y) - 5);
+    // Ordinary words start with 1/32 of the smaller component spacing.
+    // Each additional bit halves the allowance shared by a whole prefix.
+    constexpr int reserveBits = 5;
+    return std::min(x, y) - reserveBits - discount;
+}
+
+// The source has M = 2^exponent of reserve and the scan bounds the
+// displacement by D < M. Leave at least M/2^k for a future copy.
+// Usually k = 1. In the final binade D = a*M/2 with 1 <= a < 2.
+// Then 2-a is exact in binary64 (integers in units of 2^-52), even at
+// the predecessor of 2. Extracting its exponent rounds the remainder
+// down. At most 53 bits are spent per enclosing length, at most one
+// length per binary slot. See ReturnMapHierarchy.tight_credit in Lean.
+uint32_t
+CopyMarginBits(ReturnMapErrorBound variation, int64_t exponent)
+{
+    if (variation.IsZero() || variation.BinaryExponent() < exponent - 1)
+        return 1;
+    return static_cast<uint32_t>(1 - std::ilogb(2.0 - variation.Magnitude().getMantissa()));
 }
 
 } // namespace
@@ -603,11 +762,18 @@ public:
         if (index >= m_PrefixLimit)
             return;
         RefOrbitReturnMapStats probe;
-        const auto extra = word.X && word.Y ? Margin(word, m_Digits) : ReturnMapErrorBound{};
+        const auto extra =
+            word.X && word.Y
+                ? ReturnMapErrorBound::PowerOfTwo(MarginExponent(word, m_Digits, m_PrefixDiscount))
+                : ReturnMapErrorBound{};
         if (!word.X || !word.Y ||
             !m_Gate.Accept(center.Real(), m_Format, ReturnMapErrorBound::Add(x, extra), probe) ||
-            !m_Gate.Accept(center.Imag(), m_Format, ReturnMapErrorBound::Add(y, extra), probe))
+            !m_Gate.Accept(center.Imag(), m_Format, ReturnMapErrorBound::Add(y, extra), probe)) {
+            // The row itself can still end a map. Only a longer length
+            // would need to copy this row as part of its interior.
             m_PrefixLimit = index;
+            m_Stats.PrefixMarginLimit = index;
+        }
     }
 
     size_t
@@ -647,6 +813,8 @@ public:
             const auto from = Find(index - entry->Length);
             if (from != NoAnchor && entry->Disk.Contains(m_Anchors.Get(from).SquareBound)) {
                 entry->Append({from, id}, m_Anchors.Get(from).SquareBound);
+                if (entry->Length == m_Stats.LongestNestedCandidate)
+                    m_Stats.LongestNestedPairs = entry->Pairs.Size();
                 needed = true;
             }
         }
@@ -671,16 +839,22 @@ public:
             // significands plus an accumulation guard in the proposed
             // disk. Enclose() checks every interior before it can be used.
             const int64_t scale = -*recordScale - 2 * m_Digits - int64_t(std::bit_width(index));
-            m_Lengths[slot] = std::make_unique<ReturnLength>(index, id, scale, m_Noise);
+            m_Lengths[slot] = std::make_unique<ReturnLength>(
+                index, id, scale, m_Noise, m_PrefixDepth, m_PrefixDiscount);
+            if (m_PrefixDepth) {
+                m_Lengths[slot]->PriorInteriors = m_Stats.InterpolationRows;
+                ++m_Stats.NestedCandidates;
+                // Anchors are appended in strictly increasing index order.
+                m_Stats.LongestNestedCandidate = index;
+                m_Stats.LongestNestedPairs = 0;
+                m_Stats.LongestNestedTrials = 0;
+            }
         }
     }
 
     bool
     Enclose(ReturnLength &entry, const RefOrbitProjectionPrefix &prefix, bool &cancelled)
     {
-        if (entry.Checked)
-            return entry.Usable;
-        entry.Checked = true;
         if (entry.Length > m_PrefixLimit || entry.Length > prefix.Size())
             return false;
         auto &disk = entry.Disk;
@@ -691,12 +865,19 @@ public:
                 return false;
             }
             const auto word = prefix.Get(j);
-            if (!word.X || !word.Y ||
-                !ReturnMapErrorBound::Less(disk.Variation, Margin(word, m_Digits)) ||
-                !disk.Advance(Upper(word)))
+            ++m_Stats.InterpolationScanRows;
+            if (!word.X || !word.Y)
+                return false;
+            const auto exponent = MarginExponent(word, m_Digits, entry.SourceDiscount);
+            if (!ReturnMapErrorBound::Less(disk.Variation, ReturnMapErrorBound::PowerOfTwo(exponent)))
+                return false;
+            // The largest discount is a uniform lower bound on the
+            // remaining fraction. No per-point ancestry table is needed.
+            entry.CopyDiscount = std::max(
+                entry.CopyDiscount, entry.SourceDiscount + CopyMarginBits(disk.Variation, exponent));
+            if (!disk.Advance(Upper(word)))
                 return false;
         }
-        entry.Usable = true;
         return true;
     }
 
@@ -787,40 +968,27 @@ public:
     }
 
     size_t
-    Select(const ReturnLength &entry,
-           ReturnMapErrorBound budget,
-           std::array<RefOrbitSelectedNode, MaxNodes> &chosen,
-           RefOrbitNodePool &source)
+    SelectPool(const ReturnLength &entry,
+               RefOrbitFitBudget &fit,
+               std::array<RefOrbitSelectedNode, MaxNodes> &chosen,
+               RefOrbitNodePool &source)
     {
-        const auto &disk = entry.Disk;
-        const auto target = ReturnMapMagnitude(m_Input).Log2();
-        const auto limit = budget.Log2();
-        const auto base =
-            ReturnMapErrorBound::Add(m_Anchors.Get(entry.Base).OutputError, disk.Floor).Log2();
-        if (!std::isfinite(limit) || !std::isfinite(target) || base + GMP_NUMB_BITS >= limit) {
-            ++m_Stats.InterpolationNoMargin;
-            return 0;
-        }
-
-        RefOrbitFitBudget fit{disk.Scale,
-                              disk.Variation.Log2() + target + 1 - disk.Scale,
-                              target,
-                              base,
-                              limit,
-                              InterpolationOrderLimit(entry.Length)};
         // Neither quadratic gap matrix belongs on the render worker's
         // stack. Allocate each only on first use, and reuse its storage.
         if (!m_History)
             m_History = std::make_unique_for_overwrite<RefOrbitNodeSearch>();
         const auto visits = entry.Pairs.Size();
+        RefOrbitNodeSearch *deep = nullptr;
         for (size_t window = InitialHistory; window <= CandidateHistory; window *= 2) {
-            Candidates(entry, *m_History, target, window, false);
+            deep = nullptr;
+            Candidates(entry, *m_History, fit.Target, window, false);
             if (const auto used = Search(*m_History, InitialNodes, window / 2, fit, chosen, source))
                 return used;
             if (visits > window) {
                 if (!m_Deep)
                     m_Deep = std::make_unique_for_overwrite<RefOrbitNodeSearch>();
-                Candidates(entry, *m_Deep, target, window, true);
+                deep = m_Deep.get();
+                Candidates(entry, *deep, fit.Target, window, true);
                 if (const auto used = Search(*m_Deep, InitialNodes, window, fit, chosen, source)) {
                     source = RefOrbitNodePool::Deep;
                     return used;
@@ -831,11 +999,106 @@ public:
             if (visits <= window || fit.MaxOrder <= window)
                 break;
         }
+        // If the remainder already ruled out every subset, there
+        // is no reason to change the order. Otherwise the closest nodes
+        // can amplify a noisy observation long before the remainder fits.
+        // Try the same pools with a data budget at every prefix. On an
+        // outward excursion these charges can only grow. See
+        // ReturnMapHierarchy.prefix_obstruction for the exact geometry.
+        // Elsewhere they can shrink, so keep the unrestricted search first.
+        // Neither estimate accepts an endpoint.
+        if (!fit.RemainderCovered)
+            return 0;
+        // An extra proposal can make an otherwise useful early anchor
+        // too noisy for a longer extrapolation. Ask the second ordering
+        // to leave the conditioning allocation intact (training_reserve
+        // with saved = extra), even before a parent has been discovered.
+        auto retryFit = fit;
+        retryFit.MinimumPadding = std::max(fit.MinimumPadding, m_Stats.Precision.InterpolationBits);
+        if (retryFit.Base + retryFit.MinimumPadding >= retryFit.Limit)
+            return 0;
+        const auto retry = [&](RefOrbitNodeSearch &search) {
+            std::array<size_t, CandidateHistory> pool;
+            for (size_t i = 0; i < search.Count; ++i)
+                pool[i] = i;
+            return Score(search, {pool.data(), search.Count}, retryFit.MaxOrder, retryFit, chosen, true);
+        };
+        if (const auto used = retry(*m_History)) {
+            source = RefOrbitNodePool::Nearest;
+            return used;
+        }
+        if (deep) {
+            source = RefOrbitNodePool::Deep;
+            return retry(*deep);
+        }
+        return 0;
+    }
+
+    size_t
+    Select(const ReturnLength &entry,
+           ReturnMapErrorBound budget,
+           uint64_t priorInteriors,
+           std::array<RefOrbitSelectedNode, MaxNodes> &chosen,
+           RefOrbitNodePool &source)
+    {
+        const auto &disk = entry.Disk;
+        const auto target = ReturnMapMagnitude(m_Input).Log2();
+        const auto limit = budget.Log2();
+        const auto base =
+            ReturnMapErrorBound::Add(m_Anchors.Get(entry.Base).OutputError, disk.Floor).Log2();
+        // Keep the original one-limb screen for independent maps. A
+        // higher level may have very few distinct, strongly extrapolated
+        // observations. Size its proposal slack from the actual order.
+        // In a passage collecting observations for the next level, aim
+        // at the unscaled noise budget even for the strongest term.
+        const auto ordinary = entry.Depth == 1 ? uint32_t(GMP_NUMB_BITS) : 0u;
+        if (!std::isfinite(limit) || !std::isfinite(target) || base + ordinary >= limit) {
+            ++m_Stats.InterpolationSelectionMisses;
+            ++m_Stats.InterpolationNoMargin;
+            return 0;
+        }
+
+        // The zero node absorbs one factor L. Charge the extra factor
+        // two just once, then use the analytic radius per nonzero node.
+        const auto analyticBits = disk.AnalyticRadiusBits();
+        RefOrbitFitBudget fit{disk.Scale + analyticBits,
+                              disk.Variation.Log2() + target + 1 - disk.Scale + (analyticBits > 0),
+                              target,
+                              base,
+                              limit,
+                              InterpolationOrderLimit(entry.Length),
+                              ordinary};
+        // In the first observation of an enclosing length, prefer a
+        // child fit that leaves all the conditioning bits available.
+        // Withholding an otherwise useful jump is speculative. Charge
+        // its entire length against interior rows already copied in
+        // that prefix, even if a shorter child immediately succeeds.
+        // The cumulative charge is shared by all levels. Neither a new
+        // level nor overlapping observation windows can spend a row
+        // twice (ReturnMapHierarchy.charged_prefix).
+        const auto reserve = std::max(uint32_t(GMP_NUMB_BITS), m_Stats.Precision.InterpolationBits);
+        const bool prefer = priorInteriors && reserve > ordinary;
+        if (prefer && base + reserve < limit) {
+            auto clean = fit;
+            clean.MinimumPadding = reserve;
+            if (const auto used = SelectPool(entry, clean, chosen, source))
+                return used;
+        }
+        if (const auto used = SelectPool(entry, fit, chosen, source)) {
+            const auto spent = m_Stats.InterpolationDeferredSteps;
+            if (prefer && spent < priorInteriors && entry.Length <= priorInteriors - spent) {
+                ++m_Stats.InterpolationDeferred;
+                m_Stats.InterpolationDeferredSteps += entry.Length;
+                return 0;
+            }
+            return used;
+        }
         // Report the first unmet requirement. Once the remainder
         // looked affordable, it was the full score (including amplified
         // ordinate errors) that failed. Otherwise report which limit
         // stopped the optimistic product. This does not claim that a
         // larger table would necessarily have succeeded.
+        ++m_Stats.InterpolationSelectionMisses;
         if (fit.RemainderCovered)
             ++m_Stats.InterpolationWeightLimited;
         else if (fit.LargestPool < fit.MaxOrder)
@@ -866,7 +1129,7 @@ public:
             if (minimum == std::min(search.Count, lastTier))
                 return 0;
             optimistic += search.Pool[minimum++].Distance + 1 - fit.Scale;
-        } while (optimistic + GMP_NUMB_BITS >= fit.Limit);
+        } while (optimistic + fit.Padding(minimum) >= fit.Limit);
         if (minimum > fit.MaxOrder)
             return 0;
         fit.RemainderCovered = true;
@@ -889,7 +1152,7 @@ public:
                 for (size_t i = 0; count < poolSize; ++i)
                     if (!first || search.Pool[i].Arrival < poolSize)
                         pool[count++] = i;
-                const auto used = Score(search, {pool.data(), count}, cap, fit, chosen);
+                const auto used = Score(search, {pool.data(), count}, cap, fit, chosen, false);
                 if (used) {
                     source = first ? RefOrbitNodePool::Early : RefOrbitNodePool::Nearest;
                     return used;
@@ -904,7 +1167,8 @@ public:
           std::span<const size_t> pool,
           size_t cap,
           const RefOrbitFitBudget &fit,
-          std::array<RefOrbitSelectedNode, MaxNodes> &chosen)
+          std::array<RefOrbitSelectedNode, MaxNodes> &chosen,
+          bool boundPrefixes)
     {
         // Appending a node multiplies each old Lagrange basis by exactly
         // one factor. Cache its log rather than rebuilding every product
@@ -919,6 +1183,8 @@ public:
             size_t best = NoAnchor;
             double bestWeight = 0;
             double cost = std::numeric_limits<double>::infinity();
+            const auto dataLimit =
+                boundPrefixes ? fit.Limit - fit.Padding(n + 1) : std::numeric_limits<double>::infinity();
             for (const size_t next : pool) {
                 if (used[next])
                     continue;
@@ -934,7 +1200,7 @@ public:
                 }
                 data = std::max(data, weight + std::max(candidate.Error, fit.Base));
                 const auto estimate = std::max(remainder + (candidate.Distance + 1 - fit.Scale), data);
-                if (estimate < cost) {
+                if (data < dataLimit && estimate < cost) {
                     cost = estimate;
                     best = next;
                     bestWeight = weight;
@@ -949,9 +1215,7 @@ public:
             remainder += node.Distance + 1 - fit.Scale;
             for (size_t i = 0; i < n; ++i)
                 chosen[i].LogWeight += node.Distance - search.Gaps[order[i]][best];
-            // Leave a whole arithmetic limb for accumulation, the
-            // denominator lower bounds and the estimator's rounding.
-            if (cost + GMP_NUMB_BITS < fit.Limit)
+            if (cost + fit.Padding(n + 1) < fit.Limit)
                 return n + 1;
         }
         return 0;
@@ -961,6 +1225,7 @@ public:
     Evaluate(const ReturnLength &entry,
              const RefOrbitReturnAnchor &target,
              ReturnMapErrorBound gain,
+             uint64_t priorInteriors,
              bool &cancelled)
     {
         const auto &disk = entry.Disk;
@@ -975,21 +1240,21 @@ public:
             ReturnMapErrorBound::Multiply(m_Noise,
                                           ReturnMapErrorBound::Multiply(gain, disk.Sensitivity)),
             extra);
-        if (!budget.IsFinite() || budget.IsZero())
+        if (!budget.IsFinite() || budget.IsZero()) {
+            ++m_Stats.InterpolationBudgetMisses;
             return false;
+        }
 
         std::array<RefOrbitSelectedNode, MaxNodes> selected{};
         RefOrbitNodePool source{};
         const auto selectionStart = std::chrono::steady_clock::now();
-        const auto count = Select(entry, budget, selected, source);
+        const auto count = Select(entry, budget, priorInteriors, selected, source);
         m_Stats.InterpolationSelectionNanoseconds +=
             std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() -
                                                                  selectionStart)
                 .count();
-        if (!count) {
-            ++m_Stats.InterpolationSelectionMisses;
+        if (!count)
             return false;
-        }
         std::array<RefOrbitReturnObservation, MaxNodes + 1> data{};
         std::array<std::optional<ScopedMpirComplex>, MaxNodes + 1> values;
         std::array<std::optional<ScopedMpirComplex>, MaxNodes + 1> nodes;
@@ -1025,26 +1290,39 @@ public:
         // the MT3 square jobs live until a multi-term evaluation is certain.
         const auto start = std::chrono::steady_clock::now();
         auto *workers = count > 1 && m_Trajectory ? m_Trajectory->BorrowMapWorkers() : nullptr;
+        // At or above 8,192 MPIR limbs the measured speedup for the
+        // common product survives even very small node sets. Keep the
+        // cheap CPU path below that band, where transfers and launches
+        // can cost more than the arithmetic. Either path must return
+        // exactly the same clipped scalar product (see ReturnMapProducts).
+        constexpr uint32_t deviceBits = 8192u * GMP_NUMB_BITS;
+        auto *products =
+            m_Trajectory && m_Stats.GpuTarget && m_Full >= deviceBits ? &m_Products : nullptr;
         const auto result = InterpolateRefOrbitEndpoint(
-            disk, {data.data(), count + 1}, m_Input, proposed, added, workers);
+            disk, {data.data(), count + 1}, m_Input, proposed, added, {workers, products});
         const auto elapsed = std::chrono::steady_clock::now() - start;
         m_Stats.InterpolationNanoseconds +=
             std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
         ++m_Stats.InterpolationEvaluations;
+        m_Stats.InterpolationDeviceProducts = m_Products.DeviceProducts();
         m_Stats.MaxInterpolationThreads = std::max(m_Stats.MaxInterpolationThreads, result.Threads);
         m_Stats.Parallel |= result.Threads > 1;
         if (result.Cancelled) {
             cancelled = true;
             return false;
         }
-        if (!result.Accepted || !ReturnMapErrorBound::Less(added, budget))
+        if (!result.Accepted || !ReturnMapErrorBound::Less(added, budget)) {
+            ++m_Stats.InterpolationEndpointMisses;
             return false;
+        }
         const auto error = ReturnMapErrorBound::Add(added, disk.Transport(target.InputError));
         RefOrbitReturnMapStats check;
         if (!InsideReturnMapDisk(ReturnMapErrorBound::Add(ReturnMapMagnitude(proposed), error)) ||
             !m_Gate.Accept(proposed.Real(), m_Format, error, check) ||
-            !m_Gate.Accept(proposed.Imag(), m_Format, error, check))
+            !m_Gate.Accept(proposed.Imag(), m_Format, error, check)) {
+            ++m_Stats.InterpolationEndpointMisses;
             return false;
+        }
         m_Stats.MinimumHeadroom = std::min(m_Stats.MinimumHeadroom, check.MinimumHeadroom);
         m_Output.Swap(proposed);
         m_OutputError = error;
@@ -1063,7 +1341,8 @@ public:
             ++m_Stats.Interpolation65To128;
         Log::LogLine(__FILE__, __LINE__)
             << "Adaptive interpolation Z" << target.Index << " -> Z" << target.Index + entry.Length
-            << " length=" << entry.Length << " nonzero_nodes=" << count << " pool="
+            << " length=" << entry.Length << " depth=" << entry.Depth
+            << " prefix_discount=" << entry.SourceDiscount << " nonzero_nodes=" << count << " pool="
             << (source == RefOrbitNodePool::Deep    ? "deep"
                 : source == RefOrbitNodePool::Early ? "early"
                                                     : "nearest")
@@ -1084,17 +1363,51 @@ public:
         const auto target = m_Anchors.Get(last);
         if (target.Index != index)
             return 0;
+        uint64_t priorInteriors = 0;
         for (size_t slot = m_Lengths.size(); slot > 0; --slot) {
             const auto &entry = m_Lengths[slot - 1];
-            if (!entry || entry->Length > remaining || !entry->Pairs.Size() ||
-                !entry->Disk.Contains(target.SquareBound))
+            if (!entry || entry->Length > remaining)
+                continue;
+            // A record return can be the smallest nonzero node of a
+            // later extrapolation. Its error can be amplified by every
+            // other factor (ReturnMapHierarchy.early_weight). Protect
+            // this first observation once, provided there is also room
+            // to use it. Extending the preference until a fit succeeds
+            // can suppress good shorter jumps for many passages.
+            const bool inDisk = entry->Disk.Contains(target.SquareBound);
+            if (entry->Depth > 1 && !entry->ObserveUntil && !entry->Pairs.Size() && inDisk &&
+                entry->Length <= remaining / 2)
+                entry->ObserveUntil = index + entry->Length;
+            const auto childCredit = priorInteriors;
+            if (index < entry->ObserveUntil)
+                priorInteriors = std::max(priorInteriors, entry->PriorInteriors);
+            if (!inDisk || !entry->Pairs.Size())
                 continue;
             ++m_Stats.InterpolationAttempts;
-            if (Enclose(*entry, prefix, cancelled) && Evaluate(*entry, target, gain, cancelled)) {
-                // Existing lengths refer to the original verified tape.
-                // No later trial may silently use a skipped interior as
-                // if it were an independently measured wide state.
-                m_PrefixLimit = std::min(m_PrefixLimit, index);
+            if (entry->Length == m_Stats.LongestNestedCandidate)
+                ++m_Stats.LongestNestedTrials;
+            if (!entry->Checked) {
+                const auto start = std::chrono::steady_clock::now();
+                entry->Checked = true;
+                entry->Usable = Enclose(*entry, prefix, cancelled);
+                m_Stats.InterpolationScanNanoseconds +=
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+            }
+            if (!entry->Usable) {
+                ++m_Stats.InterpolationInteriorMisses;
+            } else if (Evaluate(*entry, target, gain, childCredit, cancelled)) {
+                // Every interior has a positive residual reserve. The next
+                // length can rescan its projected words without inventing
+                // a single wide observation. Save() still requires actual
+                // state at both ends of each observation interval.
+                m_PrefixDepth = std::max(m_PrefixDepth, entry->Depth);
+                m_PrefixDiscount = std::max(m_PrefixDiscount, entry->CopyDiscount);
+                m_Stats.MaxInterpolationDepth = m_PrefixDepth;
+                m_Active = entry.get();
+                m_Stats.LastInterpolationDepth = entry->Depth;
+                m_Stats.PrefixMarginBits = m_PrefixDiscount;
                 return entry->Length;
             }
             ++m_Stats.InterpolationRejected;
@@ -1114,12 +1427,16 @@ public:
     uint32_t m_ValueBits;
     ScopedMpirComplex m_Wide, m_Input, m_Output, m_Scratch, m_Delta;
     ReturnMapArithmetic m_Math;
+    HpShark::NTT::InterpolationProducts m_Products;
     RefOrbitSampleEnvelope m_Gate;
     ReturnMapErrorBound m_OutputError;
     uint64_t m_PrefixLimit{std::numeric_limits<uint64_t>::max()};
+    uint32_t m_PrefixDepth{};
+    uint32_t m_PrefixDiscount{};
     ReturnMapScratchRows<RefOrbitReturnAnchor> m_Anchors;
     ReturnMapHistory m_Nodes, m_Values;
     std::unique_ptr<RefOrbitNodeSearch> m_History, m_Deep;
+    ReturnLength *m_Active{}; // Borrowed from the immutable length slots below.
     std::array<std::unique_ptr<ReturnLength>, std::numeric_limits<uint64_t>::digits> m_Lengths;
 };
 
@@ -1169,10 +1486,37 @@ RefOrbitSparseReturns::Prepare(uint64_t index,
     return m_State->Try(index, remaining, prefix, gain, cancelled);
 }
 
-ReturnMapErrorBound
-RefOrbitSparseReturns::InteriorUpper(const RefOrbitSampleWords &word) const
+void
+RefOrbitSparseReturns::AppendInterior(RefOrbitProjectionPrefix &prefix,
+                                      RefOrbitPrecisionHints &hints,
+                                      size_t offset)
 {
-    return m_State->Upper(word);
+    auto &entry = *m_State->m_Active;
+    const auto word = prefix.Get(offset);
+    ReturnMapErrorBound z;
+    if (!entry.InteriorReady) {
+        if (!offset)
+            entry.Interior = RefOrbitPrecisionHints::RunSummary();
+        z = m_State->Upper(word);
+        entry.Interior.Observe(z);
+    } else {
+        // Only a possible new projection run still needs the magnitude.
+        // A component already >= 2^-depth rules it out. Native, non-unit
+        // and very small words can always take the ordinary norm path.
+        const auto excludes = [](double value, int32_t exponent) {
+            return exponent >= -MinimumReturnMapDepth && std::abs(value) >= 1;
+        };
+        if (!excludes(word.X, word.Ex) && !excludes(word.Y, word.Ey))
+            z = m_State->Upper(word);
+    }
+    prefix.AppendJump(word, z, m_State->m_Stats);
+    // No forecast is consumed inside a jump. Fold once immediately
+    // before its distinct endpoint. A partial jump publishes every
+    // requested word and never installs an incomplete summary.
+    if (offset + 2 == entry.Length) {
+        entry.InteriorReady = true;
+        hints.AppendSummary(entry.Interior);
+    }
 }
 
 const ScopedMpirComplex &

@@ -5341,13 +5341,32 @@ TEST(RenderDetails_AdaptiveBreakdown)
     ASSERT_TRUE(summary.Body.contains("Return-map skips = 2349155 (42.06%)"));
     ASSERT_TRUE(summary.Clipboard.starts_with(summary.Body));
     ASSERT_TRUE(summary.Clipboard.contains("Bounding box:"));
-    stats.InterpolationLengths.push_back({64, 2, 133}); // Two jumps and five interiors.
+    stats.InterpolationLengths.push_back({64, 2, 133, 2}); // Two jumps and five interiors.
+    stats.NestedCandidates = 1;
+    stats.LongestNestedCandidate = 64;
+    stats.LongestNestedPairs = 5;
+    stats.LongestNestedTrials = 3;
+    stats.MaxInterpolationDepth = 2;
+    stats.NestedApplications = 2;
+    stats.NestedSteps = 133;
+    stats.PrefixMarginLimit = 335;
     stats.InterpolationBlocks = 2;
     stats.InterpolationRows = 131;
+    stats.SparseAnchors = 5;
+    stats.InterpolationDeviceProducts = 54;
+    stats.InterpolationDeferred = 1;
+    stats.InterpolationDeferredSteps = 64;
     stats.Endpoints += 2;
     stats.Repeated += 131;
     const auto jumps = Fractal::FormatRenderDetails(*view, false, false);
     ASSERT_TRUE(jumps.Reference.contains("Interpolated blocks:"));
+    ASSERT_TRUE(jumps.Reference.contains("Longest candidate (steps) = 64"));
+    ASSERT_TRUE(jumps.Reference.contains("Observed pairs / trials = 5 / 3"));
+    ASSERT_TRUE(jumps.Reference.contains("Completed nested jumps = 2"));
+    ASSERT_TRUE(jumps.Reference.contains("CUDA scalar products for endpoints = 54"));
+    ASSERT_TRUE(jumps.Reference.contains("deferred for a longer return (count / steps) = 1 / 64"));
+    ASSERT_TRUE(jumps.Reference.contains("Steps skipped by nested jumps = 133"));
+    ASSERT_TRUE(jumps.Reference.contains("First orbit point without spare margin = Z335"));
     ASSERT_TRUE(jumps.Reference.contains("Polynomial / interpolated skips = 2349155 / 133"));
 
     // When the reference was replaced, the old attempt cannot claim

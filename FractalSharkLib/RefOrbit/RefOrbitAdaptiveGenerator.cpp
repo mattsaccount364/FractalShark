@@ -416,7 +416,14 @@ public:
             FinishLevel(stats.PolynomialLevels.back());
         stats.InterpolationLengths = m_InterpolationLengths;
         if (m_JumpLength && m_JumpOffset)
-            CountJump(stats.InterpolationLengths, m_JumpLength, m_JumpOffset);
+            CountJump(
+                stats.InterpolationLengths, m_JumpLength, m_JumpOffset, stats.LastInterpolationDepth);
+        for (const auto &row : stats.InterpolationLengths) {
+            if (row.Depth > 1) {
+                stats.NestedApplications += row.Applications;
+                stats.NestedSteps += row.Skipped;
+            }
+        }
         if (m_Sparse)
             stats.SparseBytes = m_Sparse->Bytes();
         stats.ScratchBytes = m_History.Bytes() + (m_Probe ? m_Probe->Bytes() : 0) + stats.SparseBytes +
@@ -615,8 +622,9 @@ private:
             if (m_Cancelled)
                 return CancelledSample();
             if (m_JumpLength) {
-                // Only now discard the old cursor. A rejected trial
-                // has not even waited for the speculative GPU batch.
+                // Discard the old cursor only after acceptance. The missing
+                // wide interiors rule out polynomial fitting from this tape.
+                // Sparse discovery remains valid on the reserved projections.
                 m_Trajectory.Stop();
                 m_NoMoreFits = true;
                 m_ResumeJump = false;
@@ -824,13 +832,14 @@ private:
     static void
     CountJump(std::vector<RefOrbitInterpolationLengthStats> &lengths,
               uint64_t length,
-              uint64_t delivered)
+              uint64_t delivered,
+              uint32_t depth)
     {
         auto row = std::find_if(lengths.begin(), lengths.end(), [length](const auto &entry) {
             return entry.Length == length;
         });
         if (row == lengths.end()) {
-            lengths.push_back({length});
+            lengths.push_back({length, 0, 0, depth});
             row = std::prev(lengths.end());
         }
         row->Applications += delivered == length;
@@ -842,10 +851,7 @@ private:
     {
         if (++m_JumpOffset < m_JumpLength) {
             const auto offset = m_JumpOffset - 1;
-            const auto word = m_Probe->Get(offset);
-            const auto z = m_Sparse->InteriorUpper(word);
-            m_Probe->AppendJump(word, z, m_Stats);
-            m_Hints.Observe(z);
+            m_Sparse->AppendInterior(*m_Probe, m_Hints, offset);
             ++m_Stats.Repeated;
             ++m_Stats.InterpolationRows;
             return {RefOrbitAdaptiveSource::Repeat, offset, nullptr, nullptr};
@@ -853,16 +859,38 @@ private:
         const auto &point = m_Sparse->Endpoint();
         const auto error = m_Sparse->EndpointError();
         const auto z = ReturnMapErrorBound::Add(ReturnMapMagnitude(point), error);
-        m_Probe->AppendJump(Words(point.Real(), point.Imag()), z, m_Stats);
+        const auto word = Words(point.Real(), point.Imag());
+        m_Probe->AppendJump(word, z, m_Stats);
+        // The endpoint has its own high-precision value and inherited
+        // error. It may seed a larger block even if it lacks the extra
+        // margin to serve as an interior of a still longer block.
+        m_Sparse->CheckMargin(index, point, error, error, word);
+        RecordAnchor(index, point, error, z);
         m_Hints.Observe(z);
         ++m_Stats.Endpoints;
         ++m_Stats.InterpolationBlocks;
-        CountJump(m_InterpolationLengths, m_JumpLength, m_JumpOffset);
+        CountJump(m_InterpolationLengths, m_JumpLength, m_JumpOffset, m_Stats.LastInterpolationDepth);
         m_Stats.LongestJump = std::max<uint64_t>(m_Stats.LongestJump, m_JumpLength);
         m_JumpLength = 0;
-        m_Sparse->Record(index, point, error, std::nullopt);
-        m_ResumeJump = m_MaybeJump = true;
+        m_ResumeJump = true;
         return {RefOrbitAdaptiveSource::Endpoint, 0, point.Real(), point.Imag()};
+    }
+
+    // Only a measured recurrence state or a checked endpoint reaches here.
+    // A copied interior updates the gain, but is never itself a node. Once
+    // polynomial discovery stops, keep tracking record returns explicitly.
+    // RecordScale needs the nonlinearity *before* observing this point.
+    void
+    RecordAnchor(uint64_t index,
+                 const ScopedMpirComplex &point,
+                 ReturnMapErrorBound radius,
+                 ReturnMapErrorBound z)
+    {
+        const auto scale = m_Hints.RecordScale(z);
+        m_Sparse->Record(index, point, radius, scale);
+        if (scale && m_NoMoreFits)
+            m_Hints.RetainPrefix(index, z);
+        m_MaybeJump = true;
     }
 
     void
@@ -873,10 +901,8 @@ private:
             return;
         auto &point = m_Sparse->Anchor();
         ReturnMapErrorBound radius;
-        if (m_Trajectory.ReadAnchor(index, point, radius)) {
-            m_Sparse->Record(index, point, radius, m_NoMoreFits ? std::nullopt : m_Hints.RecordScale(z));
-            m_MaybeJump = true;
-        }
+        if (m_Trajectory.ReadAnchor(index, point, radius))
+            RecordAnchor(index, point, radius, z);
     }
 
     // Discovery uses at most two intervals per reconstruction lane.
@@ -1136,7 +1162,7 @@ private:
             // The map domain ends at radius four. The renderer needs
             // the ordinary samples through its later |Z+c| bailout.
             if (z.IsFinite() && CheckProjections(m_H, xError, yError)) {
-                if (m_Sparse && !m_NoMoreFits)
+                if (m_Sparse)
                     m_Sparse->CheckMargin(index, m_H, xError, yError, Words(m_H.Real(), m_H.Imag()));
                 CaptureAnchor(index, z);
                 m_Trajectory.Accept(index, z, m_Hints);

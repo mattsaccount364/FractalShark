@@ -389,12 +389,35 @@ The first row without such a proof caps the usable prefix. -/
 
 variable {fmt : SampleConversion.Format} {x y w g₀ E m : ℝ}
 
-/-- The same 1/32 spacing can be used for the whole complex shift by
-taking the smaller of the component margins. -/
+/-- Use the smaller component margin for a complex displacement. A
+window is centered on the occurrence that passed the integer check.
+Subsequent copies must pay for their displacement from that occurrence.
+They do not get a fresh 1/32 spacing at every level. -/
 inductive Reserved (fmt : SampleConversion.Format) (x m w : ℝ) : Prop where
   | general {g E : ℝ} (current : |g-x| ≤ E) (gate : Bounded fmt g (E+m) w)
-  | fast {g E : ℝ} (current : |g-x| ≤ E) (gate : PrefixWindow fmt g E w)
-      (margin : m ≤ (2:ℝ)^(gate.e-digits fmt) / 32)
+  | window {g E origin : ℝ} (current : |g-origin| ≤ E) (gate : PrefixWindow fmt g E w)
+      (margin : |origin-x| + m ≤ (2:ℝ)^(gate.e-digits fmt) / 32)
+
+theorem Reserved.fast {g : ℝ} (current : |g-x| ≤ E) (gate : PrefixWindow fmt g E w)
+    (margin : m ≤ (2:ℝ)^(gate.e-digits fmt) / 32) : Reserved fmt x m w :=
+  .window current gate (by simpa using margin)
+
+/-- Residual margin after a displacement. Both checks retain their
+original evidence, so the conclusion can serve as an interior source
+in the very same jump theorem, with no bound on nesting depth. -/
+theorem Reserved.transfer {b : ℝ} (ready : Reserved fmt x m w)
+    (pay : |x-y| + b ≤ m) : Reserved fmt y b w := by
+  cases ready with
+  | @general g E current gate =>
+    refine .general (g := g) (E := E+m-b) ?_ (by rwa [sub_add_cancel])
+    have tri := abs_add_le (g-x) (x-y)
+    rw [sub_add_sub_cancel] at tri
+    linarith only [tri, current, pay]
+  | @window g E origin current gate margin =>
+    refine .window current gate ?_
+    have tri := abs_add_le (origin-x) (x-y)
+    rw [sub_add_sub_cancel] at tri
+    linarith only [tri, margin, pay]
 
 theorem Reserved.shift (ready : Reserved fmt x m w) (moved : |x-y| ≤ m) :
     |w-y| < spacing fmt y := by
@@ -403,14 +426,16 @@ theorem Reserved.shift (ready : Reserved fmt x m w) (moved : |x-y| ≤ m) :
     have d := (abs_add_le (g-x) (x-y)).trans (add_le_add current moved)
     rw [sub_add_sub_cancel] at d
     exact (checked_word gate d).2
-  | @fast g E current gate margin =>
-    have a := (abs_add_le (w-g) (g-x)).trans (add_le_add (prefix_distance gate) current)
+  | @window g E origin current gate margin =>
+    have a := (abs_add_le (w-g) (g-origin)).trans (add_le_add (prefix_distance gate) current)
     rw [sub_add_sub_cancel] at a
-    have b := (abs_add_le (w-x) (x-y)).trans (add_le_add a moved)
+    have d := abs_add_le (origin-x) (x-y)
+    rw [sub_add_sub_cancel] at d
+    have b := (abs_add_le (w-origin) (origin-y)).trans (add_le_add a d)
     rw [sub_add_sub_cancel] at b
     have pos : 0 < (2:ℝ)^(gate.e-digits fmt) := by positivity
     have close : |w-y| < (2:ℝ)^(gate.e-digits fmt) := by
-      linarith only [b, gate.small, margin, pos]
+      linarith only [b, gate.small, margin, pos, moved]
     have step := abs_add_le (w-y) y
     rw [sub_add_cancel] at step
     have lower : (2:ℝ)^(gate.e-1) ≤ |y| := by
@@ -465,15 +490,18 @@ theorem Reserved.magnitude (ready : Reserved fmt x m w) (margin : 0 < m) :
           (sub_le_sub_right checked.small (1:ℤ))).trans checked.lower
       exact upper base checked.distance
         (current.trans (le_add_of_nonneg_right margin.le))
-  | @fast g E current gate _ =>
+  | @window g E origin current gate room =>
     have pos : 0 < (2:ℝ)^(gate.e-digits fmt) := by positivity
-    have close : |w-g|+E < (2:ℝ)^(gate.e-digits fmt) := by
+    have close : |w-g|+(E + (2:ℝ)^(gate.e-digits fmt)/32) < (2:ℝ)^(gate.e-digits fmt) := by
       linarith only [prefix_distance gate, gate.small, pos]
     have step := abs_add_le (w-g) g
     rw [sub_add_cancel] at step
     have base : (2:ℝ)^(gate.e-1) ≤ |g| := by
-      linarith only [step, close, gate.interior, current, abs_nonneg (g-x)]
-    exact upper base close current
+      linarith only [step, gate.interior, prefix_distance gate, pos]
+    apply upper base close
+    have tri := abs_add_le (g-origin) (origin-x)
+    rw [sub_add_sub_cancel] at tri
+    linarith only [tri, current, room, margin]
 
 /-- Every output still has its original logical index. A reused interior
 is covered by a disk about a prefix value, even if that prefix itself

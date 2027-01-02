@@ -1048,24 +1048,225 @@ not have an independently measured wide state. Observation
 availability is a separate issue.
 
 \paragraph{Reusing a previously copied word.}
-A bound of one ULP at the current position alone does not say how
-far the state may move while the same word remains valid. The
-predicate \code{Spare} requires both the strict component error
-test and a magnitude bound for the next scan throughout a specified
-radius. Theorem \code{spare\_of\_reserved} obtains it from either
-ordinary publication check with a positive reserve.
-If a word has reserve \(m\), a displacement bounded by \(V\)
-leaves any reserve \(b\ge0\) satisfying \(V+b\le m\).
-The triangle inequality proves \code{Spare.move}, and
-\code{promote\_interior} applies it to both components.
-The result can be used repeatedly. Theorem \code{Spare.publish}
-recovers the current word and magnitude guarantees even when
-\(b=0\). Each endpoint still needs its own enclosure.
-The production sparse selector of \cref{subsec:hybrid-jumps}
-stops adding prefix lengths after its first accepted jump.
-The reserve argument establishes a sufficient condition for
-relaxing that restriction, without assuming that the current
-implementation records the residual reserves.
+\label{par:proof-adaptive-promotion}
+A component error strictly below one ULP allows publication.
+It does not quantify the displacement that the same stored value
+will tolerate at another index. For the stronger condition used
+in \cref{subsec:hybrid-promotion}, fix the full-width finite trace
+\(S_j\) and the delivered words \(w_j\).
+The predicate \code{Spare} in \code{ReturnMapPassages} combines
+the component test with an upper bound on the magnitude for a
+later scan. Theorems \code{spare\_of\_reserved}, \code{Spare.move}
+and \code{promote\_interior} give the triangle inequality argument
+for two components. \code{Spare.publish} recovers publication
+even when the remaining displacement allowance is zero.
+
+A stored word can be reused only while its error bound leaves
+room for the additional displacement. The module
+\code{InterpolatedReturnMap} proves \code{Reserved.transfer}
+to carry the evidence for each component, including the
+original comparison window when the fast path succeeded. If the first
+center has radius \(E\), the larger test radius is \(E+M\).
+A change of at most \(V\) leaves a valid test with radius
+\((E+V)+B\) whenever \(V+B\le M\). The window case instead
+retains the original observation and charges the cumulative
+distance from it. Repeating the argument never gives a copied
+word a new full margin.
+
+\code{ReturnMapHierarchy.Prefix} requires the reserve
+\(M_j(h)\) of \eqref{eq:hybrid-prefix-margin} at every
+index from one through a stated bound. Theorem \code{credit\_exponent}
+identifies its real value with the integer exponent in the scan.
+\code{Prefix.fast} uses the observed component exponents and
+\code{Reserved.fast} to add a newly checked prediction.
+\code{Prefix.append} and \code{Prefix.endpoint} add rows satisfying
+the enlarged component tests. \code{Prefix.upper} supplies the
+two-spacing magnitude bound for \eqref{eq:hybrid-scan}.
+\code{Prefix.weaken} restricts a prefix or increases its discount.
+
+A small variation satisfies \code{half\_credit}. For
+\(V=aM/2\), choose \(r\) so that
+\(2^{-r}\le2-a<2^{1-r}\). Theorem \code{tight\_credit} proves
+that \(r+1\) bits suffice and \(r\) bits do not.
+\code{tight\_limit} gives \(r+1\le53\) provided
+\(2-a\ge2^{-52}\). The binary64 normalization of the outward
+bound, exact subtraction from two and the integer exponent
+extraction are implementation assumptions. The check uses the
+upper bound on the displacement throughout, so a conservative
+value can cost an extra bit.
+
+For a passage starting at \(s\), assume the frozen prefix
+through \(p-1\) has discount \(h_p\) and the current prefix
+through \(s\) has discount \(h\). At each interior index,
+\[
+ |S_{s+j}-S_j| + M_j\bigl(\max(h,h_p+k_p)\bigr)
+ \le V_j + M_j(h_p+k_p) \le M_j(h_p).
+\]
+The last inequality is \eqref{eq:hybrid-margin-transfer}.
+The first follows from the scan and monotonicity of the
+reserve. Theorem \code{Prefix.promote} therefore extends the
+prefix through \(s+p-1\) at the new discount. The equality in
+\code{siblings} shows why repeatedly taking the same length
+cannot exhaust this reserve. The endpoint may establish the next
+length \(s+p\) even if its own extra reserve fails. Extending the
+prefix \emph{through} that endpoint needs a fresh test.
+
+\paragraph{Conditioning across two lengths.}
+\label{par:proof-adaptive-conditioning}
+The proposals of \cref{subsec:hybrid-promotion} distinguish
+an interior margin from the accuracy of a measured state.
+Consider a node set \(X\) containing zero, \(k=|X|-1\) nonzero
+nodes, weights \(w_i(t)\) and ordinate errors \(e_i\).
+The centered evaluation subtracts the zero ordinate from every
+other ordinate. By the triangle inequality the resulting
+data error is at most
+\begin{equation}
+ e_0 + \sum_{i\in X\setminus\{0\}} |w_i(t)|(e_i+e_0).
+ \label{eq:hybrid-centered-data}
+\end{equation}
+Theorem \code{centered\_data} uses the identity that the
+Lagrange weights sum to one and bounds each centered difference
+separately. Several observations can share an earlier error.
+No independence assumption enters the sum.
+
+Suppose \(H\ge0\) bounds the analytic remainder, \(e_0\) and
+each \(|w_i(t)|\max(e_i,e_0)\) separately. Then
+\eqref{eq:hybrid-centered-data} and the remainder together
+cost at most \(2(k+1)H\). If rounding costs at most as much
+again, the total charge is at most \(4(k+1)H\). Theorem
+\code{proposal\_room} proves that
+\(2^{2+\lceil\log_2(k+1)\rceil}H\) covers this amount.
+The binary64 estimates in the selector need not satisfy these
+hypotheses. The computed outward sum is still necessary.
+
+A small remainder cannot compensate for uncertain data.
+Consider the weight of an existing node \(x\) when a new
+node \(j\) is added. Its magnitude acquires the factor
+\(\lvert t-j\rvert/\lvert x-j\rvert\). If
+\(\lvert x\rvert+2\lvert j\rvert\le\lvert t\rvert\),
+the triangle inequality makes that factor at least one.
+Theorem \code{outward\_extension} applies the argument to
+every node added to a given set. Under that separation
+condition, \code{prefix\_obstruction} proves that an individual
+weighted data charge that has already exhausted the budget
+cannot fit when more nodes and at least as much padding are
+used. A different subset may fit immediately. When a new node
+lies close to \(t\), the factor may instead be smaller than
+one. The result concerns the sufficient data screen in exact
+arithmetic, without a lower bound on the actual signed error.
+
+For a child's unscaled error allowance \(U\) and \(a\)
+conditioning bits, suppose the child spends at most
+\(U2^{a-b}\) on new error, \(0\le b\le a\).
+Theorem \code{training\_reserve} allows multiplication by up to
+\(2^b\) within \(U2^a\). That elementary product explains why
+a higher quality observation can help a later extrapolation.
+The factor may be insufficient. Inherited error, finite
+recurrence noise and all the other terms of a later fit still
+require their own bounds.
+
+Theorem \code{preferred\_proposal} models the two searches on
+a fixed snapshot. The ordered choice is empty exactly when
+both searches fail. Every chosen proposal retains any property
+proved for the outputs of both searches. The result concerns
+selection before any training decision. An endpoint may still
+fail its numerical test.
+
+For the observation rule in \cref{subsec:hybrid-promotion},
+\code{within\_prefix} proves the unsigned subtraction check
+equivalent to \(D+q\le I_p\) for \(q>0\).
+Theorem \code{disjoint\_charge} assigns the interval
+\([D,D+q)\) without overlap or counter overflow, provided
+\(I_p\) fits. Theorem \code{charged\_prefix} applies that
+argument to the ordered list of all declined proposals.
+Their total length cannot exceed the number of issued
+interiors, even when a later charge uses a smaller frozen
+prefix. The bound concerns the decisions at the visited
+positions. A different schedule could visit different positions.
+
+For example, suppose the first nonzero input \(x\) is the
+smallest in magnitude and \(2|j|\le|t|\) for every node
+\(j\in X\). Theorem \code{early\_weight} gives
+\[
+ |w_x(t)|\ \ge\ \frac{|t|}{|x|}
+ \prod_{j\in X\setminus\{0,x\}}\frac{|t|}{4|j|}.
+\]
+The factor from zero is exact. In each remaining factor
+\(|t-j|\ge |t|/2\) and \(|x-j|\le 2|j|\). The estimate
+explains the risk of extrapolating from the earliest observation.
+Arrival order does not imply these hypotheses. The theorem makes
+no assertion that the first node always has the largest weight.
+With one interval of length \(p\) per occupied slot,
+\code{protected\_span} bounds the total number of positions
+subject to the preference, counted with multiplicity, by the same
+\(4N\) bound as the scans. It does not bound their execution time.
+
+\paragraph{From observations to publication.}
+A \code{Snapshot} fixes the source prefix, disk, admissible
+displacements and radius-four check. For a previously reached
+pair of points separated by \(p\), \code{Snapshot.observation}
+derives the ordinate bound from their trajectory proofs. If the
+measured input is \(u\) with radius \(E\) and squaring has
+rounding error at most \(\rho\), the input charge is
+\(\delta=\rho+(2|u|+E)E\). The ordinate charge includes the
+output radius and \(A_p\delta+B_p\). Either point may be an
+earlier accepted endpoint. A projected pair alone supplies
+neither state. The ordering hypothesis excludes observations
+whose second state has yet to be reached.
+
+\code{Application.jump} obtains the ordinary jump contract from
+the snapshot and the checked evaluation described in
+\cref{subsec:proof-interpolated-return}. Theorems
+\code{Application.accept} and \code{Application.promote} derive
+both the next path and the extended interior reserve.
+The two endpoint checks enter through
+\code{Application.continuePrefix}. If a trial fails, the
+implementation keeps the previous state and candidate data
+available. Under that assumption
+\code{firstFit\_after\_rejections} justifies trying the next
+candidate on the unchanged input.
+
+The renderer can stop before the accepted endpoint.
+\code{Application.partial} and \code{Fragment.publish} justify
+each requested interior from the same accepted jump.
+For a partial jump, \code{Application.stopped} uses the earlier
+continuation state. For a full jump,
+\code{Application.complete} also includes the endpoint.
+Both construct a \code{Completed} trajectory for the original
+engine selection and its full-width target. The \code{contract}
+and \code{end\_to\_end} results of \code{AdaptiveReferencePipeline}
+then apply with the usual storage, delivery and renderer premises.
+The stopping decision is the first one on the \emph{issued}
+words. Agreement with a separately rounded trace still requires
+the comparison hypotheses of that pipeline.
+
+\paragraph{Work and depth.}
+Under one saved length per binary scale, each generation of
+dependencies goes to a strictly larger slot. By
+\code{slot\_discount}, 64 slots cost at most \(64\cdot53=3{,}392\)
+bits of reserve discount. The count concerns the exponent in
+\eqref{eq:hybrid-prefix-margin}, independent of the number of
+limbs in the recurrence. \code{scan\_work} bounds the sum of scan
+lengths over slots \(0,\ldots,k\) by \(2^{k+2}-2\). Taking
+\(2^k\le N<2^{k+1}\) gives the strict \(4N\) bound of
+\code{linear\_scan} when the scan result is retained.
+These are bounds on metadata and prefix visits. They exclude
+the costs of evaluating the chosen nodes and storing the orbit.
+
+For two schedules ending at the same logical position,
+let \(J_i\) count the delivered skipped steps, including any
+delivered part of a final block, and let \(X_i\) count extra
+ordinary work such as discarded lookahead. Theorem
+\code{net\_gain} establishes strictly fewer physical recurrence
+updates for schedule 2 precisely when
+\[
+ J_1+X_2 < J_2+X_1 .
+\]
+The proof subtracts the same logical length from the two work
+identities. Short jumps that schedule 1 would already have taken
+inside a new long block therefore reduce its incremental value.
+A comparison of elapsed time must also account for endpoint
+evaluation, memory traffic and publication.
 
 \paragraph{A finite example at View~34.}
 The checks in \code{ReturnMapPassagesChecks} use
@@ -1167,12 +1368,40 @@ and interpolation operator \(I_X\) with at least one node,
     V_p\prod_{x\in X}\frac{|t-x|}{R-|x|}.
 \]
 The constant cancels because the weights sum to one. Replacing
-all the denominators by \(R/2\) yields the implemented
+all the denominators by \(R/2\) yields the base bound in
 \eqref{eq:hybrid-remainder}. If \(2|t-x|\,2^{b_x}\le R\), the
 node contributes at least \(b_x\) bits of reduction in that
 bound. The theorem \code{gained\_bits} adds these bits across
 the nodes. \code{added\_budget} and \code{candidate\_count}
 charge all remaining data and evaluation costs separately.
+
+\paragraph{Using a separate analytic radius.}
+\label{par:proof-adaptive-radius}
+The theorem \code{ReturnMapRadius.exponent\_room} converts the
+minimum gap of \eqref{eq:hybrid-radius} into
+\(2Lp V_j\le H_j^+\) at every interior row. Indeed,
+\(p\le2^w\) and \(V_j<2^{b_j+1}\) give
+\(2Lp V_j<2^{h+w+b_j+2}\le2^{a_j}\le H_j^+\).
+The lower inequality refers to the stored upper bound
+\(H_j^+\), so it needs no lower estimate on the exact orbit.
+
+To see why that gap suffices, put \(d=L/p\) and \(u_j=L+jd\).
+The first weighted displacement on radius \(LR\) costs at most
+\(u_1V_1\). For \(1\le j<p\), \(u_j\le2L\) and
+\(2L^2 V_j\le dH_j^+\). The extra quadratic term is consequently
+at most \(4L^2 V_j^2\le2dH_j^+V_j\). Lemma \code{grow} proves
+\[
+ (2H_j^+ + u_jV_j)u_jV_j+\nu\ \le\ (u_j+d)V_{j+1}.
+\]
+Induction gives \code{wider}, a weighted bound \(2L V_p\) at
+the endpoint. Theorem \code{saving} counts \(k+1\) divisions by
+\(L\) and the single numerator multiplier \(2L\).
+\code{Allowance.enclosed} accepts either the old outward bill
+or the new one with its \code{Room} hypotheses. It supplies the
+bound used by \code{ReturnMapChain} and \code{ReturnMapReuse},
+including nested applications. The claim concerns the polynomial
+on the larger disk. It does not assert that a finite orbit launched
+at its boundary can copy a single point.
 
 For a history that has outgrown its first and last windows,
 \code{deep\_exchange} bounds the missing factor of a product
@@ -1213,6 +1442,25 @@ For \(p=22{,}680{,}804\) and a horizon of \(399{,}289{,}978\),
 this allows at most 15 nonzero inputs under the separation
 hypothesis. Raising a table capacity cannot supply missing visits.
 
+There is a stronger statement when the actual passages repeat.
+Suppose that for \(0\le i<k\), the displacements at each
+\(1\le j<p\) obey \(|Z_{ip+j}-Z_j|\le m_j\), and
+\(|Z_j|>r+m_j\) throughout that open interval. By
+\code{visit\_grid}, every entrance of magnitude at most \(r\)
+before \(kp\) is an exact multiple of \(p\). Indeed, divide
+the index by \(p\). A nonzero remainder would give
+\(|Z_{ip+j}|\ge|Z_j|-m_j>r\).
+
+For example, \code{view34\_starts} uses the hypotheses of
+\code{view34\_interiors} through \(5p\) and assumes the
+additional exclusion above for \(r=2^{-271232}\). An entrance
+whose squared magnitude is at most \(2^{-542465}\) then has
+index \(0,p,2p,3p\) or \(4p\). If all four nonzero pairs have
+been observed, arranging additional endpoint visits cannot
+supply a fifth distinct earlier input for that length. The
+last conclusion requires the exclusion bound and the stated
+trace. It does not follow from agreement of projected words.
+
 Conversely, suppose the stored squares and the proposed target
 all have magnitude at most \(r'\). Each distance is at most
 \(2r'\), so \(4r'2^b\le R\) supplies at least \(b\) bits
@@ -1228,6 +1476,63 @@ The measured data error, conditioning, arithmetic and transport
 terms remain necessary. No elapsed-time estimate follows from
 the analytic factor alone.
 
+To connect the four-node example to a computed endpoint, write
+\(e_i\) for each ordinate radius, \(\lambda_i\) for the Lagrange
+weight at \(t\), \(r\) for the evaluation error and \(T\) for
+transport to the true continuation. Theorem \code{measured\_endpoint}
+adds the separate uncertainty terms by the triangle inequality.
+\code{view34\_computed} in \code{ReturnMapHierarchyChecks} obtains
+\[
+ |q-S_{s+p}|
+ \le r + \sum_{i\in X}|\lambda_i(t)|e_i
+    + A_p(R+2p\nu)2^{-1627320} + T
+\]
+under the passage and four-node hypotheses, with \(q\) the computed
+endpoint. Theorem \code{view34\_admission} separately bounds
+the implemented analytic product with \(V_p\) in place of the
+passage estimate. It assumes that the other charges including
+outward rounding leave strictly enough room under
+\eqref{eq:hybrid-continuation}. Neither result establishes that
+the observations exist, that their weights are well conditioned
+or that the native computation obtains the requisite bounds.
+
+\paragraph{When an entire observation bank is insufficient.}
+A stronger conclusion is possible for the next extrapolation
+if all the available squares are small relative to \(t\).
+Write \(L>0\) for the allowed new error and \(e_0\) for
+the zero observation's uncertainty including the finite
+recurrence allowance. Suppose every square satisfies
+\(\ell |j|\le |t|\) for \(\ell\ge4\), and all but at most
+one satisfy \(h|j|\le|t|\), where \(h\ge\ell\).
+For any subset containing zero and at least three nonzero
+inputs, \code{separated\_weight} proves that some weight is at
+least \(h(h/4)(\ell/4)\). Apply \code{early\_weight} to
+a smallest nonzero input. A second input meets the stronger
+bound, so the smallest does too, and a third costs at
+least \(\ell/4\). More factors can only increase this lower bound.
+
+For smaller sets, choose \(0\le r\le1\) with \(rR\le|t|\).
+Each factor \(2|t-j|/R\) is at least \(r\), so the product
+of at most three factors, including zero, is at least \(r^3\).
+Theorem \code{proposal\_obstruction} combines both cases.
+If \(V_p r^3\ge L\) and \(h(h/4)(\ell/4)e_0\ge L\), every
+subset fails the ideal maximum-term test. The argument
+applies even without reserving proposal padding.
+
+Theorem \code{view34\_next} illustrates the scale at \(5p\)
+in \cref{tab:adaptive-nested-passage}. Its hypotheses include
+\(0<R\le2^{-541440}\), \(|t|\ge2^{-1080202}\),
+\(V_p\ge2^{-4096}\), \(L\le2^{-1620855}\),
+\(L\le2^{300}e_0\), \(\ell=2^{80}\) and \(h=2^{120}\).
+Even enlarging the original radius \(2^{-542464}\) by a factor
+of \(2^{1024}\) gives \(r=2^{-538762}\). The smaller sets cost
+at least \(2^{-1620382}\) in the analytic allowance. The larger
+sets amplify the base allowance by at least \(2^{316}\).
+The theorem assumes these inequalities. It does not verify
+the recorded logarithms, give a lower bound on true error,
+or rule out a different representation of the data.
+
+\paragraph{What further observations can buy.}
 More nodes also change the conditioning of the existing terms.
 For a fit extended by a disjoint set of inputs, let \(A\) be
 the previous analytic remainder bound. Suppose the new factors
@@ -1335,6 +1640,83 @@ the actual rounding bounds for those operations. Neither the
 floating-point ranking nor the width forecast needs to be exact.
 The MPIR operations, storage and worker synchronization remain
 implementation assumptions.
+
+\paragraph{Parallel terms and exact scalar products.}
+\label{par:proof-adaptive-products}
+In \eqref{eq:hybrid-shared-term}, the denominator and \(P(t)\)
+have no data dependency. Theorem
+\code{ReturnMapHierarchy.prepared\_terms} proves that preparing
+the denominators in any order preserves the serial fold if each
+published slot contains its own specified value. The accumulator
+need not be associative. For independent costs \(T_D,T_P\),
+\code{preparation\_overlap} gives the ideal saving
+\(\min(T_D,T_P)\) before worker and contention costs.
+The release and acquire protocol, lifetime of the MPIR storage
+and termination of worker jobs are implementation assumptions.
+
+The module \code{ReturnMapProducts} covers the optional device
+multiplication of \cref{par:hybrid-endpoint-products}. Write
+\(N\) for the chosen transform length, \(b\) for the digit width
+and \(q=2^{64}-2^{32}+1\) for the field modulus.
+\code{packed\_width}, \code{staging} and \code{input\_window}
+bound the occupied bit range, the two output arrays and the
+extraction of digits spanning adjacent limbs. Theorem
+\code{allowed} verifies \(12N(2^b-1)^2<(q-1)/2\)
+for \(b=16,\ N\le2^{25}\) and \(b=20,\ N\le2^{19}\).
+This conservative inequality suffices for exact recovery
+in the existing transform theorem. With enough slots for both
+digit arrays, \code{full\_product} recovers the integer product.
+The lemmas \code{butterfly} and \code{injective} recover the
+butterfly distance, phase and distinct addresses within a strip.
+For half-width \(h\), lane \(j\) handles
+\(2j-(j\bmod h)+b h\) for \(b=0,1\). Theorem \code{pair\_unique}
+recovers both \(j\) and \(b\) from that address. For power-of-two
+\(h\le32\), \code{warp\_pair} puts both addresses in interval
+\(\lfloor j/32\rfloor\) of width 64. The two unit-twiddle stages
+can therefore share a lane, and \code{center\_pair} checks the
+fused pointwise expression in the field.
+
+For each 64-bit output limb, group together the coefficients
+whose lowest bit belongs to it. In base \(2^{16}\),
+\code{split\_four} separates four coefficients into their low
+word and carry. In base \(2^{20}\), \code{group20} gives the
+possible offsets \(0,4,8,12,16\). The first takes four
+coefficients and the others take three, as checked by
+\code{split\_full20} and \code{split\_short20}.
+\code{digit\_carry} and \code{digit\_carry20} bound each local
+addition. By \code{merge}, summing the two streams with the
+carry stream shifted one limb reconstructs the original sum.
+
+Write \(B=2^{64}\) and \(s_i\) for the sum of the low word in
+column \(i\) and the preceding high word, before the incoming bit
+is added. By \code{propagate} only \(s_i=B-1\) transmits the
+incoming bit. Theorems \code{assignment} and \code{owner\_carry}
+give each column one owner with the correct incoming carry.
+Theorem \code{ballot\_owner} identifies that owner as the latest
+marked lane at or before the output position when the run starts
+in the same warp. By \code{ballot\_tail}, a run can extend past
+the warp exactly while every intervening sum is \(B-1\).
+Thus the warp containing the mark can distribute the next
+\(n\) positions among its lanes in
+\(\lceil n/32\rceil\) rounds (\code{ballot\_segments}).
+The claim assumes that ballots and bit scans return the
+specified sets and indices.
+The sum identity \code{column\_identity} accounts for the final
+carry, which vanishes by \code{no\_overflow} for a product below
+\(B^{u+v}\). The kernel also returns that check to the host.
+The bound \code{normalize} allows at most one leading zero limb
+for nonzero normalized inputs. Thus a suffix of at most two
+limbs beyond the destination precision includes every word
+needed after normalization (\code{retained\_suffix}).
+Theorem \code{mpir\_product} then
+recovers the scalar multiplication contract, given the specified
+input clipping, signs, exponent scaling and destination truncation.
+The host and device representations, memory transfers, actual
+butterflies and barriers, and the implementation of the final
+carry addition must realize those mathematical operations.
+The checks in \code{ReturnMapProductsChecks} include the change
+of transform length for two 33,773-limb inputs.
+
 
 \paragraph{From the local check to a chain.}
 In \code{ReturnMapChain}, \code{st\_source} derives the local
@@ -1681,6 +2063,19 @@ includes each distinct endpoint followed by any ordinary suffix.
 For a block length of at least three and two or more applications,
 \code{summary\_saving} gives a strict reduction in observation
 count. The equalities do not imply identical rounding of a forecast.
+
+For the interpolated prefixes in \cref{subsec:hybrid-promotion},
+\code{sparse\_forecast} allows the lengths to change at every
+application. Induction on the ordered list of blocks replaces
+each frozen interior by its summary and processes its particular
+endpoint separately. Only completed interiors enter this identity.
+While copying, the renderer also looks for a new projection run.
+If a component has mantissa \(m\) and exponent \(e\) with
+\(|m|\ge1\) and \(e\ge-d\), any magnitude upper bound
+\(z\ge |m|2^e\) satisfies \(z\ge 2^{-d}\).
+Theorem \code{visible\_component} therefore permits omitting the
+norm calculation when the start test requires \(z<2^{-d}\).
+The shortcut cannot qualify a new run or validate a copied word.
 
 Theorem \code{materialize\_count} gives the expanded length.
 For every copied row in every visit, \code{materialize\_valid}

@@ -95,7 +95,20 @@ public:
     ReturnMapErrorBound
     Multiply(ScopedMpirComplex &out, const ScopedMpirComplex &left, const ScopedMpirComplex &right)
     {
-        return MultiplyOnGrid<true>(out, left, right);
+        return MultiplyOnGrid<true>(out, left, right, mpf_mul);
+    }
+
+    // Device interpolation can replace the exact integer multiplication
+    // while retaining MPIR's input and output cuts. Keep the grid, Gauss
+    // evaluation order and outward charges identical for both producers.
+    template <class Product>
+    ReturnMapErrorBound
+    MultiplyUsing(ScopedMpirComplex &out,
+                  const ScopedMpirComplex &left,
+                  const ScopedMpirComplex &right,
+                  const Product &multiply)
+    {
+        return MultiplyOnGrid<true>(out, left, right, multiply);
     }
 
     // Polynomial training can account for every rounding on an entire
@@ -106,13 +119,16 @@ public:
                              const ScopedMpirComplex &left,
                              const ScopedMpirComplex &right)
     {
-        MultiplyOnGrid<false>(out, left, right);
+        MultiplyOnGrid<false>(out, left, right, mpf_mul);
     }
 
 private:
-    template <bool trackRounding>
+    template <bool trackRounding, class Product>
     ReturnMapErrorBound
-    MultiplyOnGrid(ScopedMpirComplex &out, const ScopedMpirComplex &left, const ScopedMpirComplex &right)
+    MultiplyOnGrid(ScopedMpirComplex &out,
+                   const ScopedMpirComplex &left,
+                   const ScopedMpirComplex &right,
+                   const Product &multiply)
     {
         m_Temp.SetWorkingBits(out.Bits());
         m_Basis.SetWorkingBits(out.Bits());
@@ -122,8 +138,9 @@ private:
             const auto plus = Combine<false, trackRounding>(m_Basis.Real(), left.Real(), left.Imag());
             const auto minus = Combine<true, trackRounding>(m_Basis.Imag(), left.Real(), left.Imag());
             const auto real =
-                Scalar<trackRounding>(out.Real(), m_Basis.Real(), m_Basis.Imag(), plus, minus);
-            const auto cross = Scalar<trackRounding>(m_Temp.Real(), left.Real(), left.Imag(), {}, {});
+                Scalar<trackRounding>(out.Real(), m_Basis.Real(), m_Basis.Imag(), plus, minus, multiply);
+            const auto cross =
+                Scalar<trackRounding>(m_Temp.Real(), left.Real(), left.Imag(), {}, {}, multiply);
             const auto twice = Combine<false, trackRounding>(out.Imag(), m_Temp.Real(), m_Temp.Real());
             if constexpr (!trackRounding)
                 return {};
@@ -134,12 +151,15 @@ private:
         // Gauss multiplication. For (a+bi)(c+di), share p=a(c+d)
         // between p-d(a+b) and p+c(b-a). The L1 bound charges p twice.
         const auto cd = Combine<false, trackRounding>(m_Basis.Real(), right.Real(), right.Imag());
-        const auto p = Scalar<trackRounding>(m_Temp.Real(), left.Real(), m_Basis.Real(), {}, cd);
+        const auto p =
+            Scalar<trackRounding>(m_Temp.Real(), left.Real(), m_Basis.Real(), {}, cd, multiply);
         const auto ab = Combine<false, trackRounding>(m_Basis.Real(), left.Real(), left.Imag());
-        const auto q = Scalar<trackRounding>(m_Temp.Imag(), right.Imag(), m_Basis.Real(), {}, ab);
+        const auto q =
+            Scalar<trackRounding>(m_Temp.Imag(), right.Imag(), m_Basis.Real(), {}, ab, multiply);
         const auto real = Combine<true, trackRounding>(out.Real(), m_Temp.Real(), m_Temp.Imag());
         const auto ba = Combine<true, trackRounding>(m_Basis.Real(), left.Imag(), left.Real());
-        const auto r = Scalar<trackRounding>(m_Temp.Imag(), right.Real(), m_Basis.Real(), {}, ba);
+        const auto r =
+            Scalar<trackRounding>(m_Temp.Imag(), right.Real(), m_Basis.Real(), {}, ba, multiply);
         const auto imag = Combine<false, trackRounding>(out.Imag(), m_Temp.Real(), m_Temp.Imag());
         if constexpr (!trackRounding)
             return {};
@@ -177,12 +197,17 @@ private:
                    : ReturnMapErrorBound::LimbPower(static_cast<int64_t>(value->_mp_exp) - retained);
     }
 
-    template <bool trackRounding>
+    template <bool trackRounding, class Product>
     static ReturnMapErrorBound
-    Scalar(mpf_ptr out, mpf_srcptr x, mpf_srcptr y, ReturnMapErrorBound dx, ReturnMapErrorBound dy)
+    Scalar(mpf_ptr out,
+           mpf_srcptr x,
+           mpf_srcptr y,
+           ReturnMapErrorBound dx,
+           ReturnMapErrorBound dy,
+           const Product &multiply)
     {
         if constexpr (!trackRounding) {
-            mpf_mul(out, x, y);
+            multiply(out, x, y);
             return {};
         }
         // First bridge exact factors to the computed sums (+dx*dy).
@@ -190,7 +215,7 @@ private:
         // that second bridge needs no product of the two clip errors.
         const auto xError = ReturnMapErrorBound::Add(dx, Clip(x, out->_mp_prec));
         const auto yError = ReturnMapErrorBound::Add(dy, Clip(y, out->_mp_prec));
-        mpf_mul(out, x, y);
+        multiply(out, x, y);
         auto error = ReturnMapErrorBound::ProductError(out);
         if (!xError.IsZero() && y->_mp_size)
             error = ReturnMapErrorBound::Add(

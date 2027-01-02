@@ -24,6 +24,27 @@ open HybridDelivery (Packet Upload)
 
 variable {choice : Choice}
 
+/-- The renderer can stop inside either kind of block. For a sparse
+interpolation the generator already checked the endpoint before issuing
+the first interior. Keep it private when the renderer stops early. -/
+inductive Fragment (t : FullReference) (fmt : SampleConversion.Format) (w : ℕ → ℂ)
+    (a : Point) (i : ℕ) : Prop where
+  | polynomial (row : Protected fmt t.z i (w i))
+  | interpolation {b : Point} {p : ℕ}
+      (jump : Jump fmt t.c.value t.z w t.noise a b p)
+      (safe : jump.inBounds) (room : b.index ≤ t.last) (inside : i < b.index)
+
+theorem Fragment.publish {t : FullReference} {fmt : SampleConversion.Format} {w : ℕ → ℂ}
+    {a : Point} {i : ℕ} (frag : Fragment t fmt w a i) (earlier : a.index < i)
+    (valid : a.valid t.z) : Published fmt t.z i (w i) := by
+  cases frag with
+  | polynomial row => exact row.sound.2
+  | interpolation jump safe room inside =>
+    have before := t.before (earlier.le.trans (inside.le.trans room))
+      ((from_center valid).trans safe.1)
+    have trace := jump.extend safe t.source before room valid
+    exact (jump.certify trace le_rfl valid).2.1 i earlier inside.le
+
 /-- The driver stops on the checked rounded pair, including inside a
 proposed jump. An unpublished suffix need never be encoded or drawn. -/
 structure Completed (choice : Choice) where
@@ -40,7 +61,7 @@ structure Completed (choice : Choice) where
   -- The period or cap can occur before a proposed endpoint is needed.
   -- In that case only the intervening protected words are committed.
   fragment : ∀ i, finalPoint.index < i → i ≤ (d.bounded w).entered →
-    Protected d.format t.z i (w i)
+    Fragment t d.format w finalPoint i
   live : (d.bounded w).reason ≠ .cancelled
 
 theorem Completed.rows (a : Completed choice) (i : ℕ) (hi : i ≤ (a.d.bounded a.w).entered) :
@@ -49,7 +70,10 @@ theorem Completed.rows (a : Completed choice) (i : ℕ) (hi : i ≤ (a.d.bounded
   · rw [a.zero]
     exact .checked (.ordinary (.mapped (.record (h := 0) (E := 0) (by simp [a.t.source.start])))
       (.zero rfl rfl rfl) (.zero rfl rfl rfl))
-  exact (a.path.valid a.last).truncate a.fragment i pos hi
+  have valid := a.path.valid a.last
+  rcases le_or_gt i a.finalPoint.index with past | current
+  · exact valid.checked i pos past
+  · exact (a.fragment i current hi).publish current valid.center
 
 /-- Convert the comparison engine's Euclidean step estimates to the
 renderer's component sum. Include the initial precision copy on every

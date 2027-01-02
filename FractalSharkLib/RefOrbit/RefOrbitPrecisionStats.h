@@ -51,6 +51,9 @@ struct RefOrbitPolynomialLevelStats {
 // jump earns credit for its visible interiors but no completed application.
 struct RefOrbitInterpolationLengthStats {
     uint64_t Length{}, Applications{}, Skipped{};
+    // A depth-one block has only ordinary rows in its source. A deeper
+    // block also reuses interiors of earlier, shorter interpolations.
+    uint32_t Depth{1};
 };
 
 // Counts are logical samples, excluding the synthetic zero. Recovery is
@@ -90,7 +93,27 @@ struct RefOrbitReturnMapStats {
     uint32_t MaxInterpolationNodes{};
     uint32_t MaxInterpolationThreads{};
     uint64_t LongestJump{};
+    // Discovery can continue after a jump. Separate an eligible length
+    // from a measured traversal and from the points actually delivered.
+    uint64_t LongestNestedCandidate{};
+    uint64_t LongestNestedPairs{}; // Observed traversals before conditioning and node selection.
+    uint64_t LongestNestedTrials{};
+    uint64_t NestedCandidates{};
+    uint64_t NestedApplications{};
+    uint64_t NestedSteps{};
+    uint64_t InterpolationScanRows{};
+    uint64_t InterpolationScanNanoseconds{};
+    uint64_t PrefixMarginLimit{}; // First unreserved row, zero if none.
+    uint32_t LastInterpolationDepth{};
+    uint32_t MaxInterpolationDepth{};
+    uint32_t PrefixMarginBits{};            // Largest discount against the original 1/32 spacing.
+    uint64_t InterpolationDeviceProducts{}; // Scalar multiplications completed on the device.
+    uint64_t InterpolationDeferred{};       // Looser proposals declined during a first observation.
+    uint64_t InterpolationDeferredSteps{};  // Full proposed lengths, including overlaps.
     uint64_t InterpolationRejected{};
+    uint64_t InterpolationInteriorMisses{};
+    uint64_t InterpolationBudgetMisses{};
+    uint64_t InterpolationEndpointMisses{};
     uint64_t InterpolationSelectionMisses{};
     // Mutually exclusive reasons for a selection miss. These describe the
     // search only. A proposed endpoint still has to pass the arithmetic checks.

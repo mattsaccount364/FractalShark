@@ -100,9 +100,12 @@ FormatReturnMapBlocks(const RefOrbitReturnMapStats &stats)
     }
     if (!stats.InterpolationLengths.empty()) {
         work += "\r\nInterpolated blocks:\r\n";
-        work += std::format("{:>12} {:>12} {:>13}\r\n", "Length", "Applications", "Skipped");
+        work +=
+            std::format("{:>5} {:>12} {:>12} {:>13}\r\n", "Depth", "Length", "Applications", "Skipped");
         for (const auto &row : stats.InterpolationLengths)
-            work += std::format("{:>12} {:>12} {:>13}\r\n", row.Length, row.Applications, row.Skipped);
+            work += std::format(
+                "{:>5} {:>12} {:>12} {:>13}\r\n", row.Depth, row.Length, row.Applications, row.Skipped);
+        work += "Depth 1 uses an ordinary prefix. Deeper blocks contain earlier jumps.\r\n";
     }
     work += "Applications count completed jumps.\r\n"
             "Skips include partial blocks and endpoints.\r\n"
@@ -267,9 +270,30 @@ FormatAdaptiveExecution(const RefOrbitReturnMapStats &stats)
                             stats.PrefixRuns,
                             stats.LongestPrefix,
                             stats.LongestPrefixStart);
+    if (stats.NestedCandidates)
+        info += std::format("\r\nNested interpolation:\r\n"
+                            "Candidate lengths = {}\r\n"
+                            "Longest candidate (steps) = {}\r\n"
+                            "  Observed pairs / trials = {} / {}\r\n"
+                            "Maximum accepted depth = {}\r\n"
+                            "Completed nested jumps = {}\r\n"
+                            "Steps skipped by nested jumps = {}\r\n"
+                            "Prefix margin reduction (bits) = {}\r\n",
+                            stats.NestedCandidates,
+                            stats.LongestNestedCandidate,
+                            stats.LongestNestedPairs,
+                            stats.LongestNestedTrials,
+                            stats.MaxInterpolationDepth,
+                            stats.NestedApplications,
+                            stats.NestedSteps,
+                            stats.PrefixMarginBits);
+    if (stats.PrefixMarginLimit)
+        info += std::format("First orbit point without spare margin = Z{}\r\n", stats.PrefixMarginLimit);
     if (stats.SparseAnchors || stats.InterpolationAttempts)
         info += std::format("\r\nInterpolation:\r\nWide anchors = {}\r\n"
                             "Interpolation trials (rejected / total) = {} / {}\r\n"
+                            "Rejected by interior / error budget / endpoint = {} / {} / {}\r\n"
+                            "Proposals deferred for a longer return (count / steps) = {} / {}\r\n"
                             "Trials without a node set = {}\r\n"
                             "  Insufficient margin / failed weighted estimate = {} / {}\r\n"
                             "  Remainder limited by observations / work / node cap = {} / {} / {}\r\n"
@@ -280,13 +304,21 @@ FormatAdaptiveExecution(const RefOrbitReturnMapStats &stats)
                             "Jumps by nonzero nodes (1-8 / 9-16 / 17-32 / 33-64 / 65-128)"
                             " = {} / {} / {} / {} / {}\r\n"
                             "Most nonzero nodes in a jump = {}\r\n"
+                            "Prefix points scanned = {}\r\n"
+                            "Prefix scan time (ms) = {:.3f}\r\n"
                             "Node selection time (ms) = {:.3f}\r\n"
                             "Endpoint evaluations = {}\r\n"
+                            "CUDA scalar products for endpoints = {}\r\n"
                             "Interpolation threads (max) = {}\r\n"
                             "Endpoint evaluation time (ms) = {:.3f}\r\n",
                             stats.SparseAnchors,
                             stats.InterpolationRejected,
                             stats.InterpolationAttempts,
+                            stats.InterpolationInteriorMisses,
+                            stats.InterpolationBudgetMisses,
+                            stats.InterpolationEndpointMisses,
+                            stats.InterpolationDeferred,
+                            stats.InterpolationDeferredSteps,
                             stats.InterpolationSelectionMisses,
                             stats.InterpolationNoMargin,
                             stats.InterpolationWeightLimited,
@@ -304,8 +336,11 @@ FormatAdaptiveExecution(const RefOrbitReturnMapStats &stats)
                             stats.Interpolation33To64,
                             stats.Interpolation65To128,
                             stats.MaxInterpolationNodes,
+                            stats.InterpolationScanRows,
+                            stats.InterpolationScanNanoseconds / 1.0e6,
                             stats.InterpolationSelectionNanoseconds / 1.0e6,
                             stats.InterpolationEvaluations,
+                            stats.InterpolationDeviceProducts,
                             stats.MaxInterpolationThreads,
                             stats.InterpolationNanoseconds / 1.0e6);
     return info;

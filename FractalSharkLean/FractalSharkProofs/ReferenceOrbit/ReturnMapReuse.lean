@@ -186,7 +186,7 @@ def Trial.jump (trial : Trial fam c x y s) (past : p ≤ s)
   arithmetic := trial.arithmetic
   data := trial.data
   added := trial.added
-  analytic := trial.analytic
+  analytic := .ordinary trial.analytic
   budget := trial.budget
   preserve := trial.preserve
   total := by

@@ -27,6 +27,8 @@ public import FractalSharkProofs.ReferenceOrbit.ReturnMapAccuracy
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapGeometry
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapNodes
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapPassages
+public import FractalSharkProofs.ReferenceOrbit.ReturnMapHierarchy
+public import FractalSharkProofs.ReferenceOrbit.ReturnMapProducts
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapChain
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapReuse
 public import FractalSharkProofs.ReferenceOrbit.HybridPublication

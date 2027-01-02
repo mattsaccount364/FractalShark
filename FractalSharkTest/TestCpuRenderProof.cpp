@@ -392,8 +392,14 @@ TEST(CpuProof_AutoReuse)
     Configure(fractal, RenderAlgorithmEnum::Cpu64PerturbedBLAV2HDR, view);
     fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::Auto);
     ASSERT_TRUE(fractal.RecenterViewCalc(view));
-    ASSERT_TRUE(fractal.GetPerturbationAlg() ==
-                RefOrbitCalc::PerturbationAlg::MTPeriodicity3PerturbMTHighMTMed3);
+    ASSERT_TRUE(fractal.GetPerturbationAlg() == RefOrbitBackend::MTPeriodicity3);
+
+    // Auto uses plain MT3 at this depth. The two proof traces below require
+    // the intermediate anchor, so explicitly request reuse and recalculate
+    // the coordinate precision with the reuse padding before the first render.
+    fractal.SetPerturbationAlg(RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed3);
+    ASSERT_TRUE(fractal.RecenterViewCalc(view));
+    ASSERT_TRUE(fractal.GetPerturbationAlg() == RefOrbitBackend::MTPeriodicity3PerturbMTHighMTMed3);
     Render(fractal, "cpu-proof-reuse-source");
     RefOrbitDetails reference;
     fractal.GetSomeDetails(reference);

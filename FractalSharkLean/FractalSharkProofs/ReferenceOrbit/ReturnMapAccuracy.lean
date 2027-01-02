@@ -317,8 +317,10 @@ theorem reserved_component (ready : Reserved fmt x m w) (moved : |x-y| ≤ m) :
     have d := (abs_add_le (g-x) (x-y)).trans (add_le_add current moved)
     rw [sub_add_sub_cancel] at d
     exact checked_component gate d
-  | fast current gate margin =>
-    exact (shifted gate current moved margin).weaken (by norm_num)
+  | @window _ _ origin current gate margin =>
+    have tri := abs_add_le (origin-x) (x-y)
+    rw [sub_add_sub_cancel] at tri
+    exact (shifted gate current (tri.trans (add_le_add le_rfl moved)) margin).weaken (by norm_num)
 
 /-- Relative accuracy is meaningful at a normal component and at exact
 zero. A native subnormal only has the absolute least-spacing guarantee.

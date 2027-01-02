@@ -48,8 +48,8 @@ target_sources(FractalSharkTest PRIVATE
     TestView36.cpp
     FeatureFinderCertificate.h
     FeatureFinderCertificate.cpp
-    TestFeatureFinderAdaptive.cpp
-    TestRefOrbitAdaptive.cpp
+    TestFeatureFinderHierarchical.cpp
+    TestRefOrbitHierarchical.cpp
     TestPointZoomBBConverter.cpp
     TestPrecisionCalculator.cpp
     TestGrowableVector.cpp

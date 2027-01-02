@@ -38,13 +38,13 @@ enum class RefOrbitBackend {
     MTPeriodicity9KaratsubaDynamicPrecision,
     GpuDirect,
     // Leave retired fixture IDs 15 and 16 unassigned.
-    AdaptiveReturnMap = 17,
-    AdaptiveCpuST,
-    AdaptiveCpuMT3,
-    AdaptiveGpuDirect,
-    AdaptiveGpuNtt,
+    HierarchicalReturnMap = 17,
+    HierarchicalCpuST,
+    HierarchicalCpuMT3,
+    HierarchicalGpuDirect,
+    HierarchicalGpuNtt,
     MTPeriodicity2,
-    AdaptiveCpuMT2,
+    HierarchicalCpuMT2,
     IdLimit
 };
 
@@ -53,14 +53,14 @@ enum class RefOrbitProgressBackend {
     Ntt,
     CpuST,
     CpuMT2,
-    AdaptiveCpuMT2,
+    HierarchicalCpuMT2,
     CpuMT3,
     CpuMT9,
-    AdaptiveReturnMap,
-    AdaptiveCpuST,
-    AdaptiveCpuMT3,
-    AdaptiveGpuDirect,
-    AdaptiveGpuNtt
+    HierarchicalReturnMap,
+    HierarchicalCpuST,
+    HierarchicalCpuMT3,
+    HierarchicalGpuDirect,
+    HierarchicalGpuNtt
 };
 
 // Only concrete producers can report progress. Auto resolves before publication.
@@ -112,7 +112,7 @@ struct RefOrbitPrecisionPlan {
     bool Matches(const RefOrbitPrecisionPlan &other) const;
 };
 
-// An incompatible pin or a failed Adaptive request rejects just this frame.
+// An incompatible pin or a failed Hierarchical request rejects just this frame.
 // The previous image remains available for inspection and the next command.
 struct RefOrbitRenderError : FractalSharkSeriousException {
     explicit RefOrbitRenderError(const std::string &message) : FractalSharkSeriousException(message) {}
@@ -136,7 +136,7 @@ struct RefOrbitDecision {
 class RefOrbitBackendPolicy {
 public:
     // Below this MPIR width the product rarely amortizes a worker handoff.
-    static constexpr uint32_t AdaptiveParallelBits = 640;
+    static constexpr uint32_t HierarchicalParallelBits = 640;
     static std::span<const RefOrbitBackendOption> Catalog();
     static const RefOrbitBackendOption &Describe(RefOrbitBackend backend);
     static std::optional<RefOrbitBackend> Parse(std::string_view name);
@@ -148,19 +148,21 @@ public:
     static bool IsMt9(RefOrbitBackend backend);
     static bool IsGpu(RefOrbitBackend backend);
     static constexpr bool
-    IsAdaptive(RefOrbitBackend backend)
+    IsHierarchical(RefOrbitBackend backend)
     {
-        return backend == RefOrbitBackend::AdaptiveReturnMap ||
-               backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT2 ||
-               backend == RefOrbitBackend::AdaptiveCpuMT3 ||
-               backend == RefOrbitBackend::AdaptiveGpuDirect ||
-               backend == RefOrbitBackend::AdaptiveGpuNtt;
+        return backend == RefOrbitBackend::HierarchicalReturnMap ||
+               backend == RefOrbitBackend::HierarchicalCpuST ||
+               backend == RefOrbitBackend::HierarchicalCpuMT2 ||
+               backend == RefOrbitBackend::HierarchicalCpuMT3 ||
+               backend == RefOrbitBackend::HierarchicalGpuDirect ||
+               backend == RefOrbitBackend::HierarchicalGpuNtt;
     }
     static constexpr bool
-    IsAdaptiveCpu(RefOrbitBackend backend)
+    IsHierarchicalCpu(RefOrbitBackend backend)
     {
-        return backend == RefOrbitBackend::AdaptiveCpuST || backend == RefOrbitBackend::AdaptiveCpuMT2 ||
-               backend == RefOrbitBackend::AdaptiveCpuMT3;
+        return backend == RefOrbitBackend::HierarchicalCpuST ||
+               backend == RefOrbitBackend::HierarchicalCpuMT2 ||
+               backend == RefOrbitBackend::HierarchicalCpuMT3;
     }
     static bool RequiresReuse(RefOrbitBackend backend);
     static bool InvalidatesCache(RefOrbitBackend previous, RefOrbitBackend next);
@@ -182,13 +184,13 @@ public:
                                     uint64_t defaultBits,
                                     uint64_t iterations);
     static uint32_t AutomaticGuardBits(uint64_t iterations);
-    static RefOrbitDecision PlanAdaptive(RefOrbitBackend requested,
-                                         uint64_t requestedBits,
-                                         RefOrbitGuard guard,
-                                         uint64_t defaultBits,
-                                         uint64_t iterations,
-                                         bool gpuAvailable,
-                                         size_t logicalProcessorCount);
+    static RefOrbitDecision PlanHierarchical(RefOrbitBackend requested,
+                                             uint64_t requestedBits,
+                                             RefOrbitGuard guard,
+                                             uint64_t defaultBits,
+                                             uint64_t iterations,
+                                             bool gpuAvailable,
+                                             size_t logicalProcessorCount);
     static RefOrbitDecision Resolve(RefOrbitBackend requested,
                                     uint64_t requestedBits,
                                     RefOrbitGuard guard,

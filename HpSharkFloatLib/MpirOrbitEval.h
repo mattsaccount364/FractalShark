@@ -71,7 +71,7 @@ uint64_t EvaluateFeatureFinderValidationST(const mpf_complex &parameter,
                                            void (*onProgress)(uint64_t, void *),
                                            void *context);
 
-// Adaptive consumes one leading-word record after each committed update.
+// Hierarchical consumes one leading-word record after each committed update.
 // An optional ST publisher makes completed prefixes immutable for a
 // concurrent observer. The returned endpoint includes the unpublished tail.
 // The ordinary entry points instantiate the loops with observation removed.

@@ -23,7 +23,7 @@ FeatureSummary::SetFound(const HighPrecision &foundX,
 {
     Refined = false;
     m_Execution = {};
-    m_AdaptiveStats.reset();
+    m_HierarchicalStats.reset();
     FoundX = foundX;
     FoundY = foundY;
     Period = period;
@@ -41,7 +41,7 @@ void
 FeatureSummary::ClearCandidate()
 {
     m_Execution = {};
-    m_AdaptiveStats.reset();
+    m_HierarchicalStats.reset();
     m_candidate = nullptr;
 }
 
@@ -57,7 +57,7 @@ FeatureSummary::SetCandidate(std::unique_ptr<PeriodicPointCandidate> cand)
     // A refinement belongs to one seed, period, search radius and goal.
     Refined = false;
     m_Execution = {};
-    m_AdaptiveStats.reset();
+    m_HierarchicalStats.reset();
     m_candidate = std::move(cand);
 }
 
@@ -344,15 +344,15 @@ void
 FeatureSummary::SetRefined()
 {
     m_Execution = {};
-    m_AdaptiveStats.reset();
+    m_HierarchicalStats.reset();
     Refined = true;
 }
 
 void
-FeatureSummary::SetAdaptive(const FeatureFinderAdaptiveStats &stats)
+FeatureSummary::SetHierarchical(const FeatureFinderHierarchicalStats &stats)
 {
     m_Execution = stats.Execution;
-    m_AdaptiveStats = stats;
+    m_HierarchicalStats = stats;
     Refined = true;
 }
 

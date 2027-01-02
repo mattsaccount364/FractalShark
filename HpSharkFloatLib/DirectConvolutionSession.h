@@ -162,9 +162,9 @@ public:
     size_t Capture(uint64_t count, CaptureWindow *output);
 
     // Separate cooperative launch shape for the observed Newton specialization.
-    static Plan SelectAdaptiveFeatureFinder(uint32_t active)
+    static Plan SelectHierarchicalFeatureFinder(uint32_t active)
     requires(P::EnableFeatureFinder);
-    void AdvanceAdaptiveFeatureFinder(uint32_t count, FeatureFinderWindow window)
+    void AdvanceHierarchicalFeatureFinder(uint32_t count, FeatureFinderWindow window)
     requires(P::EnableFeatureFinder);
 
     // Only explicit Newton comparisons use the staged kernel.

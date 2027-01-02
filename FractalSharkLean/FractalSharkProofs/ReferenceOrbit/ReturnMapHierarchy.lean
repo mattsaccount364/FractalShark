@@ -2,7 +2,7 @@ module
 
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapPassages
 public import FractalSharkProofs.ReferenceOrbit.ReturnMapCertificates
-public import FractalSharkProofs.ReferenceOrbit.AdaptiveReferencePipeline
+public import FractalSharkProofs.ReferenceOrbit.HierarchicalReferencePipeline
 import Mathlib.Data.Nat.Size
 import Mathlib.Tactic.FieldSimp
 import Mathlib.Tactic.Linarith
@@ -23,7 +23,7 @@ used in an observation pair. Its interior words have no such role. -/
 namespace FractalSharkProofs.ReferenceOrbit.ReturnMapHierarchy
 noncomputable section
 
-open AdaptiveEngines AdaptiveReference AdaptiveReturnMap InterpolatedReturnMap
+open HierarchicalEngines HierarchicalReference HierarchicalReturnMap InterpolatedReturnMap
 open ReturnMapGeometry ReturnMapChain
 open scoped Classical
 

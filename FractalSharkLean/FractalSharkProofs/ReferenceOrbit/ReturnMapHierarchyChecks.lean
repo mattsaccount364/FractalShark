@@ -123,8 +123,8 @@ theorem view34_next {xs : Finset ℂ} {t exceptional : ℂ} {V B R : ℝ} {err :
 #print axioms Application.continuePrefix
 #print axioms Application.complete
 #print axioms Application.stopped
-#print axioms AdaptiveReference.Fragment.publish
-#print axioms AdaptiveReference.end_to_end
+#print axioms HierarchicalReference.Fragment.publish
+#print axioms HierarchicalReference.end_to_end
 #print axioms firstFit_after_rejections
 #print axioms preferred_proposal
 #print axioms within_prefix

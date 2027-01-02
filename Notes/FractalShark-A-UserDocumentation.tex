@@ -117,7 +117,7 @@ coordinates. See \cref{subsec:reference-orbit-display} for the ordering of
 queued changes.
 
 \paragraph{Watching a reference build.}
-During an interactive render, CPU ST, MT2, MT3, MT9, the Adaptive
+During an interactive render, CPU ST, MT2, MT3, MT9, the Hierarchical
 generators, GPU Direct Convolution and GPU NTT can show the same
 density automatically. After half a
 second, the next eligible update fills the window at native resolution
@@ -245,31 +245,31 @@ A red star identifies a separate calculation such as a high-resolution export.
           Press \code{Ctrl+Alt} to stop a search or refinement. A
           canceled scan retains the previous features.
         \item \emph{Resume NR Refinement} continues a compatible
-          partial orbit. Select the same NR engine to resume an Adaptive
-          calculation. Each Adaptive choice has its own binary file
+          partial orbit. Select the same NR engine to resume a Hierarchical
+          calculation. Each Hierarchical choice has its own binary file
           (\cref{subsec:newton-return-acceptance}). The ordinary choices
           read \code{nr\_checkpoint.txt}. A completed checkpoint
           receives a fresh check at the saved coordinate. A failed
           check leaves the view in place (\cref{subsec:ff-checkpoint}).
         \item \emph{NR Inner Loop} starts in \emph{Auto (CPU or GPU)}.
-        Choose \emph{Auto -- Adaptive (Experimental)} to try skipping
+        Choose \emph{Auto -- Hierarchical (Experimental)} to try skipping
         blocks during high-precision Newton and Halley corrections.
         It can run entirely on the CPU or choose the GPU for wide steps.
         Both automatic choices use the candidate's target precision.
         They can use different arithmetic widths and different engines
-        during the solve (\cref{subsec:newton-adaptive-width}).
+        during the solve (\cref{subsec:newton-hierarchical-width}).
 
         For a controlled comparison choose \emph{CPU ST}, \emph{CPU MT},
         \emph{GPU Direct Convolution} or \emph{GPU NTT} and then the
-        corresponding \emph{Adaptive} entry. The Adaptive choices keep
+        corresponding \emph{Hierarchical} entry. The Hierarchical choices keep
         the selected engine through retries and validation. They can
         still vary precision and skip steps. Direct refinement supports
         up to \(130{,}944\) requested bits, allowing four more guard
         words in storage. The CPU handles the outer correction.
         Forced CPU choices keep fitting on the CPU. CPU ST fits use
         one thread. Larger CPU MT fits can use up to 16 threads.
-        The other Adaptive choices can train coefficients and combine
-        pieces on the GPU, even when Auto -- Adaptive chooses the CPU
+        The other Hierarchical choices can train coefficients and combine
+        pieces on the GPU, even when Auto -- Hierarchical chooses the CPU
         for an ordinary stretch.
         The initial feature search stays the same. The solver checks
         the rounded coordinate against the requested period.
@@ -292,7 +292,7 @@ A red star identifies a separate calculation such as a high-resolution export.
       on the area near the cursor.
 
   \item \emph{Built-In Views} provides 36 numbered presets in
-  addition to the standard view. View~35, \emph{Adaptive test},
+  addition to the standard view. View~35, \emph{Hierarchical test},
   is a period-452,276 near-center example (\cref{subsec:return-map-example}).
   View~36 loads the refined center of period 30,283,355 at a zoom of
   about \(5.0927\times10^{26099}\). Loading it starts a render
@@ -612,7 +612,7 @@ A red star identifies a separate calculation such as a high-resolution export.
       \item \emph{Reference precision} controls the base width for new
       references. Choose \emph{Auto} or enter bits under \emph{Custom}.
       \emph{Use Current Precision} fills the editor with the current
-      base width before any Adaptive guard. Confirm to apply. The choice persists
+      base width before any Hierarchical guard. Confirm to apply. The choice persists
       across changes of view during the session. Changing it invalidates
       cached references and approximation tables. Enter zero to restore
       automatic precision. Check the effective width in the rendering
@@ -638,7 +638,7 @@ A red star identifies a separate calculation such as a high-resolution export.
       the requested iteration budget (\cref{subsec:gpu-product-routing}).
       Dynamic MT9 continues after a warning if it cannot certify agreement with fixed MT9.
       See \cref{subsec:ref-orbit-pipeline} for eligibility details.
-      Choose this entry to compare a conventional calculation with Adaptive.
+      Choose this entry to compare a conventional calculation with Hierarchical.
       \item \emph{Single Thread (ST)} (radio): Uses a single-threaded
       reference-orbit computation with no periodicity checking.
       \item \emph{Multi Thread (MT)} (radio): Uses a multithreaded
@@ -679,24 +679,24 @@ A red star identifies a separate calculation such as a high-resolution export.
       See \cref{subsec:ref-orbit-mt9,subsec:ref-orbit-dynamic-precision} for
       the numerical contracts and the scope of the sample certificate.
 
-      \item \emph{Auto -- Adaptive (Experimental)} is the default
+      \item \emph{Auto -- Hierarchical (Experimental)} is the default
       reference selection. It uses earlier samples to skip wide steps
       when the orbit returns close to zero. It can fit a polynomial
       or interpolate a new endpoint. It chooses ST, MT2, GPU Direct
       or GPU NTT by width and availability. CUDA can train a batch
       of polynomials even when the ordinary recurrence uses the CPU.
-      The CLI name is \code{AdaptiveReturnMap}. The separate
+      The CLI and saved settings use the key \code{AdaptiveReturnMap}. The separate
       intermediate reuse modes do not participate.
 
-      \item Under \emph{Adaptive settings}, choose \emph{Guard bits}.
+      \item Under \emph{Hierarchical settings}, choose \emph{Guard bits}.
       \emph{Auto} may add arithmetic bits to a long GPU reference
       without changing the starting product or its allocation. An
       explicit base width makes the automatic addition zero.
       \emph{Off} always adds zero. \emph{Custom} can widen either
-      an automatic or a manual base on any Adaptive engine. The
+      an automatic or a manual base on any Hierarchical engine. The
       editor's \emph{Fill from Auto} button shows the extra bits
       the automatic rule would choose for the present settings.
-      Confirm to apply. Selecting \emph{Auto -- Adaptive} preserves
+      Confirm to apply. Selecting \emph{Auto -- Hierarchical} preserves
       both precision controls.
 
       The reference coordinate stays fixed. The starting engine
@@ -706,15 +706,15 @@ A red star identifies a separate calculation such as a high-resolution export.
       of added bits. \Cref{par:hybrid-guard} explains the formula
       and the separate error allowance.
 
-      \item \emph{CPU ST -- Adaptive}, \emph{CPU MT2 -- Adaptive},
-      \emph{CPU MT3 -- Adaptive}, \emph{GPU Direct -- Adaptive} and
-      \emph{GPU NTT -- Adaptive} keep one recurrence engine while
+      \item \emph{CPU ST -- Hierarchical}, \emph{CPU MT2 -- Hierarchical},
+      \emph{CPU MT3 -- Hierarchical}, \emph{GPU Direct -- Hierarchical} and
+      \emph{GPU NTT -- Hierarchical} keep one recurrence engine while
       still varying its precision. Their names are
       \code{AdaptiveCpuST}, \code{AdaptiveCpuMT2}, \code{AdaptiveCpuMT3},
       \code{AdaptiveGpuDirect} and \code{AdaptiveGpuNtt}.
       CPU choices also keep fitting on the host. CPU ST uses one thread.
 
-      A successful Adaptive attempt bounds each component's error
+      A successful Hierarchical attempt bounds each component's error
       before storage to less than one unit in the last place (ULP)
       at renderer precision. The comparison value is the component
       before conversion, computed with the starting engine at full
@@ -735,7 +735,7 @@ A red star identifies a separate calculation such as a high-resolution export.
       to restore normal selection. Incompatible settings can require
       releasing the pin before rendering.
 
-      \item \emph{Fail on Adaptive restart} is checked by default.
+      \item \emph{Fail on Hierarchical restart} is checked by default.
       A declined jump or a local checkpoint repair leaves the
       accepted prefix intact. If the generator would have to discard
       the orbit and start over, it reports the failure and keeps the
@@ -746,7 +746,7 @@ A red star identifies a separate calculation such as a high-resolution export.
 
       In Render Details, compare \emph{Reference selection} with
       the starting engine and \emph{Reference source}. The
-      Adaptive section separates ordinary steps, skipped interiors,
+      Hierarchical section separates ordinary steps, skipped interiors,
       endpoints, replay and polynomial work. A reused projection
       can still require a full recurrence step. Check the CUDA
       coefficient rows separately from the GPU orbit points
@@ -844,7 +844,7 @@ A red star identifies a separate calculation such as a high-resolution export.
   instead describes the in-progress orbit.
 
   In the resizable window, the left pane shows rendering settings, LA
-  parameters, timings and any Adaptive Feature Finder results. The right
+  parameters, timings and any Hierarchical Feature Finder results. The right
   pane shows how the reference orbit was generated and stored. Scroll
   either pane independently or narrow the window to read a single column.
   Select text to copy just part of the report. \emph{Copy All} also
@@ -1628,10 +1628,10 @@ FractalSharkCli --builtin-view 0 --render-algorithm Gpu1x64Custom --formula juli
     Select \code{Auto} for conventional generation. The canonical
     names below have the behavior described in \cref{tab:reference-backends}.
     \code{GPU} and \code{GPUDirect} require CUDA and an HDR perturbation
-    renderer. The Adaptive choices can also generate native
+    renderer. The Hierarchical choices can also generate native
     float and double references. With GPU bypass enabled,
     \code{AdaptiveReturnMap} selects serial or multithreaded CPU
-    generation. Forced Adaptive GPU choices require CUDA
+    generation. Forced Hierarchical GPU choices require CUDA
     (\cref{subsec:return-map-delivery}).
     Fixed and dynamic MT9 are separate explicit selections. Auto uses
     dynamic MT9 when the CPU selection reaches the nine-thread band.
@@ -1670,13 +1670,13 @@ AdaptiveGpuNtt
     Select the base reference precision. Zero also restores Auto.
     Use \code{reference-precision} in batch and movie settings.
   \item[\code{-{}-adaptive-guard-bits auto|off|BITS}]
-    Select extra arithmetic bits on Adaptive references. A positive
+    Select extra arithmetic bits on Hierarchical references. A positive
     value rounds up to a whole MPIR limb. Zero means Off. Use
     \code{adaptive-guard-bits} in batch and movie settings.
     \Cref{par:hybrid-guard} explains how a fixed coordinate can
     use a wider recurrence.
   \item[\code{-{}-allow-adaptive-restart}]
-    Allow a new ordinary orbit from zero if an Adaptive calculation
+    Allow a new ordinary orbit from zero if a Hierarchical calculation
     cannot complete. The default is to report failure. Local
     checkpoint recovery remains enabled in either case.
     The corresponding batch and movie setting is
@@ -1704,7 +1704,7 @@ AdaptiveGpuNtt
     Suppress progress output and the rendering-details report.
     By default the CLI reports the completed reference calculation
     before handing the frame to the PNG encoder. A PNG-only request
-    includes the same Adaptive work counts as a console render.
+    includes the same Hierarchical work counts as a console render.
     The separate write confirmation indicates successful publication.
 \end{description}
 
@@ -1736,7 +1736,7 @@ outstanding saves before the server exits. A complete example appears in
 After a successful non-quiet render, the CLI prints the GUI's
 \emph{Show Displayed Render Details} report without its clipboard notice.
 The report includes the algorithm, settings, reference orbit, timings
-and any Adaptive block counts.
+and any Hierarchical block counts.
 \emph{Overall} measures fractal calculation and excludes saving. The
 client's frame time also covers the request, save submission, and response.
 Neither figure includes encoding that continues after the response.

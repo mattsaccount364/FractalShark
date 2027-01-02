@@ -1966,26 +1966,26 @@ TEST(RefOrbitPrecisionOverride_IndependentControls)
     ASSERT_EQ(commands.Editor.FillBits, settings->Facts.CoordinateBits);
     commands.AcceptBits(1024);
     pool.Drain();
-    invoke(FractalCommand::AdaptiveGuardCustom);
+    invoke(FractalCommand::HierarchicalGuardCustom);
     ASSERT_TRUE(commands.Editor.Guard);
     ASSERT_EQ(commands.Editor.FillBits, 0u); // Auto respects the override.
     commands.AcceptBits(65);
     pool.Drain();
     invoke(FractalCommand::PerturbationAuto);
-    invoke(FractalCommand::PerturbationAdaptiveReturnMap);
+    invoke(FractalCommand::PerturbationHierarchicalReturnMap);
     ASSERT_EQ(fractal.GetReferencePrecisionOverride(), 1024u);
-    ASSERT_EQ(fractal.GetAdaptiveGuard().Bits, 65u);
-    ASSERT_EQ(state.GetRadioSelection(RadioGroup::AdaptiveGuard),
-              IdmFromCommand(FractalCommand::AdaptiveGuardCustom));
+    ASSERT_EQ(fractal.GetHierarchicalGuard().Bits, 65u);
+    ASSERT_EQ(state.GetRadioSelection(RadioGroup::HierarchicalGuard),
+              IdmFromCommand(FractalCommand::HierarchicalGuardCustom));
     invoke(FractalCommand::OverrideReferenceOrbitPrecision);
     ASSERT_EQ(commands.Editor.FillBits, 1024u); // Does not include the extra 128.
     invoke(FractalCommand::ReferencePrecisionAuto);
     ASSERT_EQ(fractal.GetReferencePrecisionOverride(), 0u);
-    ASSERT_EQ(fractal.GetAdaptiveGuard().Bits, 65u);
-    invoke(FractalCommand::AdaptiveGuardOff);
-    ASSERT_TRUE(fractal.GetAdaptiveGuard().Mode == RefOrbitGuardMode::Off);
-    invoke(FractalCommand::AdaptiveGuardAuto);
-    ASSERT_TRUE(fractal.GetAdaptiveGuard().Mode == RefOrbitGuardMode::Auto);
+    ASSERT_EQ(fractal.GetHierarchicalGuard().Bits, 65u);
+    invoke(FractalCommand::HierarchicalGuardOff);
+    ASSERT_TRUE(fractal.GetHierarchicalGuard().Mode == RefOrbitGuardMode::Off);
+    invoke(FractalCommand::HierarchicalGuardAuto);
+    ASSERT_TRUE(fractal.GetHierarchicalGuard().Mode == RefOrbitGuardMode::Auto);
 }
 
 TEST(RefOrbitPrecisionOverride_FixedCpuAndCache)

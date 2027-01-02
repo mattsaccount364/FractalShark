@@ -81,9 +81,9 @@ TEST(MenuPolicy_CatalogCoverage)
     ASSERT_TRUE(EffectOf(FractalCommand::PinReferenceOrbit) == CommandEffect::Plain);
     for (const auto choice : {FractalCommand::ReferencePrecisionAuto,
                               FractalCommand::OverrideReferenceOrbitPrecision,
-                              FractalCommand::AdaptiveGuardAuto,
-                              FractalCommand::AdaptiveGuardOff,
-                              FractalCommand::AdaptiveGuardCustom}) {
+                              FractalCommand::HierarchicalGuardAuto,
+                              FractalCommand::HierarchicalGuardOff,
+                              FractalCommand::HierarchicalGuardCustom}) {
         ASSERT_TRUE(fixed.contains(choice));
         ASSERT_TRUE(EffectOf(choice) == CommandEffect::Deferred);
     }
@@ -91,10 +91,10 @@ TEST(MenuPolicy_CatalogCoverage)
     ASSERT_TRUE(fixed.contains(FractalCommand::View36));
     ASSERT_TRUE(fixed.contains(FractalCommand::PerturbationMT2Periodicity));
     ASSERT_TRUE(EffectOf(FractalCommand::PerturbationMT2Periodicity) == CommandEffect::Deferred);
-    ASSERT_TRUE(fixed.contains(FractalCommand::FailOnAdaptiveRestart));
-    ASSERT_TRUE(EffectOf(FractalCommand::FailOnAdaptiveRestart) == CommandEffect::Plain);
+    ASSERT_TRUE(fixed.contains(FractalCommand::FailOnHierarchicalRestart));
+    ASSERT_TRUE(EffectOf(FractalCommand::FailOnHierarchicalRestart) == CommandEffect::Plain);
     for (const auto &entry : RefOrbitBackendPolicy::Catalog()) {
-        if (RefOrbitBackendPolicy::IsAdaptive(entry.Value)) {
+        if (RefOrbitBackendPolicy::IsHierarchical(entry.Value)) {
             ASSERT_TRUE(fixed.contains(entry.Command));
             ASSERT_TRUE(EffectOf(entry.Command) == CommandEffect::Deferred);
         }
@@ -306,12 +306,12 @@ TEST(MenuState_OrbitAndNewtonChoices)
         return state.GetRadioSelection(FractalShark::RadioGroup::PerturbationMode);
     };
     ASSERT_EQ(nr(), static_cast<uint32_t>(IDM_NR_INNERLOOP_AUTO));
-    ASSERT_EQ(reference(), static_cast<uint32_t>(FractalCommand::PerturbationAdaptiveReturnMap));
-    const auto restart = static_cast<uint32_t>(FractalCommand::FailOnAdaptiveRestart);
+    ASSERT_EQ(reference(), static_cast<uint32_t>(FractalCommand::PerturbationHierarchicalReturnMap));
+    const auto restart = static_cast<uint32_t>(FractalCommand::FailOnHierarchicalRestart);
     const auto *toggle = FindMenuNode(menu, restart);
     ASSERT_TRUE(toggle && toggle->checkKind == CheckKind::Toggle);
     ASSERT_TRUE(state.IsChecked(restart));
-    fractal.SetFailOnAdaptiveRestart(false);
+    fractal.SetFailOnHierarchicalRestart(false);
     ASSERT_FALSE(state.IsChecked(restart));
     ASSERT_FALSE(state.IsEnabled(FractalShark::Rule::EnableIfGpuActive));
     for (const auto &choice : FeatureFinderChoices) {
@@ -342,7 +342,7 @@ TEST(MenuState_OrbitAndNewtonChoices)
     const auto pixelAlgorithm = state.GetRadioSelection(FractalShark::RadioGroup::RenderAlgorithm);
     for (const auto &option : RefOrbitBackendPolicy::Catalog()) {
         const auto mode = option.Value;
-        if (!RefOrbitBackendPolicy::IsGpu(mode) && !RefOrbitBackendPolicy::IsAdaptive(mode))
+        if (!RefOrbitBackendPolicy::IsGpu(mode) && !RefOrbitBackendPolicy::IsHierarchical(mode))
             continue;
         const auto command = IdmFromCommand(option.Command);
         const auto *node = FindMenuNode(orbitMenu->kids, command);
@@ -386,7 +386,7 @@ TEST(MenuState_SharedRadioGroupsAndFileCommands)
     visit(visit, menu);
     ASSERT_EQ(groups.size(), size_t{17});
     ASSERT_TRUE(selected.contains(RadioGroup::ReferencePrecision));
-    ASSERT_TRUE(selected.contains(RadioGroup::AdaptiveGuard));
+    ASSERT_TRUE(selected.contains(RadioGroup::HierarchicalGuard));
     ASSERT_TRUE(groups == selected);
     const auto root = std::span<const Node>{menu};
     bool found = false;

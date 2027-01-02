@@ -1449,7 +1449,7 @@ void
 ImGuiOverlay::RenderReferencePrecisionDialog()
 {
     const char *title =
-        m_ReferencePrecisionGuard ? "Adaptive Guard Bits" : "Override Reference Orbit Precision";
+        m_ReferencePrecisionGuard ? "Hierarchical Guard Bits" : "Override Reference Orbit Precision";
     if (m_ReferencePrecisionRequested) {
         ImGui::OpenPopup(title);
         m_ReferencePrecisionRequested = false;

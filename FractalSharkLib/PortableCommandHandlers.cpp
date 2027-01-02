@@ -85,7 +85,7 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::DiffRefOrbitImagMax:
         case FractalCommand::CurrentSettings:
         case FractalCommand::PinReferenceOrbit:
-        case FractalCommand::FailOnAdaptiveRestart:
+        case FractalCommand::FailOnHierarchicalRestart:
             return CommandEffect::Plain;
         case FractalCommand::SquareView:
         case FractalCommand::Back:
@@ -167,9 +167,9 @@ EffectOf(FractalCommand command) noexcept
         case FractalCommand::Iterations64Bit:
         case FractalCommand::OverrideReferenceOrbitPrecision:
         case FractalCommand::ReferencePrecisionAuto:
-        case FractalCommand::AdaptiveGuardAuto:
-        case FractalCommand::AdaptiveGuardOff:
-        case FractalCommand::AdaptiveGuardCustom:
+        case FractalCommand::HierarchicalGuardAuto:
+        case FractalCommand::HierarchicalGuardOff:
+        case FractalCommand::HierarchicalGuardCustom:
         case FractalCommand::LaMultithreaded:
         case FractalCommand::LaSinglethreaded:
         case FractalCommand::LaStandard:
@@ -302,9 +302,9 @@ PortableCommandHandlers::ApplyReferencePrecisionOverride(bool guard, uint64_t bi
         const RefOrbitGuard value{bits ? RefOrbitGuardMode::Custom : RefOrbitGuardMode::Off,
                                   static_cast<uint32_t>(bits)};
         QueueEdit(GetFractal(),
-                  FractalCommand::AdaptiveGuardCustom,
-                  "set adaptive guard bits",
-                  [value](Fractal &f) { f.SetAdaptiveGuard(value); });
+                  FractalCommand::HierarchicalGuardCustom,
+                  "set hierarchical guard bits",
+                  [value](Fractal &f) { f.SetHierarchicalGuard(value); });
         return;
     }
     QueueEdit(GetFractal(),
@@ -519,9 +519,9 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
                 f.ToggleReferenceOrbitPin();
             });
             return;
-        case FractalCommand::FailOnAdaptiveRestart:
-            QueueEdit(GetFractal(), cmd, "toggle Adaptive restart policy", [](Fractal &f) {
-                f.SetFailOnAdaptiveRestart(!f.FailOnAdaptiveRestart());
+        case FractalCommand::FailOnHierarchicalRestart:
+            QueueEdit(GetFractal(), cmd, "toggle Hierarchical restart policy", [](Fractal &f) {
+                f.SetFailOnHierarchicalRestart(!f.FailOnHierarchicalRestart());
             });
             return;
         case FractalCommand::Repainting:
@@ -661,16 +661,16 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
         case FractalCommand::ReferencePrecisionAuto:
             ApplyReferencePrecisionOverride(false, 0);
             return;
-        case FractalCommand::AdaptiveGuardAuto:
-            QueueEdit(GetFractal(), cmd, "automatic adaptive guard bits", [](Fractal &f) {
-                f.SetAdaptiveGuard({});
+        case FractalCommand::HierarchicalGuardAuto:
+            QueueEdit(GetFractal(), cmd, "automatic hierarchical guard bits", [](Fractal &f) {
+                f.SetHierarchicalGuard({});
             });
             return;
-        case FractalCommand::AdaptiveGuardOff:
+        case FractalCommand::HierarchicalGuardOff:
             ApplyReferencePrecisionOverride(true, 0);
             return;
         case FractalCommand::OverrideReferenceOrbitPrecision:
-        case FractalCommand::AdaptiveGuardCustom: {
+        case FractalCommand::HierarchicalGuardCustom: {
             auto &fractal = GetFractal();
             const auto *pool = fractal.GetRenderPool();
             const auto view = pool ? pool->GetCurrentSettings() : std::nullopt;
@@ -687,18 +687,18 @@ PortableCommandHandlers::ExecuteCommand(FractalCommand cmd)
                 return;
             }
             auto backend = fractal.GetRequestedPerturbationAlg();
-            if (!RefOrbitBackendPolicy::IsAdaptive(backend))
-                backend = RefOrbitBackend::AdaptiveReturnMap;
+            if (!RefOrbitBackendPolicy::IsHierarchical(backend))
+                backend = RefOrbitBackend::HierarchicalReturnMap;
             const auto automatic =
-                RefOrbitBackendPolicy::PlanAdaptive(backend,
-                                                    requested,
-                                                    {},
-                                                    base,
-                                                    view ? view->NumIterations : 0,
-                                                    !fractal.GpuBypassed(),
-                                                    Platform::LogicalProcessorCount());
+                RefOrbitBackendPolicy::PlanHierarchical(backend,
+                                                        requested,
+                                                        {},
+                                                        base,
+                                                        view ? view->NumIterations : 0,
+                                                        !fractal.GpuBypassed(),
+                                                        Platform::LogicalProcessorCount());
             const auto fill = automatic.Precision.ExtraBits;
-            const auto guard = fractal.GetAdaptiveGuard();
+            const auto guard = fractal.GetHierarchicalGuard();
             OnOverrideReferenceOrbitPrecision(
                 {true, guard.Mode == RefOrbitGuardMode::Auto ? fill : guard.Bits, fill});
             return;

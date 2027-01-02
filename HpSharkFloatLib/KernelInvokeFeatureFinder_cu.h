@@ -504,7 +504,7 @@ EvaluateCriticalOrbitAndDerivs_GPU(const mpf_t cReal,
 // An observed run has one owner for its device state, table preparation
 // and narrow buffer. Keeping the active trajectory live across chunks is
 // important at the upper buckets, where the endpoint alone costs megabytes.
-template <class P> struct FeatureFinderAdaptiveSession<P>::Storage {
+template <class P> struct FeatureFinderHierarchicalSession<P>::Storage {
     static constexpr bool SupportsDirect = P::GlobalNumUint32 <= DirectConvolution::MaxActive;
     LaunchParams Launch{0, 0};
     std::unique_ptr<NTT::ReferencePreparedTables<P>> Prepared;
@@ -528,7 +528,7 @@ template <class P> struct FeatureFinderAdaptiveSession<P>::Storage {
     {
         if constexpr (SupportsDirect) {
             if (Direct) {
-                Direct->AdvanceAdaptiveFeatureFinder(count, window);
+                Direct->AdvanceHierarchicalFeatureFinder(count, window);
                 return;
             }
         }
@@ -537,7 +537,7 @@ template <class P> struct FeatureFinderAdaptiveSession<P>::Storage {
         RefOrbitArithmetic::CheckCuda(
             cudaMemcpy(
                 &state.DeviceResults->MaxRuntimeIters, &limit, sizeof(limit), cudaMemcpyHostToDevice),
-            "cudaMemcpy(Adaptive Newton length)");
+            "cudaMemcpy(Hierarchical Newton length)");
         void *arguments[]{&state.DeviceResults, &state.DeviceDebugStorage, nullptr, &window};
         auto stream = reinterpret_cast<cudaStream_t>(state.Stream);
         NTT::ComputeHpSharkFeatureFinderGpuLoop<P, FeatureFinderWindow>(Launch, stream, arguments);
@@ -545,7 +545,7 @@ template <class P> struct FeatureFinderAdaptiveSession<P>::Storage {
 };
 
 template <class P>
-FeatureFinderAdaptiveSession<P>::FeatureFinderAdaptiveSession(
+FeatureFinderHierarchicalSession<P>::FeatureFinderHierarchicalSession(
     const mpf_t cx, const mpf_t cy, uint32_t active, uint64_t remaining, OrbitProduct product)
     : m_Storage(std::make_unique<Storage>())
 {
@@ -556,13 +556,13 @@ FeatureFinderAdaptiveSession<P>::FeatureFinderAdaptiveSession(
     y->MpfToHpGpu(cy, InjectNoiseInLowOrder::Disable);
     s.Rows = RefOrbitArithmetic::AllocateDevice<FeatureFinderObservation>(
         sizeof(FeatureFinderObservation) * HpSharkFeatureFinderResults<P>::ChunkIterations,
-        "cudaMalloc(Adaptive Newton rows)");
+        "cudaMalloc(Hierarchical Newton rows)");
     if (product == OrbitProduct::Automatic)
         product = DirectConvolution::Policy::Select(
             ReferenceConsumer::FeatureFinder, active, remaining, OrbitTables::Fresh);
     if constexpr (Storage::SupportsDirect) {
         if (product == OrbitProduct::Complete) {
-            const auto plan = DirectConvolution::Session<P>::SelectAdaptiveFeatureFinder(active);
+            const auto plan = DirectConvolution::Session<P>::SelectHierarchicalFeatureFinder(active);
             if (plan.Blocks) {
                 s.Direct = std::make_unique<DirectConvolution::Session<P>>(
                     s.Launch, typename P::Float{}, *x, *y, plan);
@@ -574,18 +574,18 @@ FeatureFinderAdaptiveSession<P>::FeatureFinderAdaptiveSession(
     s.Transform = std::make_unique<NTT::GpuFeatureFinderSession<P>>(s.Launch, *x, *y, *s.Prepared);
 }
 
-template <class P> FeatureFinderAdaptiveSession<P>::~FeatureFinderAdaptiveSession() = default;
+template <class P> FeatureFinderHierarchicalSession<P>::~FeatureFinderHierarchicalSession() = default;
 
 template <class P>
 OrbitProduct
-FeatureFinderAdaptiveSession<P>::Product() const
+FeatureFinderHierarchicalSession<P>::Product() const
 {
     return m_Storage->Transform ? OrbitProduct::Transform : OrbitProduct::Complete;
 }
 
 template <class P>
 void
-FeatureFinderAdaptiveSession<P>::Restore(uint64_t index, FeatureFinderEndpoint point)
+FeatureFinderHierarchicalSession<P>::Restore(uint64_t index, FeatureFinderEndpoint point)
 {
     auto &state = m_Storage->State();
     // Session creation supplies the zero input. An explicit zero restore
@@ -608,18 +608,19 @@ FeatureFinderAdaptiveSession<P>::Restore(uint64_t index, FeatureFinderEndpoint p
         reinterpret_cast<uintptr_t>(&state.Workspace) - reinterpret_cast<uintptr_t>(&state.ZReal);
     RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(&state.DeviceResults->ZReal, &state.ZReal, bytes, cudaMemcpyHostToDevice),
-        "cudaMemcpy(Adaptive Newton restore)");
+        "cudaMemcpy(Hierarchical Newton restore)");
 }
 
 template <class P>
 uint32_t
-FeatureFinderAdaptiveSession<P>::Advance(uint32_t count,
-                                         uint32_t first,
-                                         int32_t returnExponent,
-                                         FeatureFinderObservation *host)
+FeatureFinderHierarchicalSession<P>::Advance(uint32_t count,
+                                             uint32_t first,
+                                             int32_t returnExponent,
+                                             FeatureFinderObservation *host)
 {
     if (!count || count > HpSharkFeatureFinderResults<P>::ChunkIterations || !host)
-        throw FractalShark::FractalSharkSeriousException("Invalid Adaptive Newton observation batch");
+        throw FractalShark::FractalSharkSeriousException(
+            "Invalid Hierarchical Newton observation batch");
     auto &s = *m_Storage;
     s.Advance(count, {s.Rows.get(), first, returnExponent});
     auto &state = s.State();
@@ -629,21 +630,21 @@ FeatureFinderAdaptiveSession<P>::Advance(uint32_t count,
         reinterpret_cast<uintptr_t>(&state.MaxRuntimeIters) - reinterpret_cast<uintptr_t>(&state.Status);
     RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(&state.Status, &state.DeviceResults->Status, bytes, cudaMemcpyDeviceToHost),
-        "cudaMemcpy(Adaptive Newton progress)");
+        "cudaMemcpy(Hierarchical Newton progress)");
     if (state.Status != FeatureFinderPlanStatus::Ready || !state.OutputIterCount ||
         state.OutputIterCount > count)
         throw FractalShark::FractalSharkSeriousException(
-            "Adaptive Newton GPU plan failed or made invalid progress");
+            "Hierarchical Newton GPU plan failed or made invalid progress");
     const auto written = uint32_t(state.OutputIterCount);
     RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(
             host, s.Rows.get(), written * sizeof(FeatureFinderObservation), cudaMemcpyDeviceToHost),
-        "cudaMemcpy(Adaptive Newton rows)");
+        "cudaMemcpy(Hierarchical Newton rows)");
     if (written < count) {
         const auto &last = host[written - 1];
         if (written < first || (last.X.Leading && last.X.Exponent > returnExponent) ||
             (last.Y.Leading && last.Y.Exponent > returnExponent))
-            throw FractalShark::FractalSharkSeriousException("Incomplete Adaptive Newton GPU batch");
+            throw FractalShark::FractalSharkSeriousException("Incomplete Hierarchical Newton GPU batch");
     }
     FractalShark::Log::GpuProgress();
     return written;
@@ -651,14 +652,14 @@ FeatureFinderAdaptiveSession<P>::Advance(uint32_t count,
 
 template <class P>
 void
-FeatureFinderAdaptiveSession<P>::Download(FeatureFinderEndpoint point)
+FeatureFinderHierarchicalSession<P>::Download(FeatureFinderEndpoint point)
 {
     auto &state = m_Storage->State();
     const auto bytes =
         reinterpret_cast<uintptr_t>(&state.Workspace) - reinterpret_cast<uintptr_t>(&state.ZReal);
     RefOrbitArithmetic::CheckCuda(
         cudaMemcpy(&state.ZReal, &state.DeviceResults->ZReal, bytes, cudaMemcpyDeviceToHost),
-        "cudaMemcpy(Adaptive Newton endpoint)");
+        "cudaMemcpy(Hierarchical Newton endpoint)");
     state.ZReal.HpGpuToMpf(point.X);
     state.ZImag.HpGpuToMpf(point.Y);
     state.DzdcReal.HpGpuToMpf(point.Dx);

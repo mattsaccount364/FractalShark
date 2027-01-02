@@ -70,11 +70,11 @@ RunEndpoint(Platform::TaskWorkers &workers,
 
     switch (backend) {
         case FeatureFinderBackend::Auto:
-        case FeatureFinderBackend::AdaptiveReturnMap:
-        case FeatureFinderBackend::AdaptiveCpuST:
-        case FeatureFinderBackend::AdaptiveCpuMT:
-        case FeatureFinderBackend::AdaptiveGpuDirect:
-        case FeatureFinderBackend::AdaptiveGpuNtt:
+        case FeatureFinderBackend::HierarchicalReturnMap:
+        case FeatureFinderBackend::HierarchicalCpuST:
+        case FeatureFinderBackend::HierarchicalCpuMT:
+        case FeatureFinderBackend::HierarchicalGpuDirect:
+        case FeatureFinderBackend::HierarchicalGpuNtt:
             // Candidate selection must precede checkpoint loading. Changing
             // CPU/GPU mid-orbit would invalidate the saved arithmetic state.
             throw FractalSharkSeriousException("Unresolved Newton backend");

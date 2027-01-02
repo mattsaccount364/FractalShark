@@ -225,7 +225,7 @@ struct CaptureWindow {
     static constexpr int MaximumExponent = 12;
     uint32_t *Data{};
     uint32_t Words{};
-    // Adaptive can request a single wide sample per batch. The prefix
+    // Hierarchical can request a single wide sample per batch. The prefix
     // holds its zero-based row, maximum component exponent, and the same
     // two-tag layout as a normal row. A zero width leaves the layout of
     // all other captures unchanged. Prefetch owns a separate host copy.

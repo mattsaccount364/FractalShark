@@ -6,8 +6,8 @@
 #include "ConsoleLog.h"
 #include "Fractal.h"
 #include "PerturbationResults.h"
-#include "RefOrbit/RefOrbitAdaptiveGenerator.h"
 #include "RefOrbit/RefOrbitCalc.h"
+#include "RefOrbit/RefOrbitHierarchicalGenerator.h"
 #include "RefOrbit/RefOrbitKaratsuba.h"
 #include "RefOrbit/RefOrbitMT2.h"
 #include "RefOrbit/RefOrbitPrecision.h"
@@ -252,12 +252,12 @@ ReportReturnMap(const RefOrbitReturnMapStats &stats)
                              : stats.Mt2Steps ? "CPU MT2"
                                               : "CPU ST";
         Log::LogLine(__FILE__, __LINE__)
-            << "Adaptive completed with ordinary " << engine << " at full width (" << stats.Reason
+            << "Hierarchical completed with ordinary " << engine << " at full width (" << stats.Reason
             << "), retained=" << stats.Direct << " replayed=" << stats.Replayed;
         return;
     }
     Log::LogLine(__FILE__, __LINE__)
-        << "Adaptive return map ordinary=" << stats.Direct << " mapped=" << mapped
+        << "Hierarchical return map ordinary=" << stats.Direct << " mapped=" << mapped
         << " replayed=" << stats.Replayed << " exact_returns=" << stats.ExactReturns
         << " gpu_samples=" << stats.GpuSamples;
 }
@@ -280,9 +280,9 @@ public:
     }
 
     void
-    TrackAdaptive(const RefOrbitAdaptiveGenerator &engine)
+    TrackHierarchical(const RefOrbitHierarchicalGenerator &engine)
     {
-        m_Adaptive = &engine;
+        m_Hierarchical = &engine;
     }
 
     template <class Results>
@@ -297,14 +297,14 @@ public:
         m_LastTime = now;
         // A whole mapped block can publish in a few milliseconds. Do not
         // extrapolate that rate into the next wide GPU or MPIR recurrence.
-        constexpr uint64_t adaptiveProbeLimit = 1024;
-        m_Next = steps + (m_Adaptive ? std::min(stride, adaptiveProbeLimit) : stride);
+        constexpr uint64_t hierarchicalProbeLimit = 1024;
+        m_Next = steps + (m_Hierarchical ? std::min(stride, hierarchicalProbeLimit) : stride);
         // The logical count includes z0. The physical vector can contain
         // just the absolute waypoints for a simple-compression reference.
         const auto completed = static_cast<uint64_t>(results.GetCountOrbitEntries()) - 1;
         auto limbs = static_cast<uint32_t>((static_cast<uint64_t>(mpf_get_prec(working)) + 31) / 32);
-        if (m_Adaptive) {
-            const auto [engine, bits] = m_Adaptive->CurrentProgress();
+        if (m_Hierarchical) {
+            const auto [engine, bits] = m_Hierarchical->CurrentProgress();
             if (bits) {
                 limbs = (bits + 31) / 32;
                 m_Backend = RefOrbitBackendPolicy::ProgressBackend(engine);
@@ -320,7 +320,7 @@ private:
     uint64_t m_Limit;
     uint64_t m_Last{}, m_Next{};
     std::chrono::steady_clock::time_point m_LastTime{};
-    const RefOrbitAdaptiveGenerator *m_Adaptive{};
+    const RefOrbitHierarchicalGenerator *m_Hierarchical{};
     std::optional<FractalShark::RefOrbitProgress> m_Progress;
 };
 
@@ -465,7 +465,7 @@ FindCachedReference(Calculator &cache,
     return selected;
 }
 
-// Adaptive uses the same checked, rounded pair for stopping and publication.
+// Hierarchical uses the same checked, rounded pair for stopping and publication.
 // Repeat offsets start at Z1. The ordinary vector already contains every
 // rounded pair, but a packed or lossy builder needs a separate exact tape.
 template <class T> struct RefOrbitProjectedPoint {
@@ -474,7 +474,7 @@ template <class T> struct RefOrbitProjectedPoint {
 };
 
 template <class T>
-constexpr RefOrbitSampleFormat AdaptiveRefOrbitFormat =
+constexpr RefOrbitSampleFormat HierarchicalRefOrbitFormat =
     std::is_same_v<T, double>             ? RefOrbitSampleFormat::Native64
     : std::is_same_v<T, float>            ? RefOrbitSampleFormat::Native32
     : std::is_same_v<T, HDRFloat<double>> ? RefOrbitSampleFormat::Hdr64
@@ -571,13 +571,13 @@ private:
 // partially filled orbit into the cache.
 template <bool Benchmark, class Results, class StorageBuilder, class Observer>
 std::optional<RefOrbitReturnMapStats>
-GenerateAdaptiveRefOrbit(RefOrbitAdaptiveGenerator &engine,
-                         Results &results,
-                         StorageBuilder &builder,
-                         const typename Results::Type &cx,
-                         const typename Results::Type &cy,
-                         uint64_t limit,
-                         Observer &&observe)
+GenerateHierarchicalRefOrbit(RefOrbitHierarchicalGenerator &engine,
+                             Results &results,
+                             StorageBuilder &builder,
+                             const typename Results::Type &cx,
+                             const typename Results::Type &cy,
+                             uint64_t limit,
+                             Observer &&observe)
 {
     using T = typename Results::Type;
     RefOrbitPrefixResponse response;
@@ -631,15 +631,16 @@ GenerateAdaptiveRefOrbit(RefOrbitAdaptiveGenerator &engine,
         if (cancelled())
             return std::nullopt;
         const auto sample = engine.NextRefOrbitSample(delivered + 1);
-        if (sample.From == RefOrbitAdaptiveSource::Cancelled)
+        if (sample.From == RefOrbitHierarchicalSource::Cancelled)
             return std::nullopt;
-        if (sample.From == RefOrbitAdaptiveSource::Restart)
+        if (sample.From == RefOrbitHierarchicalSource::Restart)
             return engine.FinishRefOrbit();
-        if (sample.From != RefOrbitAdaptiveSource::Repeat) {
+        if (sample.From != RefOrbitHierarchicalSource::Repeat) {
             if (publish({ProjectRefOrbitSample<T>(sample.X).Published,
                          ProjectRefOrbitSample<T>(sample.Y).Published}))
                 break;
-            if (sample.Next == RefOrbitAdaptiveSample::CpuAction::PreviewReturn && delivered < limit) {
+            if (sample.Next == RefOrbitHierarchicalSample::CpuAction::PreviewReturn &&
+                delivered < limit) {
                 while (response.Size() + 1 < delivered) {
                     const auto offset = response.Size();
                     if ((offset & (AbortMonitor::AbortCheckInterval - 1)) == 0 &&
@@ -656,7 +657,7 @@ GenerateAdaptiveRefOrbit(RefOrbitAdaptiveGenerator &engine,
                 if (!response.MayRepeat(sample.X, sample.Y))
                     engine.DeferCpuFit();
             }
-            if (sample.Next == RefOrbitAdaptiveSample::CpuAction::Stream && delivered < limit) {
+            if (sample.Next == RefOrbitHierarchicalSample::CpuAction::Stream && delivered < limit) {
                 auto output = [&](mpf_srcptr x, mpf_srcptr y) {
                     return cancelled() || publish({ProjectRefOrbitSample<T>(x).Published,
                                                    ProjectRefOrbitSample<T>(y).Published});
@@ -675,7 +676,7 @@ GenerateAdaptiveRefOrbit(RefOrbitAdaptiveGenerator &engine,
         // Never retain an orbit reference across a potentially growing append.
         if (sample.Offset >= delivered || sample.FollowingRepeats >= delivered - sample.Offset ||
             sample.FollowingRepeats >= limit - delivered)
-            throw FractalSharkSeriousException("Invalid adaptive reference repeat range");
+            throw FractalSharkSeriousException("Invalid hierarchical reference repeat range");
         size_t extra = 0;
         bool stopped;
         for (;;) {
@@ -784,7 +785,7 @@ PrefetchHighPrec(const mpf_t &target)
 }
 
 RefOrbitCalc::RefOrbitCalc(const Fractal &fractal, uint64_t commitLimitInBytes)
-    : m_PerturbationAlg{PerturbationAlg::AdaptiveReturnMap}, m_Fractal(fractal),
+    : m_PerturbationAlg{PerturbationAlg::HierarchicalReturnMap}, m_Fractal(fractal),
       m_PerturbationGuessCalcX(0), m_PerturbationGuessCalcY(0), m_HasPerturbationGuess(false),
       m_RefOrbitOptions{AddPointOptions::DontSave}, m_GuessReserveSize(), m_GenerationNumber(),
       m_CommitLimitInBytes{commitLimitInBytes}
@@ -953,11 +954,11 @@ RefOrbitCalc::AddPerturbationReferencePoint(const FractalShark::RefOrbitDecision
     const auto &y = m_PerturbationGuessCalcY;
     // Select a concrete producer before entering any generation loop. Neither
     // ordinary ST nor ordinary GPU rendering owns experimental engine state.
-    if (RefOrbitBackendPolicy::IsAdaptive(decision.Backend)) {
+    if (RefOrbitBackendPolicy::IsHierarchical(decision.Backend)) {
         if (decision.Precision.Error)
             throw RefOrbitRenderError(decision.Precision.Error);
         if (RefOrbitBackendPolicy::IsGpu(decision.Backend) && m_Fractal.GpuBypassed())
-            throw FractalSharkSeriousException("Forced adaptive GPU generation requires CUDA");
+            throw FractalSharkSeriousException("Forced hierarchical GPU generation requires CUDA");
         if (decision.Gpu)
             decision.Gpu->CheckWidth();
         if constexpr (PExtras != PerturbExtras::Bad &&
@@ -966,11 +967,11 @@ RefOrbitCalc::AddPerturbationReferencePoint(const FractalShark::RefOrbitDecision
             return AddPerturbationReferencePointReturnMap<IterType, T, SubType, PExtras, BenchmarkState>(
                 decision, ptz, x, y);
         } else {
-            if (decision.Requested != PerturbationAlg::AdaptiveReturnMap)
+            if (decision.Requested != PerturbationAlg::HierarchicalReturnMap)
                 throw FractalSharkSeriousException(
-                    "This renderer cannot use a forced Adaptive reference");
+                    "This renderer cannot use a forced Hierarchical reference");
             // Scaled renderers require the original per-sample glitch flags.
-            Log::LogLine(__FILE__, __LINE__) << "Adaptive unavailable for this sample layout. "
+            Log::LogLine(__FILE__, __LINE__) << "Hierarchical unavailable for this sample layout. "
                                              << "Using ordinary ST from Z0, no work discarded.";
             const RefOrbitDecision direct{decision.Requested,
                                           decision.RequestedBits,
@@ -1351,7 +1352,7 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
 {
     constexpr auto reuse = ReuseMode::DontSaveForReuse;
     constexpr bool benchmark = BenchmarkState == BenchmarkMode::Enable;
-    constexpr auto format = AdaptiveRefOrbitFormat<T>;
+    constexpr auto format = HierarchicalRefOrbitFormat<T>;
     const uint64_t limit = m_Fractal.GetNumIterations<IterType>();
     const auto start = std::chrono::steady_clock::now();
     uint64_t workingBits{};
@@ -1381,7 +1382,7 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
             mpf_set(frozen, cy.backend());
             mpf_set(imag, frozen);
             Log::LogLine(__FILE__, __LINE__)
-                << "Adaptive reference uses " << decision.Precision.ExtraBits
+                << "Hierarchical reference uses " << decision.Precision.ExtraBits
                 << " arithmetic guard bits, fixed parameter at " << mpf_get_prec(frozen) << " bits.";
         } else {
             mpf_set(real, cx.backend());
@@ -1394,10 +1395,10 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
                                      limit};
         RefOrbitStorageBuilder builder{*results,
                                        m_Fractal.GetCompressionErrorExp(Fractal::CompressionError::Low)};
-        RefOrbitAdaptiveGenerator engine(
+        RefOrbitHierarchicalGenerator engine(
             real, imag, limit, format, decision, &m_Mt3Workers, benchmark ? nullptr : m_ProgressSink);
-        progress.TrackAdaptive(engine);
-        const auto stats = GenerateAdaptiveRefOrbit<benchmark>(
+        progress.TrackHierarchical(engine);
+        const auto stats = GenerateHierarchicalRefOrbit<benchmark>(
             engine,
             *results,
             builder,
@@ -1415,7 +1416,7 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
         origin.Generator = decision.Backend;
         origin.ReturnMap = stats;
         if (decision.Gpu) {
-            // A low-width adaptive run may never create a device session.
+            // A low-width hierarchical run may never create a device session.
             // Report a GPU bucket only when the attempt actually used it.
             origin.ActiveLimbs = stats->GpuTarget ? decision.Gpu->ActiveLimbs : 0;
             origin.StorageLimbs = stats->GpuTarget ? decision.Gpu->StorageLimbs : 0;
@@ -1440,47 +1441,47 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
             .count();
     if (stats->FailureBoundary != std::string_view{"none"})
         Log::LogLine(__FILE__, __LINE__)
-            << "Adaptive " << stats->FailureComponent << " boundary=" << stats->FailureBoundary
+            << "Hierarchical " << stats->FailureComponent << " boundary=" << stats->FailureBoundary
             << " log2_gap=" << stats->FailureGapLog2 << " log2_error_bound=" << stats->FailureErrorLog2;
     if (stats->SeedProjectionMatches)
         Log::LogLine(__FILE__, __LINE__)
-            << "Adaptive captured Z1 publication words "
+            << "Hierarchical captured Z1 publication words "
             << (*stats->SeedProjectionMatches ? "match" : "differ from") << " the ST seed";
     // Only an actual rebuild from Z0 reaches this point. A rejected
     // proposal, local retry or cancellation never triggers this policy.
     std::ostringstream message;
-    message << "Adaptive reference rejected at Z" << stats->FailureIndex << " ("
+    message << "Hierarchical reference rejected at Z" << stats->FailureIndex << " ("
             << stats->FailureComponent << ", " << stats->Reason << ") using " << decision.PlannedName()
             << " at " << workingBits << " bits.";
     Log::LogLine(__FILE__, __LINE__)
         << message.str() << " capture_bits=" << stats->FractionBits
         << " gpu_samples=" << stats->GpuSamples << " discarded=" << stats->FailureIndex - 1
         << " replayed=" << stats->Replayed << " discarded_ms=" << stats->DiscardedMilliseconds;
-    if (FailOnAdaptiveRestart()) {
-        message
-            << " Restart blocked. Select ordinary Auto in Reference Orbit or allow Adaptive restarts.";
-        throw AdaptiveRestartRequired(message.str());
+    if (FailOnHierarchicalRestart()) {
+        message << " Restart blocked. Select ordinary Auto in Reference Orbit or allow Hierarchical "
+                   "restarts.";
+        throw HierarchicalRestartRequired(message.str());
     }
     constexpr bool gpuOutput = std::is_same_v<T, HDRFloat<double>> || std::is_same_v<T, HDRFloat<float>>;
     auto replacement = decision;
     if (RefOrbitBackendPolicy::IsGpu(decision.Backend)) {
         if constexpr (gpuOutput) {
-            replacement.Backend = decision.Backend == PerturbationAlg::AdaptiveGpuDirect
+            replacement.Backend = decision.Backend == PerturbationAlg::HierarchicalGpuDirect
                                       ? PerturbationAlg::GpuDirect
                                       : PerturbationAlg::GPU;
         } else {
             throw FractalSharkSeriousException(
-                "Adaptive GPU check failed and the pinned ordinary GPU engine requires HDR output");
+                "Hierarchical GPU check failed and the pinned ordinary GPU engine requires HDR output");
         }
     } else if (stats->GpuTarget && decision.Gpu && gpuOutput) {
         replacement =
             RefOrbitBackendPolicy::PlanGpu(PerturbationAlg::Auto, workingBits, workingBits, limit);
     } else {
-        replacement.Backend = decision.Backend == PerturbationAlg::AdaptiveCpuMT3
-                                  ? PerturbationAlg::MTPeriodicity3
-                              : (decision.Backend == PerturbationAlg::AdaptiveCpuMT2 || stats->Mt2Steps)
-                                  ? PerturbationAlg::MTPeriodicity2
-                                  : PerturbationAlg::STPeriodicity;
+        replacement.Backend =
+            decision.Backend == PerturbationAlg::HierarchicalCpuMT3 ? PerturbationAlg::MTPeriodicity3
+            : (decision.Backend == PerturbationAlg::HierarchicalCpuMT2 || stats->Mt2Steps)
+                ? PerturbationAlg::MTPeriodicity2
+                : PerturbationAlg::STPeriodicity;
         replacement.Gpu.reset();
     }
     // Explicitly permitted restarts use the same frozen parameter and
@@ -1494,8 +1495,8 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
         replacement.RequestedBits = workingBits;
     const auto &restartX = guarded ? frozenX : cx;
     const auto &restartY = guarded ? frozenY : cy;
-    Log::LogLine(__FILE__, __LINE__)
-        << "Adaptive restarting from Z0 with " << replacement.PlannedName() << " (ordinary arithmetic).";
+    Log::LogLine(__FILE__, __LINE__) << "Hierarchical restarting from Z0 with "
+                                     << replacement.PlannedName() << " (ordinary arithmetic).";
     if (replacement.Gpu) {
         if constexpr (gpuOutput) {
             if (!AddPerturbationReferencePointGPU<IterType, T, true, BenchmarkState, PExtras, reuse>(
@@ -1533,7 +1534,7 @@ RefOrbitCalc::AddPerturbationReferencePointReturnMap(const RefOrbitDecision &dec
     origin.Backend = decision.Backend;
     origin.ReturnMap = stats;
     completed->SetReferencePrecisionKey(origin);
-    Log::LogLine(__FILE__, __LINE__) << "Adaptive replacement generated by "
+    Log::LogLine(__FILE__, __LINE__) << "Hierarchical replacement generated by "
                                      << RefOrbitBackendPolicy::GeneratorName(origin.Generator);
 }
 
@@ -3338,7 +3339,7 @@ RefOrbitCalc::IsPerturbationResultUsefulHere(size_t i,
     const auto &key = results->GetReferencePrecisionKey();
     // An opt-in restart may have cached an ordinary replacement under
     // this request. Strict mode must surface a new failure on the same view.
-    if (FailOnAdaptiveRestart() && key.ReturnMap && key.ReturnMap->FailureIndex)
+    if (FailOnHierarchicalRestart() && key.ReturnMap && key.ReturnMap->FailureIndex)
         return false;
     // Compare the effective grid as well as the selection. The iteration
     // limit or viewport can change Auto's guard with no settings mutation.
@@ -3352,10 +3353,11 @@ RefOrbitCalc::IsPerturbationResultUsefulHere(size_t i,
     // A manual comparison must run the experimental producer even at the
     // default precision. A deliberately imported orbit has no producer.
     if (decision.RequestedBits != 0 || (key.Generator != PerturbationAlg::Auto &&
-                                        (RefOrbitBackendPolicy::IsAdaptive(decision.Backend) ||
-                                         RefOrbitBackendPolicy::IsAdaptive(key.Backend)))) {
-        const bool automaticPin = pinned && decision.Requested == PerturbationAlg::AdaptiveReturnMap &&
-                                  RefOrbitBackendPolicy::IsAdaptive(key.Backend);
+                                        (RefOrbitBackendPolicy::IsHierarchical(decision.Backend) ||
+                                         RefOrbitBackendPolicy::IsHierarchical(key.Backend)))) {
+        const bool automaticPin = pinned &&
+                                  decision.Requested == PerturbationAlg::HierarchicalReturnMap &&
+                                  RefOrbitBackendPolicy::IsHierarchical(key.Backend);
         if (key.RequestedBits != decision.RequestedBits ||
             (!automaticPin && key.Backend != decision.Backend))
             return false;
@@ -3872,14 +3874,14 @@ RefOrbitCalc::PinReferenceOrbit(size_t generation)
 }
 
 void
-RefOrbitCalc::SetAdaptiveGuard(RefOrbitGuard guard)
+RefOrbitCalc::SetHierarchicalGuard(RefOrbitGuard guard)
 {
     if (guard.Mode == RefOrbitGuardMode::Custom &&
         (!guard.Bits || guard.Bits > FractalLimits::MaxPrecisionBits))
-        throw FractalSharkSeriousException("Invalid Adaptive guard bits.");
+        throw FractalSharkSeriousException("Invalid Hierarchical guard bits.");
     // The precision key rejects incompatible generated entries. Retain
     // imported orbits and ordinary references when editing a dormant option.
-    m_AdaptiveGuard.store(guard);
+    m_HierarchicalGuard.store(guard);
 }
 
 void
@@ -3927,7 +3929,7 @@ RefOrbitCalc::GetBackendDecision() const
 {
     return FractalShark::RefOrbitBackendPolicy::Resolve(GetRequestedPerturbationAlg(),
                                                         GetReferencePrecisionOverride(),
-                                                        GetAdaptiveGuard(),
+                                                        GetHierarchicalGuard(),
                                                         m_Fractal,
                                                         m_NumCpuCores);
 }
@@ -3982,7 +3984,7 @@ RefOrbitCalc::GetSomeDetails(RefOrbitDetails &details) const
         const bool imported = origin.Generator == PerturbationAlg::Auto;
         std::string algStr = FractalShark::RefOrbitBackendPolicy::GeneratorName(origin.Generator);
         if (origin.ActiveLimbs && (RefOrbitBackendPolicy::IsGpu(origin.Generator) ||
-                                   RefOrbitBackendPolicy::IsAdaptive(origin.Generator))) {
+                                   RefOrbitBackendPolicy::IsHierarchical(origin.Generator))) {
             using ResultT = std::remove_pointer_t<std::decay_t<decltype(arg)>>;
             using OrbitT = typename ResultT::Type;
             if constexpr (std::is_same_v<OrbitT, HDRFloat<float>>) {

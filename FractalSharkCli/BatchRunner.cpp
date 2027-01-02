@@ -23,8 +23,8 @@ ResetBatchRenderSettings(Fractal &fractal)
     fractal.DefaultCompressionErrorExp(Fractal::CompressionError::Intermediate);
     fractal.GetLAParameters() = LAParameters{};
     fractal.SetOrbitStorage({});
-    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::AdaptiveReturnMap);
-    fractal.SetFailOnAdaptiveRestart(true);
+    fractal.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::HierarchicalReturnMap);
+    fractal.SetFailOnHierarchicalRestart(true);
     if (fractal.GetPaletteType() != FractalPaletteType::Default) {
         fractal.UsePaletteType(FractalPaletteType::Default);
     }
@@ -150,7 +150,7 @@ RunBatch(const CliArgs &args)
     size_t failedCount = 0;
     for (size_t index = 0; index < batch.Images.size(); ++index) {
         auto &image = batch.Images[index];
-        if (args.AllowAdaptiveRestart)
+        if (args.AllowHierarchicalRestart)
             image.Arguments.emplace_back("--allow-adaptive-restart");
         if (args.ClearReferenceOrbits) {
             // A batch-level reset applies to every image, even when its inherited

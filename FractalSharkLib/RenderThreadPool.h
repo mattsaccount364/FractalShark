@@ -130,7 +130,7 @@ struct RenderFacts {
     uint64_t CoordinateBits{}, PolicyBits{};
     uint64_t OverallMs{}, PixelMs{}, SaveMs{}, LoadMs{}, FeatureMs{}, RefinementMs{};
     FeatureFinderExecution LastRefinement{};
-    std::optional<FeatureFinderAdaptiveStats> LastAdaptiveFeatureFinder;
+    std::optional<FeatureFinderHierarchicalStats> LastHierarchicalFeatureFinder;
     bool Recolored{};
     bool Progressive{};
 };

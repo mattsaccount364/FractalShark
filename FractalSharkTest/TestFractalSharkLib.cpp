@@ -5,7 +5,7 @@
 #include "Exceptions.h"
 #include "FeatureAutoZoomPlayback.h"
 #include "FeatureFinder/FeatureFinder.h"
-#include "FeatureFinder/FeatureFinderAdaptive.h"
+#include "FeatureFinder/FeatureFinderHierarchical.h"
 #include "FeatureFinder/FeatureFinderOrchestrator.h"
 #include "FeatureFinder/FeatureSummary.h"
 #include "FeatureFinder/RefOrbitEndpointEvaluator.h"
@@ -1808,7 +1808,7 @@ TEST(NewtonRefinement_CpuGuardedResume)
         ASSERT_TRUE(ReadFullFeatureFinderCheckpoint(state));
         ASSERT_TRUE(state.phase == FeatureFinderCheckpointPhase::Main && state.innerIteration == 1);
         ASSERT_TRUE(run() && feature.IsRefined());
-        ASSERT_FALSE(feature.IsAdaptive());
+        ASSERT_FALSE(feature.IsHierarchical());
         ASSERT_TRUE(ReadFullFeatureFinderCheckpoint(state));
         ASSERT_TRUE(state.phase == FeatureFinderCheckpointPhase::Complete && !state.innerIteration);
         ASSERT_TRUE(state.diag.valid && !state.diag.activePrecisionBits);
@@ -2598,9 +2598,9 @@ CheckView31Refinement(FeatureFinderBackend backend)
     ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
         feature, backend, false, FeatureFinderCheckpointSavePolicy::Save));
     ASSERT_TRUE(feature.IsRefined());
-    ASSERT_EQ(feature.IsAdaptive(), backend == FeatureFinderBackend::AdaptiveReturnMap);
-    if (feature.IsAdaptive()) {
-        const auto &stats = *feature.GetAdaptiveStats();
+    ASSERT_EQ(feature.IsHierarchical(), backend == FeatureFinderBackend::HierarchicalReturnMap);
+    if (feature.IsHierarchical()) {
+        const auto &stats = *feature.GetHierarchicalStats();
         ASSERT_TRUE(stats.Skipped > period && stats.ShiftedJumps);
         ASSERT_EQ(stats.ReplayedSteps, 0u);
         ASSERT_EQ(stats.Updates() + stats.Skipped, period * stats.MainPasses + stats.ValidationSteps);
@@ -2611,8 +2611,9 @@ CheckView31Refinement(FeatureFinderBackend backend)
     }
     ASSERT_EQ(feature.GetPeriod(), period);
     FeatureFinderCheckpointData complete{};
-    ASSERT_TRUE(feature.IsAdaptive() ? FeatureFinderAdaptive::ReadAdaptiveCheckpoint(complete, backend)
-                                     : ReadFullFeatureFinderCheckpoint(complete));
+    ASSERT_TRUE(feature.IsHierarchical()
+                    ? FeatureFinderHierarchical::ReadHierarchicalCheckpoint(complete, backend)
+                    : ReadFullFeatureFinderCheckpoint(complete));
     ASSERT_TRUE(complete.phase == FeatureFinderCheckpointPhase::Complete);
     ASSERT_FALSE(complete.diag.fullPrecisionRecovery);
     ASSERT_EQ(complete.coordBits, bits);
@@ -3758,12 +3759,12 @@ TEST(NewtonCertificate_AutoWithoutCuda)
 TEST(NewtonCertificate_MpirCenters) { CheckFeatureFinderRefinementStudy(FeatureFinderBackend::CpuST); }
 
 // Opt in to the actual PT scan without also running the timing sweeps.
-TEST(AdaptiveNewton_View31)
+TEST(HierarchicalNewton_View31)
 {
     if (Platform::EnvironmentVariable("FS_NEWTON_STUDY")) {
-        RenderTests::ScopedDirectory scratch{"AdaptiveNewton_View31"};
-        std::filesystem::remove(FeatureFinderAdaptiveCheckpointName);
-        CheckView31Refinement(FeatureFinderBackend::AdaptiveReturnMap);
+        RenderTests::ScopedDirectory scratch{"HierarchicalNewton_View31"};
+        std::filesystem::remove(FeatureFinderHierarchicalCheckpointName);
+        CheckView31Refinement(FeatureFinderBackend::HierarchicalReturnMap);
     }
 }
 
@@ -5264,7 +5265,7 @@ TEST(ReferenceOrbitView_CpuPreviewInvalidation)
     ASSERT_FALSE(fractal.OrbitViewRequested());
 }
 
-TEST(RenderDetails_AdaptiveBreakdown)
+TEST(RenderDetails_HierarchicalBreakdown)
 {
     Fractal fractal(32, 32, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     auto &pool = *fractal.GetRenderPool();
@@ -5285,7 +5286,7 @@ TEST(RenderDetails_AdaptiveBreakdown)
     stats.Replayed = 81;
     stats.CpuUpdates = stats.Direct - 1 + stats.HistoryCpuUpdates + stats.Replayed;
     stats.GpuSamples = 4'000'000; // Physical lookahead must not enter the denominator.
-    stats.StartingEngine = RefOrbitBackend::AdaptiveGpuNtt;
+    stats.StartingEngine = RefOrbitBackend::HierarchicalGpuNtt;
     stats.Precision.BaseBits = 86'848;
     stats.Precision.ExtraBits = 384;
     stats.Precision.InterpolationBits = 128;
@@ -5316,7 +5317,7 @@ TEST(RenderDetails_AdaptiveBreakdown)
     first.Training = {52858, 0, 52858, 182, 0};
     const auto summary = Fractal::FormatRenderDetails(*view, false, false);
     ASSERT_TRUE(summary.Reference.contains("Reference source = Cached"));
-    ASSERT_TRUE(summary.Reference.contains("Starting engine = GPU NTT - Adaptive"));
+    ASSERT_TRUE(summary.Reference.contains("Starting engine = GPU NTT - Hierarchical"));
     ASSERT_TRUE(summary.Reference.contains("Guard bits = Auto (384 extra bits at fixed coordinates)"));
     ASSERT_TRUE(summary.Reference.contains("Full arithmetic width = 87232 bits"));
     ASSERT_TRUE(summary.Reference.contains("Projection error bound = 1 ULP per component"));
@@ -5696,7 +5697,7 @@ TEST(RenderDetails_RetainedBufferLifetime)
     ASSERT_TRUE(replacement->Facts.Algorithm.Algorithm == RenderAlgorithmEnum::Cpu64);
 }
 
-TEST(AdaptiveReturnMap_WorkerRecovery)
+TEST(HierarchicalReturnMap_WorkerRecovery)
 {
     Fractal fractal(32, 24, nullptr, false, UINT64_MAX, true, GpuMode::Disabled);
     auto &pool = *fractal.GetRenderPool();
@@ -5709,13 +5710,13 @@ TEST(AdaptiveReturnMap_WorkerRecovery)
     ASSERT_TRUE(image != nullptr);
     const auto first = image[0];
 
-    // A failed Adaptive job must report the exception to the headless
+    // A failed Hierarchical job must report the exception to the headless
     // submitter without publishing worker scratch or retiring the pool.
     auto failed = fractal.EnqueueCommand(
-        "reject adaptive reference",
-        [](Fractal &) { throw AdaptiveRestartRequired("expected restart in worker recovery test"); },
+        "reject hierarchical reference",
+        [](Fractal &) { throw HierarchicalRestartRequired("expected restart in worker recovery test"); },
         true);
-    ASSERT_THROWS(failed.Wait(), AdaptiveRestartRequired);
+    ASSERT_THROWS(failed.Wait(), HierarchicalRestartRequired);
     pool.Drain();
     ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() == image);
     ASSERT_EQ(image[0], first);
@@ -5734,7 +5735,7 @@ TEST(AdaptiveReturnMap_WorkerRecovery)
     pool.Drain();
     ASSERT_TRUE(selected);
     ASSERT_TRUE(fractal.GetRequestedPerturbationAlg() == RefOrbitBackend::Auto);
-    ASSERT_FALSE(RefOrbitBackendPolicy::IsAdaptive(fractal.GetPerturbationAlg()));
+    ASSERT_FALSE(RefOrbitBackendPolicy::IsHierarchical(fractal.GetPerturbationAlg()));
     ASSERT_TRUE(fractal.GetCurIters().GetIters<uint32_t>() != nullptr);
 }
 

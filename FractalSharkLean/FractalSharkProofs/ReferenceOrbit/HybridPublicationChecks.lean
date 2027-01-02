@@ -27,7 +27,7 @@ example (e : LoopExit) : e.entered ∈ Indices e ∧ e.entered+1 ∉ Indices e :
 #print axioms Strict.converted
 #print axioms issued
 #print axioms walked
-#print axioms adaptive_charge
+#print axioms hierarchical_charge
 #print axioms Accepted.cost
 #print axioms Accepted.origin
 #print axioms Accepted.exit

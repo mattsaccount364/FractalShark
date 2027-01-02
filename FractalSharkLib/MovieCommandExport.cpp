@@ -143,9 +143,9 @@ SerializeMovieConfiguration(Fractal &fractal)
                       RefOrbitBackendPolicy::Describe(fractal.GetRequestedPerturbationAlg()).Name);
     const auto base = fractal.GetReferencePrecisionOverride();
     WriteMovieSetting(output, "reference-precision", base ? std::to_string(base) : "auto");
-    WriteMovieSetting(output, "adaptive-guard-bits", fractal.GetAdaptiveGuard().Text());
+    WriteMovieSetting(output, "adaptive-guard-bits", fractal.GetHierarchicalGuard().Text());
     WriteMovieSetting(
-        output, "allow-adaptive-restart", fractal.FailOnAdaptiveRestart() ? "false" : "true");
+        output, "allow-adaptive-restart", fractal.FailOnHierarchicalRestart() ? "false" : "true");
     WriteMovieSetting(
         output, "orbit-storage", DescribeRefOrbitStorage(fractal.GetOrbitStorage().Method).Key);
     const auto &la = fractal.GetLAParameters();
@@ -268,11 +268,11 @@ MovieIniComments(std::string_view key)
     } else if (key == "reference-precision") {
         comments << "# Base precision in bits. Use auto to resolve independently for each frame.\n";
     } else if (key == "adaptive-guard-bits") {
-        comments
-            << "# Extra Adaptive arithmetic bits at fixed coordinates. Use auto, off or a bit count.\n";
+        comments << "# Extra Hierarchical arithmetic bits at fixed coordinates. Use auto, off or a bit "
+                    "count.\n";
     } else if (key == "allow-adaptive-restart") {
-        comments
-            << "# Set true to allow rebuilding from zero if Adaptive cannot validate an orbit point.\n";
+        comments << "# Set true to allow rebuilding from zero if Hierarchical cannot validate an orbit "
+                    "point.\n";
     } else if (key == "perturbation-alg") {
         comments << "# Algorithm for generating reference orbits when the renderer uses perturbation.\n"
                     "# Auto chooses based on required precision and available hardware.\n";

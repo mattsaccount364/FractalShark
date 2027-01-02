@@ -11,7 +11,7 @@ import Mathlib.Tactic.Ring
 
 /-! Feed an actual stopped hybrid stream into the common pixel proofs.
 Certified preserves the control and conversion keys of the serial MPIR
-prefix. Adaptive uses its own exit and its own delivered words.
+prefix. Hierarchical uses its own exit and its own delivered words.
 Neither argument borrows the period or the row count of a different run. -/
 
 @[expose] public section
@@ -20,7 +20,7 @@ namespace FractalSharkProofs.ReferenceOrbit.HybridPublication
 noncomputable section
 
 open HybridReturnMap (Gate WordPair keys)
-open AdaptiveReturnMap (spacing roundedPair)
+open HierarchicalReturnMap (spacing roundedPair)
 open InterpolatedReturnMap (Published)
 open scoped Classical
 
@@ -54,7 +54,7 @@ def Converts (f : SampleConversion.Format) (z w : ℂ) : Prop :=
 /-- Both the clipped captures and the mapped interiors supply independent
 real and imaginary enclosures. The gates protect the native encoder. -/
 def Strict (d : Driver) (z fast : ℕ → ℂ) (rx ry : ℕ → ℝ) : Prop :=
-  ∀ i ∈ Indices (d.strict fast), AdaptiveReturnMap.Evidence z i (fast i) (rx i) (ry i) ∧
+  ∀ i ∈ Indices (d.strict fast), HierarchicalReturnMap.Evidence z i (fast i) (rx i) (ry i) ∧
     Gate d.format (fast i).re (rx i) ∧ Gate d.format (fast i).im (ry i)
 
 variable {d : Driver} {z w fast : ℕ → ℂ} {rx ry : ℕ → ℝ} {e : LoopExit}
@@ -81,7 +81,7 @@ theorem Strict.converted (h : Strict d z fast rx ry) {i : ℕ}
     (congrArg (fun p => p.2.2.2.2) key).symm.trans store.2⟩
 
 inductive Method where
-  | certified | adaptive
+  | certified | hierarchical
   deriving DecidableEq
 
 /-- The stop, the emitted list, and every error charge below refer to
@@ -90,15 +90,15 @@ inductive Accepted (d : Driver) (z w : ℕ → ℂ) : Method → LoopExit → Pr
   | certified {fast : ℕ → ℂ} {rx ry : ℕ → ℝ} (h : Strict d z fast rx ry)
       (store : ∀ i ∈ Indices (d.strict fast), Converts d.format (fast i) (w i)) :
       Accepted d z w .certified (d.strict fast)
-  | adaptive (checked : ∀ i ∈ Indices (d.bounded w), Published d.format z i (w i)) :
-      Accepted d z w .adaptive (d.bounded w)
+  | hierarchical (checked : ∀ i ∈ Indices (d.bounded w), Published d.format z i (w i)) :
+      Accepted d z w .hierarchical (d.bounded w)
 
 variable {method : Method}
 
 /-- Fits, replayed tails and captured samples can be supplied directly. -/
 theorem issued {center : ℕ → ℂ} (h : ∀ i ∈ Indices (d.bounded w),
-    AdaptiveReturnMap.Issued d.format z i (center i) (w i) (rx i) (ry i)) :
-    Accepted d z w .adaptive (d.bounded w) := .adaptive fun i hi => .checked (h i hi)
+    HierarchicalReturnMap.Issued d.format z i (center i) (w i) (rx i) (ry i)) :
+    Accepted d z w .hierarchical (d.bounded w) := .hierarchical fun i hi => .checked (h i hi)
 
 /-- A stopped sparse walk can end inside the final certified jump. The
 generated suffix beyond that stop need never be supplied to a reader. -/
@@ -107,8 +107,8 @@ theorem walked {c : ℂ} {ν : ℝ} {batch ordinary skipped cuts n : ℕ}
     (walk : ReturnMapChain.Walk d.format c z w ν batch x ordinary skipped cuts)
     (source : ReturnMapChain.Source c z ν n) (last : x.index ≤ n)
     (initial : w 0 = 0) (endAt : (d.bounded w).entered ≤ x.index) :
-    Accepted d z w .adaptive (d.bounded w) := by
-  apply Accepted.adaptive
+    Accepted d z w .hierarchical (d.bounded w) := by
+  apply Accepted.hierarchical
   intro i hi
   rcases Nat.eq_zero_or_pos i with rfl | pos
   · rw [initial]
@@ -120,14 +120,14 @@ open scoped Classical in
 def allowance (f : SampleConversion.Format) (m : Method) (x : ℂ) : ℝ :=
   match m with
   | .certified => SampleConversion.complexAllowance f x
-  | .adaptive =>
+  | .hierarchical =>
     let absolute := spacing f x.re + spacing f x.im
     if ReturnMapAccuracy.Normal f x then min absolute (ReturnMapAccuracy.unit f * norm1 x)
     else absolute
 
-theorem adaptive_charge {f : SampleConversion.Format} {i : ℕ} {a : ℂ}
+theorem hierarchical_charge {f : SampleConversion.Format} {i : ℕ} {a : ℂ}
     (h : Published f z i a) :
-    norm1 (a-z i) ≤ allowance f .adaptive (z i) := by
+    norm1 (a-z i) ≤ allowance f .hierarchical (z i) := by
   have cost {v y : ℝ} (s : ReturnMapAccuracy.Component f 1 y v) :
       |v-y| ≤ ReturnMapAccuracy.unit f * |y| := by
     rcases s.relative (by norm_num) with ⟨rfl',rfl''⟩ | rel
@@ -147,27 +147,27 @@ theorem Accepted.cost (h : Accepted d z w method e) {i : ℕ} (hi : i ≤ e.ente
   | certified h store =>
     have ok := h.converted (member.mpr hi) (store _ (member.mpr hi))
     exact SampleConversion.pair_error ok.1 ok.2
-  | adaptive rows => exact adaptive_charge (rows _ (member.mpr hi))
+  | hierarchical rows => exact hierarchical_charge (rows _ (member.mpr hi))
 
 theorem Accepted.origin (h : Accepted d z w method e) (seed : z 0 = 0) : w 0 = 0 := by
   cases h with
   | certified h store =>
     have zero := h.converted (member.mpr (Nat.zero_le _)) (store _ (member.mpr (Nat.zero_le _)))
     simpa [Converts,seed,SampleConversion.convert_zero,Complex.ext_iff,eq_comm] using zero
-  | adaptive rows =>
+  | hierarchical rows =>
     have zero := ReturnMapAccuracy.published_relative (rows 0 (member.mpr (Nat.zero_le _)))
       (by rw [seed]; exact ReturnMapAccuracy.normal_zero _)
     simpa [seed,not_lt_of_ge (norm_nonneg (w 0))] using zero
 
 def Driver.terminal (d : Driver) (z w : ℕ → ℂ) : Method → LoopExit
   | .certified => d.strict z
-  | .adaptive => d.bounded w
+  | .hierarchical => d.bounded w
 
 theorem Accepted.exit (h : Accepted d z w method e) :
     e = d.terminal z w method := by
   cases h with
   | certified h _ => exact h.agree.1
-  | adaptive _ => rfl
+  | hierarchical _ => rfl
 
 /-- The ordinary comparison is the first engine at full precision.
 Keep its per-step residual against the original coordinate. The MPIR
@@ -204,7 +204,7 @@ theorem Publication.read (r : Publication) (i : Fin (r.stop.entered+1)) :
 
 /-- Source for either method from the input limbs, finite-precision
 parameter copy, first sample and ordinary serial recurrence. There is
-no equality assumption between an adaptive exit and the serial exit. -/
+no equality assumption between a hierarchical exit and the serial exit. -/
 def fromSteps {p : MPIR.Precision} (inputX inputY : MPIR.Limbs) (working : State p)
     (states : ℕ → State p) (copyX : MPIR.Set p inputX working.x.val)
     (copyY : MPIR.Set p inputY working.y.val) (zero : (states 0).value = 0)

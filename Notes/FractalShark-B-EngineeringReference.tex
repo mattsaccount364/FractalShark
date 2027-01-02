@@ -103,34 +103,34 @@ CPU, fixed and dynamic MT9 illustrate how a single product engine can
 support two precision policies.
 
 In the \code{RefOrbit} folder, \code{RefOrbitCalc.cpp} owns the
-provisional result and any restart. Its \code{GenerateAdaptiveRefOrbit}
+provisional result and any restart. Its \code{GenerateHierarchicalRefOrbit}
 function passes each checked pair to the CPU stopping tests and the
 storage builder (\cref{sec:ref-orbit-return-maps}).
-\Cref{tab:adaptive-source-files} identifies the code that
+\Cref{tab:hierarchical-source-files} identifies the code that
 produces the pairs. The render worker handles a blocked restart
 without losing the previous published frame
 (\cref{subsec:return-map-delivery}).
 
 \begin{table}[!htbp]
 \centering
-\caption[Adaptive reference source files]{Host code in the
+\caption[Hierarchical reference source files]{Host code in the
 \code{RefOrbit} directory of \code{FractalSharkLib}. The device
 fit and ordinary GPU kernels reside in \code{HpSharkFloatLib}.}
-\label{tab:adaptive-source-files}
+\label{tab:hierarchical-source-files}
 \smallskip
 \small
 \begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X@{}}
 \hline
 Source & Responsibility\\
 \hline
-\code{RefOrbitAdaptiveGenerator.cpp} & Coordinates candidate pieces, workers and recovery.\\
-\code{RefOrbitAdaptiveTrajectory.h} & Fixes the target, selects engines and restores checkpoints.\\
+\code{RefOrbitHierarchicalGenerator.cpp} & Coordinates candidate pieces, workers and recovery.\\
+\code{RefOrbitHierarchicalTrajectory.h} & Fixes the target, selects engines and restores checkpoints.\\
 \code{RefOrbitMT2.h} & Computes the imaginary component alongside the caller.\\
-\code{RefOrbitAdaptiveCapture.h} & Checks both projected components.\\
-\code{RefOrbitAdaptiveRounding.h} & Tests exact recovery of the next input.\\
-\code{RefOrbitAdaptivePolynomial.h} & Updates coefficients and error bounds.\\
-\code{RefOrbitAdaptiveFit.cpp} & Plans CUDA fits and unpacks coefficients.\\
-\code{RefOrbitAdaptiveInterpolation.cpp} & Evaluates jumps from previous endpoint pairs.\\
+\code{RefOrbitHierarchicalCapture.h} & Checks both projected components.\\
+\code{RefOrbitHierarchicalRounding.h} & Tests exact recovery of the next input.\\
+\code{RefOrbitHierarchicalPolynomial.h} & Updates coefficients and error bounds.\\
+\code{RefOrbitHierarchicalFit.cpp} & Plans CUDA fits and unpacks coefficients.\\
+\code{RefOrbitHierarchicalInterpolation.cpp} & Evaluates jumps from previous endpoint pairs.\\
 \hline
 \end{tabularx}
 \end{table}
@@ -140,23 +140,23 @@ emit at most one progress dot every two seconds. A full diagnostic
 starts on a fresh line. The dots indicate activity and do not
 count kernel launches.
 
-In the \code{FeatureFinder} folder, \code{FeatureFinderAdaptive.h}
+In the \code{FeatureFinder} folder, \code{FeatureFinderHierarchical.h}
 exposes the refinement and checkpoint inspection operations.
-\code{RefineAdaptiveCandidate} coordinates the Newton and Halley corrections
+\code{RefineHierarchicalCandidate} coordinates the Newton and Halley corrections
 and checks the rounded destination. It accepts a continuous residual
 bound when available and otherwise requests an independent guarded
 scan. The mapped and ordinary passes use
-\code{SelectFeatureFinderAdaptiveBackend} to resolve an automatic
+\code{SelectFeatureFinderHierarchicalBackend} to resolve an automatic
 request or keep a manually selected engine.
-\code{FeatureFinderAdaptiveTrajectory.cpp} advances CPU and GPU stages
+\code{FeatureFinder\allowbreak Hierarchical\allowbreak Trajectory.cpp} advances CPU and GPU stages
 through the observed forms of the endpoint evaluators.
 \code{FeatureFinderDerivativeMath.h} carries three error disks.
-\code{FeatureFinderAdaptive\allowbreak Maps.cpp} schedules and checks jumps
+\code{FeatureFinder\allowbreak Hierarchical\allowbreak Maps.cpp} schedules and checks jumps
 and gathers the bounds for validating the destination.
-\code{FeatureFinderAdaptive\allowbreak Polynomial.cpp} trains the coefficients
+\code{FeatureFinder\allowbreak Hierarchical\allowbreak Polynomial.cpp} trains the coefficients
 and joins consecutive pieces. Its device implementation is
 \code{FeatureFinder\allowbreak PolynomialFit.cu} in \code{HpSharkFloatLib}.
-\code{FeatureFinderAdaptiveCheckpoint.cpp} stores the partial trajectory
+\code{FeatureFinder\allowbreak Hierarchical\allowbreak Checkpoint.cpp} stores the partial trajectory
 and rollback state.
 
 Only \code{FractalSharkTest} builds \code{FeatureFinder\allowbreak Certificate.cpp}.

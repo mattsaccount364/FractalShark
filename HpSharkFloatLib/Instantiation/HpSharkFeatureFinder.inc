@@ -1,7 +1,7 @@
 #include "../KernelInvokeFeatureFinder_cu.h"
 
 #define ExplicitlyInstantiate(SharkFloatParams)                                                         \
-    template class FeatureFinderAdaptiveSession<SharkFloatParams>;                                      \
+    template class FeatureFinderHierarchicalSession<SharkFloatParams>;                                      \
     template class HpShark::NTT::GpuFeatureFinderSession<SharkFloatParams>;                             \
     template uint64_t EvaluateCriticalOrbitAndDerivs_GPU<SharkFloatParams>(                             \
         const mpf_t,                                                                                    \

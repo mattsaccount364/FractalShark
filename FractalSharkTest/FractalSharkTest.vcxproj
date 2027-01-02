@@ -95,9 +95,9 @@
     <ClInclude Include="FeatureFinderView36.h" />
     <ClInclude Include="FeatureFinderCertificate.h" />
     <ClCompile Include="FeatureFinderCertificate.cpp" />
-    <ClCompile Include="TestFeatureFinderAdaptive.cpp" />
+    <ClCompile Include="TestFeatureFinderHierarchical.cpp" />
     <ClCompile Include="TestView36.cpp" />
-    <ClCompile Include="TestRefOrbitAdaptive.cpp" />
+    <ClCompile Include="TestRefOrbitHierarchical.cpp" />
     <ClCompile Include="TestMpirSerialization.cpp" />
     <ClCompile Include="TestPointZoomBBConverter.cpp" />
     <ClCompile Include="TestPrecisionCalculator.cpp" />

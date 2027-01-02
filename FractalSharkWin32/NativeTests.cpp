@@ -144,7 +144,7 @@ TEST(MenuState_WindowsNativeRadioIndicators)
                     CheckSelectionDrawing(root, item, SymbolFor(node, state));
             } else {
                 ASSERT_TRUE((item.fType & MFT_RADIOCHECK) == 0);
-                if (node.id == static_cast<uint32_t>(FractalCommand::FailOnAdaptiveRestart)) {
+                if (node.id == static_cast<uint32_t>(FractalCommand::FailOnHierarchicalRestart)) {
                     ASSERT_TRUE(selected);
                     CheckSelectionDrawing(root, item, SymbolFor(node, state));
                     sawRestart = true;

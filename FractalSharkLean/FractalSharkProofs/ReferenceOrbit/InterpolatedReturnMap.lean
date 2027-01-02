@@ -1,13 +1,13 @@
 module
 
-public import FractalSharkProofs.ReferenceOrbit.AdaptiveReturnMap
+public import FractalSharkProofs.ReferenceOrbit.HierarchicalReturnMap
 import Mathlib.LinearAlgebra.Lagrange
 import Mathlib.Tactic.FieldSimp
 import Mathlib.Tactic.Linarith
 import Mathlib.Tactic.Positivity
 import Mathlib.Tactic.Ring
 
-/-! Endpoint interpolation in the adaptive reference generator. The nodes are
+/-! Endpoint interpolation in the hierarchical reference generator. The nodes are
 the *stored dyadic squares*. The input discrepancy is charged to the value at
 each node. Interpolating uncertain abscissas as if they were exact would leave
 an unaccounted error in every denominator.
@@ -20,7 +20,7 @@ are real upper bounds, so the hypotheses allow outward rounding. -/
 namespace FractalSharkProofs.ReferenceOrbit.InterpolatedReturnMap
 noncomputable section
 
-open AdaptiveReturnMap
+open HierarchicalReturnMap
 open scoped Classical
 
 /-- A certificate for the sum of absolute polynomial coefficients weighted by
@@ -544,7 +544,7 @@ open HybridReturnMap
 
 /-- Covers an arbitrary stopped prefix, including a stop in the middle
 of a jump. The word bound is before any lossy encoder. As for ordinary
-Adaptive, agreement with the ST stopping index is not required. -/
+Hierarchical, agreement with the ST stopping index is not required. -/
 theorem commit {Storage Stop : Type} (words : ℕ → ℂ) (indices : List ℕ)
     (push : Storage → ℂ → Storage) (initial : Storage)
     (ordinary : Producer → Option (Storage × Stop)) (selected : Producer) (stop : Stop)

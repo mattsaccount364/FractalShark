@@ -61,7 +61,7 @@ public:
                       int scaleExp2_for_mpf,
                       mp_bitcnt_t mpfPrecBits);
 
-    // Replacing a seed must also invalidate any previous adaptive result.
+    // Replacing a seed must also invalidate any previous hierarchical result.
     const PeriodicPointCandidate *GetCandidate() const;
 
     // Accessors
@@ -96,21 +96,21 @@ public:
     void SetRefined();
     bool IsRefined() const;
     bool
-    IsAdaptive() const
+    IsHierarchical() const
     {
-        return m_AdaptiveStats.has_value();
+        return m_HierarchicalStats.has_value();
     }
-    const std::optional<FeatureFinderAdaptiveStats> &
-    GetAdaptiveStats() const
+    const std::optional<FeatureFinderHierarchicalStats> &
+    GetHierarchicalStats() const
     {
-        return m_AdaptiveStats;
+        return m_HierarchicalStats;
     }
 
 private:
     // Only the solver can associate a successful check with a stored point.
     template <class IterType, class T, PerturbExtras PExtras> friend class FeatureFinder;
-    friend class FeatureFinderAdaptive;
-    void SetAdaptive(const FeatureFinderAdaptiveStats &stats);
+    friend class FeatureFinderHierarchical;
+    void SetHierarchical(const FeatureFinderHierarchicalStats &stats);
 
     HighPrecision Radius; // search radius
     HighPrecision OrigX;
@@ -132,7 +132,7 @@ private:
 
     bool Refined{false};
     FeatureFinderExecution m_Execution{};
-    std::optional<FeatureFinderAdaptiveStats> m_AdaptiveStats;
+    std::optional<FeatureFinderHierarchicalStats> m_HierarchicalStats;
 };
 
 } // namespace FractalShark

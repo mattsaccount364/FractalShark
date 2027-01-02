@@ -843,7 +843,7 @@ full expansion comparison in \cref{sec:mandel-base-kernels}.
 \subsection{Hybrid references from the observer to the iteration array}
 \label{subsec:proof-hybrid-pipeline}
 
-Two Adaptive selections can reach the same pixel through different
+Two Hierarchical selections can reach the same pixel through different
 high-precision states, different stop indices and different
 reference readers. The end-to-end argument has two conclusions.
 A storage change that preserves the words preserves a deterministic
@@ -856,7 +856,7 @@ two references even when their words differ.
 \code{HybridPublication.Reference} provides the parameter,
 zero origin, finite states and a residual allowance for each
 adjacent pair. \code{Reference.mpir} embeds the serial control.
-For Adaptive, \code{FullReference.reference} derives the same
+For Hierarchical, \code{FullReference.reference} derives the same
 interface from the initial parameter limbs and the starting
 engine's seed and products. The Euclidean residual contributes
 at most twice its value to the component sum. The parameter
@@ -867,7 +867,7 @@ ordinary run.
 
 Let \(X_j\) denote the finite target state, \(W_j\) the published
 complex word before compression, and \(s\) the last published
-index. The Adaptive observer uses the ordered samples of
+index. The Hierarchical observer uses the ordered samples of
 \cref{subsec:hybrid-words}. A separate mathematical model
 retains the stronger two-projection contract discussed in
 \cref{subsec:proof-certified-map}. A stop inside a nominal jump
@@ -886,14 +886,14 @@ Only the replacement producer's contract applies in that case.
  the encoder. The conversion theorem of
  \cref{subsec:reference-consumer-chain} supplies the allowance
  \(a_j\) for \(\|W_j-X_j\|_1\).
- \item For Adaptive, \code{issued} takes the projection evidence
+ \item For Hierarchical, \code{issued} takes the projection evidence
  for captures, fits and tails. \code{walked} also admits sparse
  chains by applying the induction of
  \cref{subsec:proof-hybrid-work}. The actual rounded words drive
  the observer. Write \(u=2^{1-d}\) at \(d\) significand bits and
  \(s_x,s_y\) for the spacings at the two components of \(X_j\).
  By adding the component inequalities of
- \cref{subsec:proof-adaptive-accuracy} one obtains
+ \cref{subsec:proof-hierarchical-accuracy} one obtains
  \(\|W_j-X_j\|_1\le a_j\), where
  \[
    a_j=\begin{cases}
@@ -945,8 +945,8 @@ and a successful exact-word render in any exact storage mode. The proof transpor
 the encoder keys, both readers, all constructed rows and the
 bit-level iteration plane. \code{certified\_choice} includes
 Lossy RC when both sides use the same deterministic waypoint
-builder and replay. \code{controlled} also applies to Adaptive.
-Its comparison uses that Adaptive run's own source, with dense
+builder and replay. \code{controlled} also applies to Hierarchical.
+Its comparison uses that Hierarchical run's own source, with dense
 rows and a sequential reader. These equalities hold for fixed
 operations, sample geometry, step size and renderer settings
 even if both sides make the same inaccurate decision.
@@ -973,10 +973,10 @@ counts and escape flags with any independently certified complete
 route at the same pixel and cap. None of these proofs certifies
 the native launch, buffer allocation, color mapping or a PNG.
 
-\paragraph{The six Adaptive reference choices.}
-\Cref{subsec:proof-adaptive-engines} gives an enclosure and a
+\paragraph{The six Hierarchical reference choices.}
+\Cref{subsec:proof-hierarchical-engines} gives an enclosure and a
 checked word at each visited index. The module
-\code{AdaptiveReferencePipeline} connects those local guarantees
+\code{HierarchicalReferencePipeline} connects those local guarantees
 to the published reference. Theorem \code{Completed.rows} adds
 the shared zero and restricts this trajectory to the observer's
 actual stop, including any remaining checked interiors of a
@@ -988,7 +988,7 @@ can extend beyond the stop.
 
 For a fixed stream of words and control decisions, grouping rows
 for delivery preserves the stopping index. For example, \code{Path.stream}
-in \cref{subsec:proof-adaptive-discovery} covers a consumed prefix
+in \cref{subsec:proof-hierarchical-discovery} covers a consumed prefix
 of exact CPU operands. The driver still inspects each pair.
 Reconstruction reads saved inputs privately. A later exact repair
 can replay previously observed steps, but it replaces only the
@@ -998,13 +998,13 @@ Theorem \code{Completed.comparison} compares every delivered component
 with ordinary rounding of the same full-width state. The difference
 is strictly below \(3/2\) spacings for binary64 and
 \(3/2+2^{-29}\) spacings for binary32.
-\Cref{subsec:proof-adaptive-discovery} gives the common-grid
+\Cref{subsec:proof-hierarchical-discovery} gives the common-grid
 condition for neighboring words. The comparison concerns values
 at an index. A different observer could stop before that index.
 Equality of rendered counts for distinct references needs the
 independent pixel evidence used by \code{Plane.compare}.
 
-In the \code{AdaptiveReference} namespace, \code{auto}, \code{st},
+In the \code{HierarchicalReference} namespace, \code{auto}, \code{st},
 \code{mt2}, \code{mt3}, \code{direct} and \code{ntt} specialize
 \code{contract} to the automatic policy and five manual engines.
 The result combines the engine restriction, fixed initial target,
@@ -1015,21 +1015,21 @@ comparison and \code{Plane.stored} for the chosen route. It requires
 a coherent packet and upload, arithmetic evidence for that control,
 the actual row policy, a sufficient stride and a faithful write.
 It never equates two independently rounded trajectories. On
-rejection, \code{AdaptiveReference.restart} instead proves that
+rejection, \code{HierarchicalReference.restart} instead proves that
 a manual request can publish only the matching ordinary engine's
 complete result. An unavailable engine or cancellation supplies
 no result.
 
 \paragraph{Which width defines the ordinary comparison?}
-For any of the six Adaptive engine choices and any reserve in
-\cref{par:hybrid-guard}, \code{AdaptiveReference.guarded\_contract}
-assumes a completed trajectory whose two inputs are the already represented
+The theorem \code{guarded\_contract} in \code{HierarchicalReference}
+covers all six engines and any reserve in \cref{par:hybrid-guard}.
+It assumes a completed trajectory whose two inputs are the already represented
 nominal components, a destination at least as wide, and the
 same initial engine. Exact MPIR copying gives the identical
 complex parameter. The theorem retains that engine as the target
 and applies \code{contract} at the wider precision. The local
 spending rule is checked separately in
-\cref{par:proof-adaptive-guard}. An ordinary evaluation at the
+\cref{par:proof-hierarchical-guard}. An ordinary evaluation at the
 original precision can differ at a cancellation, even with an
 identical parameter. The two comparisons in
 \cref{par:testing-view36} separate the word check at the wider
@@ -1039,7 +1039,7 @@ precision from the rendered counts at the original precision.
 \code{HybridExample} uses a finite parameter
 \(C=1/2+2^{-27}\) with zero imaginary part. An observer stops
 at the first nonzero sample. The strict model delivers \(1/2\).
-An admissible Adaptive enclosure delivers \(1/2+2^{-24}\).
+An admissible Hierarchical enclosure delivers \(1/2+2^{-24}\).
 Its distance from \(C\) is \(7/8\) of one binary32 spacing.
 These are adjacent words. For this two-entry reference, using
 offset \(c-W_1\) makes every reset exact in subsequent exact

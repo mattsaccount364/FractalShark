@@ -61,9 +61,9 @@ def certified : Publication where
   accepted := .certified strict (fun i _ => converted i)
   commit := by decide
 
-theorem upper : AdaptiveReturnMap.Bounded .float32 high (7/2^27) high := by
+theorem upper : HierarchicalReturnMap.Bounded .float32 high (7/2^27) high := by
   exact .finite ⟨0,0,high_word,by norm_num [high],le_rfl,.inr ⟨rfl,by norm_num [high]⟩,
-    by norm_num [AdaptiveReturnMap.digits,SampleConversion.Format.narrows]⟩
+    by norm_num [HierarchicalReturnMap.digits,SampleConversion.Format.narrows]⟩
 
 theorem raised (i : ℕ) : InterpolatedReturnMap.Published driver.format host.state i (word high i) := by
   by_cases h : i = 0
@@ -73,26 +73,26 @@ theorem raised (i : ℕ) : InterpolatedReturnMap.Published driver.format host.st
   · have hx : |(high:ℂ).re-(host.state i).re| ≤ 7/2^27 := by
       norm_num [high,host,h,source]
     have hy : |(high:ℂ).im-(host.state i).im| ≤ 0 := by simp [host,h]
-    have sample : AdaptiveReturnMap.Evidence host.state i (high:ℂ) (0+7/2^27) (0+0) :=
+    have sample : HierarchicalReturnMap.Evidence host.state i (high:ℂ) (0+7/2^27) (0+0) :=
       .capture (g := host.state i) (by simp) hx hy
     simp only [zero_add] at sample
     rw [word,ite_eq_right h]
     exact .checked (.ordinary sample upper (.zero rfl rfl rfl))
 
-def adaptive : Publication where
+def hierarchical : Publication where
   driver := driver
-  method := .adaptive
+  method := .hierarchical
   stop := driver.bounded (word high)
   reference := .mpir host
   word := word high
-  accepted := .adaptive (fun i _ => raised i)
+  accepted := .hierarchical (fun i _ => raised i)
   commit := by decide
 
 theorem adjacent :
-    certified.stop.reason = .nearReturn ∧ adaptive.stop.reason = .nearReturn ∧
-    adaptive.word 1 - certified.word 1 = (1:ℂ)/2^24 ∧
-    |(adaptive.word 1).re-(host.state 1).re| <
-      AdaptiveReturnMap.spacing .float32 (host.state 1).re := by
+    certified.stop.reason = .nearReturn ∧ hierarchical.stop.reason = .nearReturn ∧
+    hierarchical.word 1 - certified.word 1 = (1:ℂ)/2^24 ∧
+    |(hierarchical.word 1).re-(host.state 1).re| <
+      HierarchicalReturnMap.spacing .float32 (host.state 1).re := by
   refine ⟨rfl,rfl,?_,(raised 1).bound.1⟩
   change (high:ℂ) - (low:ℂ) = _
   norm_num [high,low]
@@ -120,8 +120,8 @@ theorem centered (r : Publication) (one : r.stop.entered = 1) (c : ℂ) (cap : �
 
 theorem same_count (c : ℂ) (cap : ℕ) :
     pixel certified (by decide) (c-certified.word 1) cap =
-    pixel adaptive (by decide) (c-adaptive.word 1) cap :=
-  (centered certified rfl c cap).trans (centered adaptive rfl c cap).symm
+    pixel hierarchical (by decide) (c-hierarchical.word 1) cap :=
+  (centered certified rfl c cap).trans (centered hierarchical rfl c cap).symm
 
 /-- A point just below the escape circle. Hold the offset from the
 original MPIR parameter fixed across both projections. All arithmetic
@@ -132,18 +132,18 @@ theorem opposite_decisions :
     let dc := target-(source:ℂ)
     outcome target 1 = (1,false) ∧
     pixel certified (by decide) dc 1 = (1,false) ∧
-    pixel adaptive (by decide) dc 1 = (0,true) := by
+    pixel hierarchical (by decide) dc 1 = (0,true) := by
   intro dc
   have strict : dc+certified.word 1 = 2-5/2^27 := by
     change target-(source:ℂ)+(low:ℂ) = _
     norm_num [target,source,low]
-  have high' : dc+adaptive.word 1 = 2+3/2^27 := by
+  have high' : dc+hierarchical.word 1 = 2+3/2^27 := by
     change target-(source:ℂ)+(high:ℂ) = _
     norm_num [target,source,high]
   have test (r : Publication) (one : r.stop.entered = 1) :
       pixel r (by omega) dc 1 = outcome (dc+r.word 1) 1 := by
     simpa only [add_sub_cancel_right] using centered r one (dc+r.word 1) 1
-  rw [test certified rfl,test adaptive rfl,strict,high']
+  rw [test certified rfl,test hierarchical rfl,strict,high']
   norm_num [outcome,direct,orbit,target,Complex.normSq_apply]
 
 /-- The two delivered prefixes also feed a complete sampled raster.

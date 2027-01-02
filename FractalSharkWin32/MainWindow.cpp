@@ -259,7 +259,7 @@ MainWindow::OnOverrideReferenceOrbitPrecision(FractalShark::ReferencePrecisionEd
             case WM_INITDIALOG: {
                 const auto &options = *reinterpret_cast<const ReferencePrecisionEdit *>(lParam);
                 if (options.Guard) {
-                    SetWindowTextW(dialog, L"Adaptive Guard Bits");
+                    SetWindowTextW(dialog, L"Hierarchical Guard Bits");
                     SetDlgItemTextW(
                         dialog, IDC_REFERENCE_PRECISION_LABEL, L"Extra arithmetic bits (0 = Off)");
                     SetDlgItemTextW(dialog, IDC_REFERENCE_PRECISION_FILL, L"Fill from Auto");

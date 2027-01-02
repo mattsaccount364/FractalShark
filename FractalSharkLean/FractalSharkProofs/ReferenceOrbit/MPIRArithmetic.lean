@@ -132,7 +132,7 @@ theorem expanded_imag_error {p : MPIR.Precision} {x y c cross doubled result : M
 
 /-- One complete expanded CPU step, parameterized by the product's relative
 error factor. MT3 clips inputs as well as the product. MT9 trims the product.
-Only the destination precision controls rounding. The Adaptive team may read
+Only the destination precision controls rounding. The Hierarchical team may read
 an old ping-pong buffer and parameter with different allocated widths. -/
 theorem expanded_step_error {p q r : MPIR.Precision} {old : State r} {next : State p} {c : State q}
     {xs ys cross doubled difference : MPIR.Limbs} (coefficient : ℝ)

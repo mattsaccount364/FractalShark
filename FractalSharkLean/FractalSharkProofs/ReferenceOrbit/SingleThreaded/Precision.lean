@@ -95,7 +95,7 @@ private theorem imagStep_error {p : MPIR.Precision} {x y c doubled prod r : MPIR
 /-- One body incurs two factor errors in the real coordinate and one scaling error
 in the imaginary coordinate. The two coordinate bounds contribute 26 and 3 units
 of roundoff times the squared state size, rounded up to 32 here. All
-operations round at the destination width even on an Adaptive width change. -/
+operations round at the destination width even on a Hierarchical width change. -/
 theorem step_error {p q r : MPIR.Precision} {c : State q} {old : State r} {next : State p}
     (h : Step c old next) :
     norm1 (next.value - (old.value ^ 2 + c.value)) ≤

@@ -3,7 +3,7 @@
 #include "FeatureFinder/FeatureFinderOrchestrator.h"
 
 #include "ConsoleLog.h"
-#include "FeatureFinder/FeatureFinderAdaptive.h"
+#include "FeatureFinder/FeatureFinderHierarchical.h"
 #include "Fractal.h"
 
 #include "BenchmarkData.h"
@@ -249,10 +249,10 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
     if (m_Fractal.GetStopCalculating())
         return false;
     // Pair the status with the latest refinement attempt. Never infer
-    // adaptive work from the menu setting or a saved coordinate.
+    // hierarchical work from the menu setting or a saved coordinate.
     m_LastExecution = {};
-    m_LastAdaptiveFeatureFinder.reset();
-    if (IsAdaptiveFeatureFinderBackend(m_FeatureFinderBackend) && !feature.HasCandidate())
+    m_LastHierarchicalFeatureFinder.reset();
+    if (IsHierarchicalFeatureFinderBackend(m_FeatureFinderBackend) && !feature.HasCandidate())
         return false;
     // If we only have a candidate, refine now
     if (feature.HasCandidate()) {
@@ -275,7 +275,7 @@ FeatureFinderOrchestrator::ZoomToFoundFeature(FeatureSummary &feature,
     }
 
     m_LastExecution = feature.GetExecution();
-    m_LastAdaptiveFeatureFinder = feature.GetAdaptiveStats();
+    m_LastHierarchicalFeatureFinder = feature.GetHierarchicalStats();
     const size_t featurePrec = feature.GetPrecision();
     if (featurePrec > m_Fractal.GetPrecision()) {
         m_Fractal.SetPrecision(featurePrec);
@@ -374,9 +374,10 @@ FeatureFinderOrchestrator::ResumeFromCheckpoint()
     FractalShark::Platform::WaitCursor waitCursor;
 
     FeatureFinderCheckpointData ckpt;
-    const bool adaptive = IsAdaptiveFeatureFinderBackend(m_FeatureFinderBackend);
-    if (!(adaptive ? FeatureFinderAdaptive::ReadAdaptiveCheckpoint(ckpt, m_FeatureFinderBackend)
-                   : ReadFullFeatureFinderCheckpoint(ckpt))) {
+    const bool hierarchical = IsHierarchicalFeatureFinderBackend(m_FeatureFinderBackend);
+    if (!(hierarchical
+              ? FeatureFinderHierarchical::ReadHierarchicalCheckpoint(ckpt, m_FeatureFinderBackend)
+              : ReadFullFeatureFinderCheckpoint(ckpt))) {
         FractalShark::Log::LogLine(__FILE__, __LINE__) << "No valid NR checkpoint found.";
         return false;
     }

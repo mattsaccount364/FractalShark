@@ -21,7 +21,7 @@ explicitly normalized. A word is its real value after projection. -/
 namespace FractalSharkProofs.ReferenceOrbit.ReturnMapAccuracy
 noncomputable section
 
-open AdaptiveReturnMap AdaptiveReturnMap.Predictor InterpolatedReturnMap
+open HierarchicalReturnMap HierarchicalReturnMap.Predictor InterpolatedReturnMap
 
 /-! ## Bit widths and the exact dyadic budget -/
 

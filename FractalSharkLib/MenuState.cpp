@@ -140,8 +140,8 @@ MenuState::IsEnabled(Rule rule) const noexcept
         case Rule::EnableIfFeatureFinderCheckpointExists: {
             std::error_code error;
             const auto choice = m_Fractal.GetFeatureFinderBackend();
-            const auto path = IsAdaptiveFeatureFinderBackend(choice)
-                                  ? FeatureFinderAdaptiveCheckpointFor(choice)
+            const auto path = IsHierarchicalFeatureFinderBackend(choice)
+                                  ? FeatureFinderHierarchicalCheckpointFor(choice)
                                   : "nr_checkpoint.txt";
             return std::filesystem::exists(path, error);
         }
@@ -162,8 +162,8 @@ MenuState::IsChecked(uint32_t commandId) const noexcept
             return m_Fractal.GetRepaint();
         case static_cast<uint32_t>(FractalCommand::PinReferenceOrbit):
             return m_Fractal.ReferenceOrbitPinned();
-        case static_cast<uint32_t>(FractalCommand::FailOnAdaptiveRestart):
-            return m_Fractal.FailOnAdaptiveRestart();
+        case static_cast<uint32_t>(FractalCommand::FailOnHierarchicalRestart):
+            return m_Fractal.FailOnHierarchicalRestart();
 
         default:
             return false;
@@ -183,14 +183,14 @@ MenuState::GetCommandLabel(uint32_t commandId) const
     for (const auto &entry : FeatureFinderChoices)
         if (entry.Command == cmd)
             return std::wstring(entry.Label);
-    if (cmd == FractalCommand::ReferencePrecisionAuto || cmd == FractalCommand::AdaptiveGuardAuto)
+    if (cmd == FractalCommand::ReferencePrecisionAuto || cmd == FractalCommand::HierarchicalGuardAuto)
         return L"Auto";
-    if (cmd == FractalCommand::AdaptiveGuardOff)
+    if (cmd == FractalCommand::HierarchicalGuardOff)
         return L"Off";
     if (cmd == FractalCommand::OverrideReferenceOrbitPrecision ||
-        cmd == FractalCommand::AdaptiveGuardCustom) {
-        const auto bits = cmd == FractalCommand::AdaptiveGuardCustom
-                              ? m_Fractal.GetAdaptiveGuard().Bits
+        cmd == FractalCommand::HierarchicalGuardCustom) {
+        const auto bits = cmd == FractalCommand::HierarchicalGuardCustom
+                              ? m_Fractal.GetHierarchicalGuard().Bits
                               : m_Fractal.GetReferencePrecisionOverride();
         if (bits)
             return L"Custom... (" + std::to_wstring(bits) + L" bits)";
@@ -291,14 +291,14 @@ MenuState::GetRadioSelection(RadioGroup group) const
             return IdmFromCommand(m_Fractal.GetReferencePrecisionOverride()
                                       ? FractalCommand::OverrideReferenceOrbitPrecision
                                       : FractalCommand::ReferencePrecisionAuto);
-        case RG::AdaptiveGuard:
-            switch (m_Fractal.GetAdaptiveGuard().Mode) {
+        case RG::HierarchicalGuard:
+            switch (m_Fractal.GetHierarchicalGuard().Mode) {
                 case RefOrbitGuardMode::Auto:
-                    return IdmFromCommand(FractalCommand::AdaptiveGuardAuto);
+                    return IdmFromCommand(FractalCommand::HierarchicalGuardAuto);
                 case RefOrbitGuardMode::Off:
-                    return IdmFromCommand(FractalCommand::AdaptiveGuardOff);
+                    return IdmFromCommand(FractalCommand::HierarchicalGuardOff);
                 case RefOrbitGuardMode::Custom:
-                    return IdmFromCommand(FractalCommand::AdaptiveGuardCustom);
+                    return IdmFromCommand(FractalCommand::HierarchicalGuardCustom);
             }
             return 0;
         case RG::PerturbationMode:

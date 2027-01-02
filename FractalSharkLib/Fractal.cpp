@@ -151,7 +151,7 @@ FormatPolynomialFits(const RefOrbitReturnMapStats &stats)
 
 // A failed attempt cannot claim the replacement's work or accuracy.
 std::string
-FormatAdaptiveResult(const RefOrbitReturnMapStats &stats)
+FormatHierarchicalResult(const RefOrbitReturnMapStats &stats)
 {
     std::string info;
     if (stats.FailureIndex) {
@@ -184,7 +184,7 @@ FormatAdaptiveResult(const RefOrbitReturnMapStats &stats)
 }
 
 std::string
-FormatAdaptiveExecution(const RefOrbitReturnMapStats &stats)
+FormatHierarchicalExecution(const RefOrbitReturnMapStats &stats)
 {
     std::string info{"\r\nEngine work:\r\n"};
     if (stats.CpuSteps)
@@ -359,7 +359,7 @@ FormatReferencePrecision(const RenderFacts &facts, bool estimate)
     if (!orbit && !estimate)
         return {};
     const auto *precision = stats ? &stats->Precision
-                            : estimate && RefOrbitBackendPolicy::IsAdaptive(plan.Requested)
+                            : estimate && RefOrbitBackendPolicy::IsHierarchical(plan.Requested)
                                 ? &plan.Precision
                                 : nullptr;
     const auto requested = orbit ? orbit->RequestedBits : plan.RequestedBits;
@@ -405,9 +405,10 @@ FormatReferencePrecision(const RenderFacts &facts, bool estimate)
                             active,
                             orbit ? orbit->StorageLimbs : plan.Gpu->StorageLimbs);
     if (stats && !stats->FailureIndex) {
-        const auto target = stats->GpuTarget                                           ? "GPU fused"
-                            : stats->StartingEngine == RefOrbitBackend::AdaptiveCpuMT3 ? "CPU MT3"
-                                                                                       : "CPU ST / MT2";
+        const auto target = stats->GpuTarget ? "GPU fused"
+                            : stats->StartingEngine == RefOrbitBackend::HierarchicalCpuMT3
+                                ? "CPU MT3"
+                                : "CPU ST / MT2";
         info += std::format("Arithmetic width (min / max bits) = {} / {}\r\n"
                             "Capture width (min / max bits) = {} / {}\r\n"
                             "Full-width comparison = {}\r\n"
@@ -482,7 +483,7 @@ FormatReferenceSummary(const RenderFacts &facts, bool estimate)
         if (orbit->UncompressedIters)
             info += std::format("Last orbit point = Z{}\r\n", orbit->UncompressedIters - 1);
         if (stats)
-            info += FormatAdaptiveResult(*stats);
+            info += FormatHierarchicalResult(*stats);
     }
     if (plan.Requested == RefOrbitBackend::Auto)
         info += std::format("Auto view estimate = {} bits (before reuse padding)\r\n", facts.PolicyBits);
@@ -490,7 +491,7 @@ FormatReferenceSummary(const RenderFacts &facts, bool estimate)
         info += "Fresh estimate excludes cache hits and runtime capacity checks.\r\n";
     info += FormatReferencePrecision(facts, estimate);
     if (orbit && orbit->ReturnMap && !orbit->ReturnMap->FailureIndex)
-        info += FormatAdaptiveExecution(*orbit->ReturnMap);
+        info += FormatHierarchicalExecution(*orbit->ReturnMap);
     return info;
 }
 
@@ -1126,7 +1127,7 @@ Fractal::InitialDefaultViewAndSettings(int width, int height)
 
     SetIterationPrecision(1);
 
-    m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::AdaptiveReturnMap);
+    m_RefOrbit.SetPerturbationAlg(RefOrbitCalc::PerturbationAlg::HierarchicalReturnMap);
     m_RefOrbit.ResetGuess();
 
     DefaultCompressionErrorExp(CompressionError::Low);
@@ -1377,11 +1378,11 @@ Fractal::GetPerturbationAlg() const
 }
 
 void
-Fractal::SetAdaptiveGuard(RefOrbitGuard guard)
+Fractal::SetHierarchicalGuard(RefOrbitGuard guard)
 {
-    if (guard != GetAdaptiveGuard()) {
-        m_RefOrbit.SetAdaptiveGuard(guard);
-        if (RefOrbitBackendPolicy::IsAdaptive(GetRequestedPerturbationAlg()))
+    if (guard != GetHierarchicalGuard()) {
+        m_RefOrbit.SetHierarchicalGuard(guard);
+        if (RefOrbitBackendPolicy::IsHierarchical(GetRequestedPerturbationAlg()))
             ForceRecalc();
     }
 }
@@ -4010,7 +4011,8 @@ Fractal::CaptureRenderFacts(const PointZoomBBConverter &ptz, RenderAlgorithm alg
     // construction of the feature finder. Later frames own a value copy.
     if (m_FeatureOrchestrator) {
         facts.LastRefinement = m_FeatureOrchestrator->GetLastExecution();
-        facts.LastAdaptiveFeatureFinder = m_FeatureOrchestrator->GetLastFeatureFinderAdaptiveStats();
+        facts.LastHierarchicalFeatureFinder =
+            m_FeatureOrchestrator->GetLastFeatureFinderHierarchicalStats();
     }
     return facts;
 }
@@ -4204,9 +4206,9 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                                        FeatureFinderBackendName(run.Last),
                                        run.Switches);
         }
-        if (const auto &nr = facts.LastAdaptiveFeatureFinder) {
+        if (const auto &nr = facts.LastHierarchicalFeatureFinder) {
             section += std::format(
-                "Last Newton result = Adaptive, period {}, "
+                "Last Newton result = Hierarchical, period {}, "
                 "{}, {}-bit target\r\n"
                 "Newton / Halley corrections = {} / {}, {} main and {} validation passes\r\n"
                 "Refinement start = {}\r\n"
@@ -4302,7 +4304,7 @@ Fractal::FormatRenderDetails(const PresentedViewState &view,
                           : std::string{"n/a"};
         };
         if (orbit.ReturnMap && !orbit.ReturnMap->FailureIndex) {
-            section += std::format("Adaptive scratch bytes = {}\r\n", orbit.ReturnMap->ScratchBytes);
+            section += std::format("Hierarchical scratch bytes = {}\r\n", orbit.ReturnMap->ScratchBytes);
             if (orbit.ReturnMap->SparseAnchors)
                 section += std::format("Anchor bytes = {}\r\n", orbit.ReturnMap->SparseBytes);
         }

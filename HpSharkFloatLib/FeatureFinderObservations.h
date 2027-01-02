@@ -54,7 +54,7 @@ struct FeatureFinderObservation {
 };
 
 // First is a one-based offset. Setting it beyond the launch length disables
-// early exits. Only the adaptive specialization receives this device view.
+// early exits. Only the hierarchical specialization receives this device view.
 struct FeatureFinderWindow {
     FeatureFinderObservation *Rows;
     uint32_t First;
@@ -106,13 +106,13 @@ struct FeatureFinderEndpoint {
     FractalShark::HDRFloat<double> &Qy;
 };
 
-template <class P> class FeatureFinderAdaptiveSession {
+template <class P> class FeatureFinderHierarchicalSession {
 public:
-    FeatureFinderAdaptiveSession(
+    FeatureFinderHierarchicalSession(
         const mpf_t cx, const mpf_t cy, uint32_t active, uint64_t remaining, OrbitProduct product);
-    ~FeatureFinderAdaptiveSession();
-    FeatureFinderAdaptiveSession(const FeatureFinderAdaptiveSession &) = delete;
-    FeatureFinderAdaptiveSession &operator=(const FeatureFinderAdaptiveSession &) = delete;
+    ~FeatureFinderHierarchicalSession();
+    FeatureFinderHierarchicalSession(const FeatureFinderHierarchicalSession &) = delete;
+    FeatureFinderHierarchicalSession &operator=(const FeatureFinderHierarchicalSession &) = delete;
 
     OrbitProduct Product() const;
     void Restore(uint64_t index, FeatureFinderEndpoint point);

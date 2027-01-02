@@ -22,7 +22,7 @@ in two phases, following the approach of Imagina~\cite{Imagina}.
 \item \textbf{Phase~B (MPF refinement).}
   Polish the candidate at high precision. The ordinary solver uses
   mixed Newton--Halley iteration with precision management modeled
-  after Imagina. The optional Adaptive solver can skip blocks
+  after Imagina. The optional Hierarchical solver can skip blocks
   in a Newton or Halley pass. It checks the final stored
   coordinate separately (\cref{sec:newton-return-maps}).
 \end{enumerate}
@@ -539,9 +539,9 @@ On the CPU branch, a machine with at
 least three logical processors uses CPU MT for $w\geq1{,}024$ or
 for $w\geq192$ and $p\geq2{,}048$. Other cases use CPU ST.
 The ordinary choices use the final correction in
-\cref{subsec:ff-mixed-prec}. \emph{Auto -- Adaptive} runs the
+\cref{subsec:ff-mixed-prec}. \emph{Auto -- Hierarchical} runs the
 policy again for each stage, with a separate CPU team threshold
-(\cref{subsec:newton-adaptive-width}). All Adaptive choices
+(\cref{subsec:newton-hierarchical-width}). All Hierarchical choices
 test the stored parameter against the requested period and
 its proper divisors. The solver can establish the comparisons
 from a complete set of bounds or perform a separate guarded
@@ -1115,7 +1115,7 @@ exponent to choose the refinement precision in
 
 At extreme periods, each ordinary correction may require a long
 traversal. The ordinary backends in this subsection use
-\code{nr\_checkpoint.txt}. Each Adaptive choice has its own
+\code{nr\_checkpoint.txt}. Each Hierarchical choice has its own
 binary checkpoint (\cref{subsec:newton-return-acceptance}).
 The selected mode determines which file the resume command reads.
 The checkpoint-preserving command leaves an existing file intact.
@@ -1219,7 +1219,7 @@ refer to an earlier calculation.
 
 The direct evaluator requires the restored orbit and both derivatives
 to describe the same completed step (\cref{subsec:proof-feature-endpoint}).
-The adaptive solver also restores the error bounds of a partial
+The hierarchical solver also restores the error bounds of a partial
 trajectory and rechecks the coordinate of a completed file
 (\cref{subsec:newton-return-acceptance}).
 
@@ -1260,6 +1260,6 @@ updates. At a chunk boundary the host may save the completed
 state and resume at the same index.
 
 For long periods, repeating the full orbit can dominate refinement.
-\Cref{sec:newton-return-maps} describes how the adaptive solver
+\Cref{sec:newton-return-maps} describes how the hierarchical solver
 combines these engines with shorter returns to advance the value,
 slope and curvature.

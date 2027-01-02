@@ -490,7 +490,7 @@ time dependence.
 The interactive worker attaches one scoped observer to the reference
 builder. GPU Direct Convolution and GPU NTT offer the prefix after
 each cooperative batch has returned, without an additional device
-copy or synchronization. ST, MT2, MT3, MT9 and the Adaptive
+copy or synchronization. ST, MT2, MT3, MT9 and the Hierarchical
 generators report progress from the CPU as they append results.
 During a hybrid attempt the preview can therefore show a prefix
 that the calculator later discards (\cref{subsec:return-map-delivery}).
@@ -498,7 +498,7 @@ Only the producer inspects
 the growing storage. A callback obtains the current pointer each
 time because appending can relocate it.
 
-A blocked Adaptive restart throws \code{AdaptiveRestartRequired}.
+A blocked Hierarchical restart throws \code{HierarchicalRestartRequired}.
 It shares the recoverable \code{RefOrbitRenderError} boundary with
 unsupported precision requests and an unavailable pinned reference.
 The worker completes the queue entry without publishing a new frame.
@@ -511,7 +511,7 @@ A local recovery inside the generator never reaches this boundary.
 The first CPU probe follows 16 updates. For \(a\) advances over
 \(\Delta t\) milliseconds the next interval approximates
 \(100a/\Delta t\) updates, limited to \([1,2^{20}]\).
-An Adaptive build further caps this interval at 1,024 steps.
+A Hierarchical build further caps this interval at 1,024 steps.
 Copying a large interior can otherwise increase the estimated
 throughput so much that the next probe is far away when ordinary
 multiplication resumes. The target of five opportunities per
@@ -569,7 +569,7 @@ previous image still identifies a cached or loaded reference. The
 menu reads copies under the presentation-state lock and never waits
 for an orbit build to relinquish its cache lock.
 
-The reference record retains its original Adaptive work counts
+The reference record retains its original Hierarchical work counts
 (\cref{subsec:return-map-example}) across cache hits and recoloring.
 The formatter emits each section once into the linear report and
 the appropriate display pane. The dialog retains the formatted

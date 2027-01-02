@@ -273,8 +273,8 @@ RunCli(int argc, char *argv[])
             args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
             !args.FormulaMode.empty() || !args.FormulaFile.empty() || !args.RenderAlgorithm.empty() ||
             !args.PerturbationAlg.empty() || !args.OutFile.empty() || args.Console || args.Color ||
-            args.ClearReferenceOrbits || args.AllowAdaptiveRestart || args.ReferencePrecision ||
-            args.AdaptiveGuard || args.Storage || args.LAGrouping || args.LAStorage ||
+            args.ClearReferenceOrbits || args.AllowHierarchicalRestart || args.ReferencePrecision ||
+            args.HierarchicalGuard || args.Storage || args.LAGrouping || args.LAStorage ||
             args.LAAcceptance || !args.PaletteMapFile.empty() || args.PaletteDepth ||
             args.LocationIndex != SIZE_MAX || args.Quiet) {
             FractalShark::Log::Write(

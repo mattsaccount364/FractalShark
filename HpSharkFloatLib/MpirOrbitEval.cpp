@@ -383,7 +383,7 @@ RunFeatureFinderMT(Platform::TaskWorkers &team,
 // Same math as MT but all multiplies sequential (no worker threads).
 // ============================================================
 
-// The independent adaptive scan consumes only Z and D. In particular,
+// The independent hierarchical scan consumes only Z and D. In particular,
 // none of the HDR projections used to evaluate Q feeds either MPIR
 // recurrence. Keep the ordinary and observed loops fully specialized.
 template <bool Observe, bool Curvature>

@@ -1,7 +1,7 @@
 #include "TestFramework.h"
 
 #include "ConsoleLog.h"
-#include "FeatureFinder/Detail/FeatureFinderAdaptiveState.h"
+#include "FeatureFinder/Detail/FeatureFinderHierarchicalState.h"
 #include "FeatureFinder/FeatureFinder.h"
 #include "FeatureFinder/FeatureSummary.h"
 #include "FeatureFinderView36.h"
@@ -70,12 +70,12 @@ RunView36Newton(bool lastOnly)
     feature.SetCandidate(
         x, y, View36::Period, HDRFloat<double>{}, squared, View36::Scale, View36::TargetBits);
     feature.SetNumIterationsAtFind(View36::Limit);
-    constexpr auto choice = FeatureFinderBackend::AdaptiveReturnMap;
+    constexpr auto choice = FeatureFinderBackend::HierarchicalReturnMap;
     if (lastOnly) {
         // Rebuild the checkpoint through the production writer. Start at Z0
         // with no maps. Only the dyadic parameter from correction 9 survives.
-        FeatureFinderAdaptiveState state{View36::TargetBits, choice};
-        state.Start(FeatureFinderAdaptivePass::Mapped);
+        FeatureFinderHierarchicalState state{View36::TargetBits, choice};
+        state.Start(FeatureFinderHierarchicalPass::Mapped);
         state.Goal = View36::TargetBits;
         auto &data = state.Data;
         data.period = View36::Period;
@@ -88,16 +88,16 @@ RunView36Newton(bool lastOnly)
         data.centerReal.setFrom(ReadView36Number(View36::LastX));
         data.centerImag.setFrom(ReadView36Number(View36::LastY));
         data.iteration = 9;
-        WriteFeatureFinderAdaptiveState(state, FeatureFinderCheckpointSavePolicy::Save);
+        WriteFeatureFinderHierarchicalState(state, FeatureFinderCheckpointSavePolicy::Save);
     }
     const FeatureFinder<uint64_t, HDRFloat<double>, PerturbExtras::Disable> finder;
     const auto start = std::chrono::steady_clock::now();
     ASSERT_TRUE(finder.RefinePeriodicPoint_HighPrecision(
         feature, choice, true, FeatureFinderCheckpointSavePolicy::PreserveExisting));
     const auto elapsed = std::chrono::steady_clock::now() - start;
-    ASSERT_TRUE(feature.IsAdaptive() && feature.IsRefined());
+    ASSERT_TRUE(feature.IsHierarchical() && feature.IsRefined());
     ASSERT_EQ(feature.GetPeriod(), View36::Period);
-    const auto &stats = *feature.GetAdaptiveStats();
+    const auto &stats = *feature.GetHierarchicalStats();
     Log::LogLine(__FILE__, __LINE__)
         << "View36 solve lastOnly=" << lastOnly
         << " ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()
@@ -177,8 +177,8 @@ CheckView36Orbit()
         ASSERT_EQ(result->GetPeriodMaybeZero(), View36::Period + 1);
         return result;
     };
-    RefOrbitCalc adaptive{camera, UINT64_MAX};
-    const auto *automaticOrbit = run(adaptive, RefOrbitBackend::AdaptiveReturnMap, 0);
+    RefOrbitCalc hierarchical{camera, UINT64_MAX};
+    const auto *automaticOrbit = run(hierarchical, RefOrbitBackend::HierarchicalReturnMap, 0);
     const auto bits = automaticOrbit->GetReferencePrecisionKey().WorkingBits;
     // Both calculators can allocate the same generation number. Keep
     // their memory-mapped results separate even on a coarse system clock.
@@ -187,7 +187,7 @@ CheckView36Orbit()
     const auto *oracle = run(plain, RefOrbitBackend::GPU, bits);
     ASSERT_EQ(oracle->GetReferencePrecisionKey().WorkingBits, bits);
     // Both policies start on NTT at the same full width. Reuse a
-    // single independent oracle, never the first Adaptive attempt.
+    // single independent oracle, never the first Hierarchical attempt.
     const auto check = [&](const auto *actual) {
         const auto &key = actual->GetReferencePrecisionKey();
         ASSERT_TRUE(key.ReturnMap.has_value());
@@ -198,7 +198,7 @@ CheckView36Orbit()
             << " early=" << stats.InterpolationEarlySets << " rejected=" << stats.InterpolationRejected
             << " longest=" << stats.LongestJump << " replayed=" << stats.Replayed
             << " physical=" << stats.GpuSamples;
-        ASSERT_TRUE(stats.StartingEngine == RefOrbitBackend::AdaptiveGpuNtt);
+        ASSERT_TRUE(stats.StartingEngine == RefOrbitBackend::HierarchicalGpuNtt);
         ASSERT_EQ(key.WorkingBits, oracle->GetReferencePrecisionKey().WorkingBits);
         ASSERT_TRUE(stats.GpuTarget && stats.Precision.ExtraBits && !key.RequestedBits);
         ASSERT_EQ(key.WorkingBits, HighPrecision::defaultPrecisionInBits() + stats.Precision.ExtraBits);
@@ -227,7 +227,7 @@ CheckView36Orbit()
     check(automaticOrbit);
     RenderTests::ScopedDirectory pinnedFolder{"View36_Pinned"};
     RefOrbitCalc pinned{camera, UINT64_MAX};
-    const auto *ntt = run(pinned, RefOrbitBackend::AdaptiveGpuNtt, 0);
+    const auto *ntt = run(pinned, RefOrbitBackend::HierarchicalGpuNtt, 0);
     check(ntt);
     ASSERT_EQ(ntt->GetReferencePrecisionKey().ReturnMap->DirectSteps, 0u);
 }
@@ -238,19 +238,20 @@ CheckView36Pixels()
     RenderTests::ScopedDirectory scratch{"View36_Pixels"};
     MPIRPrecision precision{256};
     // Separate sessions exercise the unmodified ordinary width and the
-    // production Adaptive policy. Compare every AA sample before coloring.
+    // production Hierarchical policy. Compare every AA sample before coloring.
     constexpr int extent = Side * SamplesPerAxis;
     std::vector<uint64_t> counts(size_t(extent) * extent);
-    for (const auto backend :
-         {RefOrbitBackend::AdaptiveReturnMap, RefOrbitBackend::AdaptiveGpuNtt, RefOrbitBackend::Auto}) {
+    for (const auto backend : {RefOrbitBackend::HierarchicalReturnMap,
+                               RefOrbitBackend::HierarchicalGpuNtt,
+                               RefOrbitBackend::Auto}) {
         const bool regular = backend == RefOrbitBackend::Auto;
-        const bool first = backend == RefOrbitBackend::AdaptiveReturnMap;
+        const bool first = backend == RefOrbitBackend::HierarchicalReturnMap;
         Fractal camera{Side, Side, nullptr, false, UINT64_MAX, true, GpuMode::Auto};
         PrepareView36(camera);
         camera.SetPerturbationAlg(backend);
         camera.GetRenderPool()->Drain();
         camera.CalcFractal(true);
-        const auto *file = regular ? L"ordinary.png" : first ? L"adaptive.png" : L"pinned.png";
+        const auto *file = regular ? L"ordinary.png" : first ? L"hierarchical.png" : L"pinned.png";
         ASSERT_EQ(camera.SaveCurrentFractal(file, true, SaveOverwritePolicy::SkipExisting), 0);
         camera.CleanupThreads(true);
         camera.GetRenderPool()->Drain();

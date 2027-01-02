@@ -51,8 +51,8 @@ RenderToPng(const RenderRequest &req,
     }
 
     fractal.SetReferencePrecisionOverride(req.ReferencePrecision);
-    fractal.SetAdaptiveGuard(req.AdaptiveGuard);
-    fractal.SetFailOnAdaptiveRestart(!req.AllowAdaptiveRestart);
+    fractal.SetHierarchicalGuard(req.HierarchicalGuard);
+    fractal.SetFailOnHierarchicalRestart(!req.AllowHierarchicalRestart);
     if (req.Perturbation.has_value()) {
         // View setup chooses precision from the reference backend's reuse requirements.
         // Apply this request's backend first so a preceding render cannot affect that choice.
@@ -146,7 +146,7 @@ RenderToPng(const RenderRequest &req,
 
     // A PNG-only save can transfer the iteration buffer to the encoder and retire
     // the published view. Capture actual reference work while this frame still
-    // owns its statistics, including adaptive skips, repairs and any restart.
+    // owns its statistics, including hierarchical skips, repairs and any restart.
     if (!req.Quiet) {
         std::string renderDetailsShort, renderDetailsLong;
         fractal.GetRenderDetails(renderDetailsShort, renderDetailsLong, false);

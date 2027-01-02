@@ -20,7 +20,7 @@ ranking of possible observations has to be accurate by itself. -/
 namespace FractalSharkProofs.ReferenceOrbit.ReturnMapCertificates
 noncomputable section
 
-open AdaptiveReturnMap InterpolatedReturnMap
+open HierarchicalReturnMap InterpolatedReturnMap
 open scoped Classical
 
 variable {R D a b m : ℝ} {fmt : SampleConversion.Format}

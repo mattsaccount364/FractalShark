@@ -525,18 +525,18 @@ finite ST orbit.
 The CPU receives only part of a device state. If the next product
 were judged by that copy alone, the lost suffix could change the
 outcome. The proofs for \code{HybridReturnMap} and
-\code{AdaptiveReturnMap} track the unprojected state first, then
+\code{HierarchicalReturnMap} track the unprojected state first, then
 the transmitted coordinates and finally the samples delivered to
 the observer of \cref{subsec:ref-orbit-hybrid}. The original ST
 lemmas give one instance. The current comparison follows the
-full-width starting engine selected in \cref{subsec:proof-adaptive-engines}.
+full-width starting engine selected in \cref{subsec:proof-hierarchical-engines}.
 Its finite trajectory remains fixed across changes of engine and width.
 
 \paragraph{One error unit for two grids.}
 Put \(h=\min(P,q)\), \(\eta=2^{-h}\), where \(q\) is the active
 arithmetic width. On \(|S|\le4\), with \(\lVert c_\star\rVert_1\le8\),
 the local ST bound from \cref{subsec:proof-certified-map} is
-at most \((64\cdot16+16)2^{-P}\). In \code{AdaptiveReturnMap},
+at most \((64\cdot16+16)2^{-P}\). In \code{HierarchicalReturnMap},
 \code{mixed\_noise} permits a second product error of
 \(1040\eta\) and a parameter copy error of \(16\eta\).
 Adding the three bounds gives less than \(4096\eta\). The lemma
@@ -594,7 +594,7 @@ a strict certificate.
 \paragraph{Fitting arbitrary retained orders.}
 Use the notation of \eqref{eq:hybrid-fit-error} and
 \eqref{eq:hybrid-fit}, omitting the subscript \(j\). The proof
-in \code{AdaptiveReturnMap} applies to all five ordinary engines.
+in \code{HierarchicalReturnMap} applies to all five ordinary engines.
 A return estimate \(r\) with error \(E\) passing
 \(|r|+E<M\) gives \(|t|\le U=M^2\). Write \(P(t)\) locally for
 the stored polynomial, \(Z\ge |S|\) and \(\epsilon\ge|H-S|\).
@@ -638,7 +638,7 @@ used at every retained order, including recovery.
 The model checks the three-real-product identity, the square
 identity, operand clipping and the weighted sum of distinct
 rounding allowances. It assumes the primitive bounds for the CPU
-operations. \Cref{subsec:proof-adaptive-segments,subsec:proof-device-fit}
+operations. \Cref{subsec:proof-hierarchical-segments,subsec:proof-device-fit}
 connect the varying order and device columns to \eqref{eq:hybrid-fit}.
 The lemma \code{linear\_tile} justifies
 using an independently generated linear sequence when its rows
@@ -674,7 +674,7 @@ independent of the deferred observations and that saving and
 loading an endpoint preserves its limbs and error radius. The
 GPU-started path follows this chronological evaluation. The CPU
 can instead group the forecast arithmetic. The proof of
-\cref{subsec:proof-adaptive-discovery} treats that grouping separately.
+\cref{subsec:proof-hierarchical-discovery} treats that grouping separately.
 For \(b\) completed blocks of length \(p\) and a final partial
 interior of length \(r\), \code{Deferred.omitted\_rows} counts
 \(b(p-1)+r\) history rows omitted if publication ends here.
@@ -691,7 +691,7 @@ at the first stop. The driver state can include all issued words,
 the derivative and the stopping index. These results establish
 equivalence of the bookkeeping under the existing acceptance
 tests. They assume faithful storage and the same per-word driver
-and leave the component bound of \cref{subsec:proof-adaptive-accuracy}
+and leave the component bound of \cref{subsec:proof-hierarchical-accuracy}
 unchanged.
 
 For comparison, a separate model can continue by perturbation.
@@ -709,12 +709,12 @@ allowing a rebase. For the original case \(s=p\),
 at \((n+1)p+m_0+1\) after \(n\) completed blocks and \(m_0\)
 silent tail steps. Translating the block origin puts the pending
 sample at \(s+np+m_0+1\). The analogous \code{bounded\_retry}
-requires the Adaptive tests only at the new probe. The silent
+requires the Hierarchical tests only at the new probe. The silent
 steps can use different rebase positions because the proof
 needs only the rebuilt state for the next probe.
 
 \subsection{From trained pieces to the rows actually copied}
-\label{subsec:proof-adaptive-segments}
+\label{subsec:proof-hierarchical-segments}
 
 A fit may have a different degree at every row. It may also have
 been built for a different return. The proof must justify reuse
@@ -722,7 +722,7 @@ without assuming agreement of the skipped values. The local
 variable in \cref{subsec:hybrid-polynomial} is either \(u^2\)
 or the displacement at a cut in the old passage. Denote it by
 \(t\), with \(|t|\le U\). The following results are in
-\code{AdaptiveReferenceSegments} and \code{AdaptiveReferencePath}.
+\code{HierarchicalReferenceSegments} and \code{HierarchicalReferencePath}.
 
 \paragraph{Changing the number of powers.}
 \code{zero\_extend} permits a larger incoming polynomial when
@@ -802,7 +802,7 @@ check the arithmetic of the example in \cref{subsec:return-map-example}.
 The counts are inputs. Lean does not measure the run or price
 different precisions, scheduling, joins or transfers.
 \subsection{What a reduced precision guarantees}
-\label{subsec:proof-adaptive-accuracy}
+\label{subsec:proof-hierarchical-accuracy}
 
 Choosing a width and accepting its result are different problems.
 The first concerns the extra error introduced by reduced products.
@@ -886,7 +886,7 @@ incoming uncertainty is included in the initial bound.
 In \code{ReturnMapCertificates}, \code{measured\_gate} uses the
 actual subtraction result and its rounding bound, a lower bound
 on the captured magnitude and a conservative binade crossing
-test. It implies the abstract envelope in \code{AdaptiveReturnMap}.
+test. It implies the abstract envelope in \code{HierarchicalReturnMap}.
 The lemma \code{checked\_component} compares the emitted value
 \(v\) with any actual coordinate \(y\) in that disk. The crossing
 case accounts for the smaller spacing even when the test is
@@ -1048,7 +1048,7 @@ not have an independently measured wide state. Observation
 availability is a separate issue.
 
 \paragraph{Reusing a previously copied word.}
-\label{par:proof-adaptive-promotion}
+\label{par:proof-hierarchical-promotion}
 A component error strictly below one ULP allows publication.
 It does not quantify the displacement that the same stored value
 will tolerate at another index. For the stronger condition used
@@ -1112,7 +1112,7 @@ length \(s+p\) even if its own extra reserve fails. Extending the
 prefix \emph{through} that endpoint needs a fresh test.
 
 \paragraph{Conditioning across two lengths.}
-\label{par:proof-adaptive-conditioning}
+\label{par:proof-hierarchical-conditioning}
 The proposals of \cref{subsec:hybrid-promotion} distinguish
 an interior margin from the accuracy of a measured state.
 Consider a node set \(X\) containing zero, \(k=|X|-1\) nonzero
@@ -1234,7 +1234,7 @@ continuation state. For a full jump,
 \code{Application.complete} also includes the endpoint.
 Both construct a \code{Completed} trajectory for the original
 engine selection and its full-width target. The \code{contract}
-and \code{end\_to\_end} results of \code{AdaptiveReferencePipeline}
+and \code{end\_to\_end} results of \code{HierarchicalReferencePipeline}
 then apply with the usual storage, delivery and renderer premises.
 The stopping decision is the first one on the \emph{issued}
 words. Agreement with a separately rounded trace still requires
@@ -1376,7 +1376,7 @@ the nodes. \code{added\_budget} and \code{candidate\_count}
 charge all remaining data and evaluation costs separately.
 
 \paragraph{Using a separate analytic radius.}
-\label{par:proof-adaptive-radius}
+\label{par:proof-hierarchical-radius}
 The theorem \code{ReturnMapRadius.exponent\_room} converts the
 minimum gap of \eqref{eq:hybrid-radius} into
 \(2Lp V_j\le H_j^+\) at every interior row. Indeed,
@@ -1520,7 +1520,7 @@ subset fails the ideal maximum-term test. The argument
 applies even without reserving proposal padding.
 
 Theorem \code{view34\_next} illustrates the scale at \(5p\)
-in \cref{tab:adaptive-nested-passage}. Its hypotheses include
+in \cref{tab:hierarchical-nested-passage}. Its hypotheses include
 \(0<R\le2^{-541440}\), \(|t|\ge2^{-1080202}\),
 \(V_p\ge2^{-4096}\), \(L\le2^{-1620855}\),
 \(L\le2^{300}e_0\), \(\ell=2^{80}\) and \(h=2^{120}\).
@@ -1642,7 +1642,7 @@ The MPIR operations, storage and worker synchronization remain
 implementation assumptions.
 
 \paragraph{Parallel terms and exact scalar products.}
-\label{par:proof-adaptive-products}
+\label{par:proof-hierarchical-products}
 In \eqref{eq:hybrid-shared-term}, the denominator and \(P(t)\)
 have no data dependency. Theorem
 \code{ReturnMapHierarchy.prepared\_terms} proves that preparing
@@ -1753,13 +1753,13 @@ The latter can explain a finite run of successes even when the
 uniform test fails.
 
 \subsection{From an engine selection to a checked trajectory}
-\label{subsec:proof-adaptive-engines}
+\label{subsec:proof-hierarchical-engines}
 
 A precision change can alter the arithmetic of the next ordinary
 step. The problem is to keep a single comparison trajectory while
 the source, destination and parameter have different widths
 (\cref{subsec:ref-orbit-hybrid,subsec:hybrid-width}).
-The Lean module \code{AdaptiveEngines} distinguishes automatic
+The Lean module \code{HierarchicalEngines} distinguishes automatic
 selection from a fixed request for ST, MT2, MT3, GPU Direct
 or GPU NTT. The scheduling inputs include available processors,
 CUDA and cooperative eligibility, reference width, stage width and
@@ -1806,7 +1806,7 @@ applies to a transfer into a new GPU grid.
 A CPU step can read an old grid of another width. The mixed-grid
 versions of \code{SingleThreaded.step\_error} and
 \code{expanded\_step\_error} use the destination rounding units
-for each primitive. In \code{AdaptiveReferenceArithmetic},
+for each primitive. In \code{HierarchicalReferenceArithmetic},
 \code{TwoStep.serial} identifies the joined MT2 operations with
 the serial expression. For MT3, \code{copied\_square} accounts
 for the operand copy before a worker square and \code{team\_error}
@@ -1843,7 +1843,7 @@ product contract. Neither establishes native synchronization.
 
 \paragraph{Combining ordinary work and shortcuts.}
 The trajectory proof starts with \code{Seed.error} and
-\code{FullReference.source} in \code{AdaptiveReferencePath}.
+\code{FullReference.source} in \code{HierarchicalReferencePath}.
 The target consists of the initial parameter copy, a host or
 device seed and the full-width operations of one engine.
 \code{Path.target} proves that the first engine fixes that choice,
@@ -1859,7 +1859,7 @@ and reconstruction for the alternative perturbation model.
 An interpolation jump uses the checked block bounds of
 \cref{subsec:proof-interpolated-return}. A transfer adds rounding
 error at the same index. A replay must supply another enclosure there.
-\Cref{subsec:proof-adaptive-rejoin} derives the special case of zero
+\Cref{subsec:proof-hierarchical-rejoin} derives the special case of zero
 radius after a verified return or replay.
 
 The proof requires sound fitted residuals, enclosing histories
@@ -1876,7 +1876,7 @@ belong in \(x\). A stop before the proposed endpoint requires
 accounting for the unused suffix as well.
 
 \subsection{Discovering and reconstructing a reusable prefix}
-\label{subsec:proof-adaptive-discovery}
+\label{subsec:proof-hierarchical-discovery}
 
 During the first CPU passage the schedule in
 \cref{subsec:hybrid-discovery} avoids retaining a wide state for
@@ -1885,7 +1885,7 @@ The cheaper publication rule must still satisfy the spacing test,
 a separately reconstructed history must enclose the original finite
 trajectory, and an estimate used to decide whether to fit must never
 replace a guard. The following results are in
-\code{AdaptiveReferenceContinuation} unless otherwise indicated.
+\code{HierarchicalReferenceContinuation} unless otherwise indicated.
 
 \paragraph{A sufficient test on the actual operand.}
 For a nonzero MPIR number \(x\), let \(t\) denote its top limb
@@ -1930,7 +1930,7 @@ An ordinary generator publishes a rounded word too. Comparing two
 stored orbits therefore asks a different question from testing
 \eqref{eq:hybrid-sample}. Let \(x\) be a component of the finite
 target at full width and \(\sigma\) its renderer spacing, including
-the native subnormal floor. Write \(a\) for the checked Adaptive
+the native subnormal floor. Write \(a\) for the checked Hierarchical
 word and \(b\) for the result of ordinary conversion of \(x\).
 Theorem \code{projection\_allowance} proves
 \[
@@ -1957,7 +1957,7 @@ cannot simply be omitted from the integer argument.
 
 For a completed path, \code{Completed.\allowbreak comparison}
 bounds both components of every row through the observed stop.
-The proof in \code{Adaptive\allowbreak Reference\allowbreak Pipeline}
+The proof in \code{Hierarchical\allowbreak Reference\allowbreak Pipeline}
 includes
 the origin and an exit in the middle of a block. The target must
 use the same parameter, full width and starting arithmetic.
@@ -1967,7 +1967,7 @@ threshold. Neither matching stops nor equality of pixel counts
 follows from the spacing bound. The native regression therefore
 compares these outcomes separately. Even agreement of adjacent
 stored words alone would not establish the error to the unrounded
-target. \Cref{subsec:proof-hybrid-pipeline,subsec:testing-adaptive-reference}
+target. \Cref{subsec:proof-hybrid-pipeline,subsec:testing-hierarchical-reference}
 describe the additional pixel hypotheses and the independent native
 comparisons.
 
@@ -2121,7 +2121,7 @@ recurrences exactly when \(p+x<K+s\). For instance,
 and \(s>0\). The parameter copy costs no product on either path.
 
 Theorem \code{Completed.discovery\_cost} in
-\code{AdaptiveReferencePipeline} extends the comparison to the
+\code{HierarchicalReferencePipeline} extends the comparison to the
 actual stopping row, including the observed part of a last block.
 For a common weight \(w\) per update and additional cost \(F\)
 in the same units, the criterion is
@@ -2134,12 +2134,12 @@ assume the specified counts, a common stopping index and a consistent
 accounting unit. They do not establish an elapsed-time improvement.
 
 \subsection{Exact continuation and localized recovery}
-\label{subsec:proof-adaptive-rejoin}
+\label{subsec:proof-hierarchical-rejoin}
 
 The test in \cref{subsec:hybrid-rejoin} needs a stronger conclusion
 than proximity of the current projection. The next finite input
 must be identical in both components before the inherited radius
-can be set to zero. \code{AdaptiveReferenceRounding} derives this
+can be set to zero. \code{HierarchicalReferenceRounding} derives this
 conclusion for the alignments used at small returns.
 
 \paragraph{A common cell.}
@@ -2229,9 +2229,9 @@ A lossy encoder still has its own reconstruction error.
 
 For the strict model, \code{ReturnMapChain.certified\_mixed}
 incorporates ordinary coordinate enclosures and certified nested
-history into that result. For Adaptive, \code{adaptive\_stopped}
+history into that result. For Hierarchical, \code{hierarchical\_stopped}
 runs the observer on the rounded words themselves. The theorem
-\code{Walk.certified} proves the Adaptive bounds by induction over
+\code{Walk.certified} proves the Hierarchical bounds by induction over
 ordinary steps, transfers, silent replay and jumps of potentially
 different lengths. \code{Walk.after\_replay} permits a new enclosing
 state at the same logical index. Given arithmetic and indexing
@@ -2239,7 +2239,7 @@ evidence at each transition and coverage through the observer's last
 probe, \code{Walk.stopped} returns the fold over precisely the
 visited prefix, or no result on cancellation. All consumed rows
 satisfy the component bound. The additional range condition in
-\cref{subsec:proof-adaptive-accuracy} gives \eqref{eq:hybrid-relative}.
+\cref{subsec:proof-hierarchical-accuracy} gives \eqref{eq:hybrid-relative}.
 The stop may lie inside the last jump. The proof makes no claim of
 equal stopping decisions or pixels across independent runs.
 
@@ -2353,25 +2353,25 @@ Overestimates in \(G,L\) or \(e\) can exclude a valid endpoint.
 
 For example, suppose \(e+2^{-k}\le B_{\rm path}(b)\) and the
 only new error is the two-width noise of
-\cref{subsec:proof-adaptive-accuracy}. Then at least \(k+13\)
+\cref{subsec:proof-hierarchical-accuracy}. Then at least \(k+13\)
 bits in \emph{each} width suffice for the entire stated path
 (\code{future\_bits}). Narrowing just one width can spend all the
 remaining margin. The thirteen bits follow from the particular
 noise bound. They are not a general guard-bit rule.
 
 \paragraph{Guard bits and interpolation order.}
-\label{par:proof-adaptive-guard}
+\label{par:proof-hierarchical-guard}
 The reserve in \eqref{eq:hybrid-guard} separates a local price
 for interpolation from the error actually propagated. For nominal
 precision \(P_0\) and iteration limit \(N\), let \(w_N\) be
-the bit length of \(N\). In \code{AdaptiveReferencePipeline},
-\code{AdaptiveReference.guard\_size} proves that the proposed
+the bit length of \(N\). In \code{HierarchicalReferencePipeline},
+\code{HierarchicalReference.guard\_size} proves that the proposed
 \code{guardBits} is the first multiple of 64 at least
 \(128+53+12+2w_N+128\). At the resulting full width \(P\),
 \code{guarded\_noise} gives
 \(2^{128}\nu\le2^{-(P_0+128+53+2w_N)}\) for \(\nu=2^{12-P}\).
 
-The model of \code{PlanAdaptive} starts with a valid base plan
+The model of \code{PlanHierarchical} starts with a valid base plan
 and the hardware compatibility decisions. The rounding bound for a
 custom request follows from \code{limbCeil\_spec}. For any accepted
 plan, \code{start\_preserved} proves that the starting engine is

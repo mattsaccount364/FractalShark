@@ -1,4 +1,4 @@
-\section{Return Maps for Reference Orbit Generation}
+\section{Hierarchical Return Maps for Reference Orbit Generation}
 \label{sec:ref-orbit-return-maps}
 
 At a deep zoom, constructing a single reference orbit can take
@@ -39,21 +39,26 @@ A \emph{jump} supplies some or all of those successors without
 the corresponding ordinary recurrence updates. The endpoint
 costs arithmetic of its own.
 
-Adaptive uses two ways to compute a return map. It can build a
+The name \emph{Hierarchical Return Maps} refers to reuse at different
+passage lengths. A longer passage can contain shorter jumps. A
+change of working precision is a separate decision. Even if no
+jump succeeds, ordinary steps can still use different widths.
+
+The generator can compute a return map in two ways. It can build a
 short polynomial from the original passage, or interpolate an
 endpoint from a few earlier passages of the same length. In the
-second case a passage that already contains short jumps can
+second case a passage containing short jumps can
 supply evidence for a much longer jump. The worked example in
 \cref{par:hybrid-five-passes} follows the first five passages at
 one deep zoom. It illustrates why the first large saving can
 occur late in a computation.
 
 The six selections in \cref{tab:reference-backends} use the same
-acceptance rules. The experimental default, \emph{Auto -- Adaptive},
+acceptance rules. The experimental default, \emph{Auto -- Hierarchical},
 chooses the engine for ordinary steps. Five manual choices pin
 that engine. Ordinary \emph{Auto} remains available for a
 conventional calculation. Pixel rendering and orbit storage are
-independent choices. Adaptive builds a fresh trajectory when a
+independent choices. Hierarchical builds a fresh trajectory when a
 new orbit is needed. Intermediate precision reuse has its own
 generators and controls. For measured construction times,
 including cases in which recovery cost more than the skipped
@@ -130,9 +135,9 @@ over the complex numbers. Rounding at different places can change
 the last digits of a finite orbit. A later cancellation can expose
 those digits in the leading word. Agreement of thousands of previous
 words is therefore insufficient evidence for the next one.
-Adaptive encloses \(S_j\) without executing a second full recurrence.
+Hierarchical encloses \(S_j\) without executing a second full recurrence.
 
-Adaptive uses one rounded pair for both the storage builder and the
+Hierarchical uses one rounded pair for both the storage builder and the
 stopping calculation. The host submits each pair, checks periodicity
 against the current derivative and viewport radius, and, if needed,
 updates the derivative and evaluates \eqref{eq:bailout-test}. A stop
@@ -186,7 +191,7 @@ capturing the earlier passage, and fitting its endpoint all cost
 work. In particular, a 320-bit CPU recurrence can finish an update
 in less time than it takes to record and bound that update. A GPU
 transform with thousands of limbs has a very different balance.
-For that reason Adaptive separates three kinds of decisions.
+For that reason Hierarchical separates three kinds of decisions.
 
 \begin{description}
 \item[Predictions.] Precision, the leading response of the prefix
@@ -276,7 +281,7 @@ a possible local retry writes to a second pair, retaining the old input.
 An exact ST or MT2 run can update \(x\) in place once both readers
 have taken their inputs. It writes the new \(y\) separately and swaps
 it in only after the two products finish. The ordinary CPU and GPU
-generators have their own loops. An Adaptive engine override fixes
+generators have their own loops. A Hierarchical engine override fixes
 the ordinary arithmetic throughout the attempt, including retries
 and recapture. It still permits a precision change or a checked jump.
 
@@ -362,7 +367,7 @@ binary64. A nonzero word must satisfy
 \end{equation}
 The distance includes an allowance for the subtraction used to
 measure it. An exact zero with zero uncertainty can pass directly.
-For a real parameter, Adaptive keeps the full-width recurrence
+For a real parameter, Hierarchical keeps the full-width recurrence
 and disables map proposals. The invariant imaginary coordinate
 is then exactly zero without assigning a relative tolerance to it.
 A native zero due to underflow requires \(|h|+a<\lambda\). At a
@@ -372,12 +377,12 @@ of the \emph{unprojected} finite target component at the renderer's
 spacing. The statement is an absolute bound in the subnormal range.
 A relative bound there, or bit equality to the result of a second
 conversion, would be stronger and does not follow.
-\Cref{subsec:proof-adaptive-accuracy} derives the normal-range result.
-\Cref{subsec:proof-adaptive-discovery} also bounds the difference
+\Cref{subsec:proof-hierarchical-accuracy} derives the normal-range result.
+\Cref{subsec:proof-hierarchical-discovery} also bounds the difference
 from a separately rounded ordinary sample on the same target.
 
 \paragraph{Checking a predicted copy.}
-After a near return, Adaptive compares new captures with the
+After a near return, Hierarchical compares new captures with the
 corresponding projected prefix. In the common case the sign,
 binade and leading 64 bits suffice. The check excludes a power
 of two, reserves space for an unseen suffix and any binary32
@@ -523,13 +528,13 @@ and the sample test unchanged.
 The \(2w_j\) term makes the normalized extra rounding allowances
 summable. A proof gives a total below one half of a normalized
 unit over any finite prefix starting at \(j=1\)
-(\cref{subsec:proof-adaptive-accuracy}). Nonlinear amplification,
+(\cref{subsec:proof-hierarchical-accuracy}). Nonlinear amplification,
 transfers, and departures from the suggested widths require their
 own allowances. The acceptance test always uses the actual errors.
 
 \paragraph{Where a step runs.}
 When CUDA is available and the full width fits the device,
-\emph{Auto -- Adaptive} starts on the CPU below \(T=12{,}288\) bits.
+\emph{Auto -- Hierarchical} starts on the CPU below \(T=12{,}288\) bits.
 CPU stages use MT2 from 640 bits with at least two logical processors
 and workers available, and ST otherwise. A resident device stage can
 shrink to 129 active
@@ -540,7 +545,7 @@ precision and residency alone. The ordinary Auto policy in
 \cref{subsec:gpu-product-routing} also prices the length of the job.
 
 When GPU calculation is bypassed or the initial request exceeds
-524,288 device words, Auto -- Adaptive selects the CPU engine once
+524,288 device words, Auto -- Hierarchical selects the CPU engine once
 for the reference. It applies the same 640-bit and two-processor
 test at the initial width. A later width reduction can then leave
 the worker in place. An explicit engine selection bypasses these
@@ -552,7 +557,7 @@ its tables. A Direct Convolution stage can retain its allocation for
 a reduction of less than a quarter of the storage width in the same
 bucket. Consequently a lower requested precision need not save a
 single transform or launch. When an earlier prefix predicts a
-contraction in the next two batches, Adaptive can retain extra
+contraction in the next two batches, Hierarchical can retain extra
 limbs. In the matched prefix, let \(F_r\) be the product of the
 first \(r\) predicted factors \(2|H_j|\) from the current offset.
 For a proposed downshift the planner reserves
@@ -588,7 +593,7 @@ for binary64. The actual capture fits the available grid. A narrow
 window can settle most sample tests while the recurrence on the
 device still uses hundreds of thousands of bits.
 
-If Adaptive finds a promising CPU polynomial, it can acquire the
+If Hierarchical finds a promising CPU polynomial, it can acquire the
 training prefix in a single extra pass on the original grid with
 window \(C\). Every published pair must match its earlier value,
 and the recaptured states must pass the domain checks. Failure
@@ -670,7 +675,7 @@ width. The live cursor stays at \(S_p\) and the stopping driver sees
 no repeated rows. After the join the planner processes the history
 in order, saving earlier record lengths and computing
 \eqref{eq:hybrid-gain} before proposing the first fit. Only then can
-a reduced ordinary width be requested. \Cref{subsec:proof-adaptive-discovery}
+a reduced ordinary width be requested. \Cref{subsec:proof-hierarchical-discovery}
 gives the assumptions behind this reconstruction.
 
 \subsection{Fitting a polynomial along one passage}
@@ -713,7 +718,7 @@ the trial uses
 \(m=\min(4,\max(1,\lceil q_1/k\rceil))\) terms. If four terms
 do not meet the estimate, the trial is speculative. It must still
 bound all omitted powers and pass the ordinary acceptance checks.
-Adaptive with an available training history also tries shorter record
+Hierarchical with an available training history also tries shorter record
 prefixes, longest eligible first, at most once per binary length scale.
 A shortened fit must pass the four-term estimate and certify its
 first endpoint while the original cursor is still available.
@@ -728,7 +733,7 @@ series. It can lose opportunities. For example, 1,058 and 1,901
 belong to the same interval. A smaller nonlinear response at 1,058
 can make four terms sufficient there even when they would not
 suffice at 1,901. The calculation in
-\cref{subsec:proof-adaptive-discovery} illustrates the distinction
+\cref{subsec:proof-hierarchical-discovery} illustrates the distinction
 between a degree estimate and an accepted continuation. A shortened
 proposal alone cannot trigger the reconstruction of a very wide
 history from narrow samples.
@@ -828,7 +833,7 @@ radius to a later visit could invalidate a second level.
 Once an unshifted map has passed the interior test, only the
 current endpoint disk and the fixed fit enter the next application.
 Updating the precision forecast for every copy can cost more than
-the recurrence it replaces at small working widths. Adaptive keeps
+the recurrence it replaces at small working widths. Hierarchical keeps
 the fitted prefix fixed and records one full endpoint disk per
 completed block. For \(b\) applications of a length-\(p\) map, the
 additional history then has \(b\) rows instead of \(bp\). The
@@ -874,14 +879,14 @@ A GPU-started trajectory expands the run and updates the forecast
 row by row upon leaving it. Protected passages update the forecast
 as they go. Both paths consider an endpoint outside its domain for
 a shorter fit before including that endpoint in the next forecast.
-See \cref{subsec:proof-adaptive-discovery} for the scope of the summary
+See \cref{subsec:proof-hierarchical-discovery} for the scope of the summary
 identity and the separate guarantee for reconstructed rows.
 
 \paragraph{Protecting a sensitive prefix.}
 A close return can place a tiny product across a rounding boundary
 when added to \(c_\star\). The resulting low bits can dominate the
 state much later. For a long candidate with a full
-history, Adaptive estimates how much of the next passage should
+history, Hierarchical estimates how much of the next passage should
 use ordinary full-width steps before any approximation. An error
 injected at position \(j\) has approximate linear weight
 \(\prod_{i=j}^{p-1}2L_i\) at \(p\). A backward scan sums these
@@ -975,7 +980,7 @@ cannot rely on the earlier annotations. Equal lengths or similar
 inputs alone give no such permission.
 
 \paragraph{Leaving a fit.}
-When a block run ends, Adaptive resumes ordinary recurrence from the
+When a block run ends, Hierarchical resumes ordinary recurrence from the
 last accepted endpoint with its full uncertainty. When a shifted fit
 declines after a protected prefix, the current ordinary cursor is
 already available. In either case the next ordinary step obeys
@@ -1064,7 +1069,7 @@ possible sharing depend on the intervening trajectory.
 At very high precision the first coefficient of a useful map can
 itself require hundreds of thousands of bits. Updating it at every
 interior position would replace one expensive recurrence with another.
-Adaptive can instead observe how earlier passages \emph{ended}.
+Hierarchical can instead observe how earlier passages \emph{ended}.
 The input and output of each passage give one sample of a common
 polynomial. A few well placed samples can determine the next
 endpoint to sufficient accuracy. A separate scan of small projected
@@ -1214,7 +1219,7 @@ if the exponent cannot be represented.
 Only the analytic term shrinks. The original disk still governs
 the finite trajectories, the stored words and the sensitivity
 to the starting state. All observation errors and arithmetic
-residuals are paid in full. \Cref{par:proof-adaptive-radius}
+residuals are paid in full. \Cref{par:proof-hierarchical-radius}
 derives the larger radius and its limits.
 
 \paragraph{Choosing how many observations to use.}
@@ -1388,7 +1393,7 @@ recurrence nor the component allowance in \eqref{eq:hybrid-sample}
 is multiplied by that factor. A value that rounds correctly today could otherwise
 exhaust the precision needed millions of steps later. The total
 radius must still pass the domain and both component checks.
-\Cref{subsec:proof-interpolated-return,par:proof-adaptive-guard}
+\Cref{subsec:proof-interpolated-return,par:proof-hierarchical-guard}
 derive the endpoint and continuation bounds. For a measured
 comparison with both ordinary widths see
 \cref{subsec:measure-wide-hybrid}.
@@ -1408,7 +1413,7 @@ bound independently. For example, six observations supply five such jobs
 because the zero node supplies the initial value \(y_0\). For a
 multi-term evaluation, CPU MT2, CPU MT3 and both GPU engines use at most
 \(\min(n-1,h,16)\) CPU threads including the caller, where \(h\) is the
-number of available logical processors. Auto -- Adaptive follows the
+number of available logical processors. Auto -- Hierarchical follows the
 selected engine. The GPU can continue its speculative batch while
 the CPU works. A parallel CPU stage first releases its product workers.
 
@@ -1449,7 +1454,7 @@ precision reaches \(524{,}288\) bits (8,192 MPIR limbs), the
 calling lane can use the GPU for scalar products while the other
 lanes work on their denominators. The threshold is an execution
 choice based on the transfer cost in the endpoint measurements
-of \cref{tab:adaptive-endpoint-products}. It does not depend on
+of \cref{tab:hierarchical-endpoint-products}. It does not depend on
 the view or the iteration number. At least 256 limbs of each
 factor must survive the input clipping described below. The arithmetic remains the same as
 for a host product at the selected precision. In particular,
@@ -1492,7 +1497,7 @@ overflow check travel back to the host. Final normalization,
 truncation, complex division and error checks remain on the host. The scratch allocation
 and roots are reusable across shorter products. An unsupported
 size or unavailable device workspace leaves the product with
-MPIR. \Cref{par:proof-adaptive-products} states the arithmetic
+MPIR. \Cref{par:proof-hierarchical-products} states the arithmetic
 contract and its implementation assumptions.
 
 A useful storage estimate counts the active endpoint inputs
@@ -1717,7 +1722,7 @@ A nested fit can have just a few nodes. For \(k\) nonzero nodes
 it initially reserves
 \(2+\lceil\log_2(k+1)\rceil\) bits. The estimate allows for
 both ordinates in each centered difference, their sum, and
-rounding. \Cref{par:proof-adaptive-conditioning} derives the
+rounding. \Cref{par:proof-hierarchical-conditioning} derives the
 factor. A proposal that passes still has to satisfy the same
 outward error bound, component checks and continuation rule as
 every other interpolation. The estimate affects which jump the
@@ -1786,7 +1791,7 @@ recurrence count stayed at 28,835,840. The endpoint and
 publication still took 8.99~s in the bounded test. The next
 1,024 pairs came from a length-4,538,869 map and counted
 toward skipped steps without completing another jump.
-\Cref{tab:adaptive-nested-retry} gives the cumulative counts.
+\Cref{tab:hierarchical-nested-retry} gives the cumulative counts.
 The first two passages took over 93\% of the elapsed time.
 Consequently a schedule that obtains the longest jump at the
 cost of many early short jumps can lose overall.
@@ -1803,7 +1808,7 @@ At most one length occupies each interval \([2^i,2^{i+1})\),
 so the total number scanned before reaching index \(N>0\)
 is less than \(4N\). The scan cost, arithmetic checks, publication
 of every point and unused GPU lookahead still count toward elapsed
-time. \Cref{par:proof-adaptive-promotion} gives the margin and work
+time. \Cref{par:proof-hierarchical-promotion} gives the margin and work
 proofs.
 
 The following distinctions help explain a run with little reuse.
@@ -1868,7 +1873,7 @@ signs. On the GPU the fixed addend can move down one binade. The
 test uses the finer active grid and charges the loss at the bottom
 of the storage bucket separately. Equality of the next active
 operands suffices even when unused storage digits differ. These
-are sufficient conditions proved in \cref{subsec:proof-adaptive-rejoin}.
+are sufficient conditions proved in \cref{subsec:proof-hierarchical-rejoin}.
 
 Only a successful full-width test on the target arithmetic can
 clear an inherited error by this rule. The old endpoint retains
@@ -1914,12 +1919,12 @@ restart from zero.
 A terminal failure can still occur, for instance when no exact
 checkpoint is available and the enclosure crosses zero. Failure
 to establish the bound says nothing definite about the accuracy of
-the rejected word. The default \emph{Fail on Adaptive restart}
+the rejected word. The default \emph{Fail on Hierarchical restart}
 raises an exception at the replacement boundary. The interactive
 worker reports the failure and retains the last completed image.
 The user can select ordinary \emph{Auto} and retry. A command-line
 job reports failure. A cached ordinary replacement from an earlier
-permissive run cannot satisfy a strict Adaptive request.
+permissive run cannot satisfy a strict Hierarchical request.
 
 With the check disabled, a discarded attempt may restart at
 \(z_0=0\) with a fresh builder and derivative. ST, MT2 and MT3
@@ -1929,11 +1934,11 @@ An automatic GPU start with HDR output uses the ordinary GPU
 product policy. CPU recovery otherwise uses the applicable
 periodic CPU generator. Replacement arithmetic and stopping
 follow that generator's policy. Render Details distinguishes the
-selection, producer and Adaptive outcome. The console identifies
+selection, producer and Hierarchical outcome. The console identifies
 the rejected component and index and the cost of discarded work.
 
 Scaled references requiring extra glitch flags go directly to ST +
-Periodicity under Auto -- Adaptive. A forced Adaptive selection
+Periodicity under Auto -- Hierarchical. A forced Hierarchical selection
 requires a supported sample format. Double-float consumers
 use the corresponding binary64 source before conversion. The
 guarantees here end at the source pairs submitted to the storage
@@ -2008,14 +2013,14 @@ the number of samples within each block.
 
 \paragraph{Comparing against an ordinary orbit.}
 A word comparison first fixes the parameter, initial engine,
-arithmetic width and output format. In particular, Adaptive on MT2
+arithmetic width and output format. In particular, Hierarchical on MT2
 can be compared to ordinary MT2 even if ordinary Auto would choose
 MT3. A separate comparison with Auto measures
 the user's actual alternative. It can exercise different arithmetic
 and a different observation schedule.
 
 For example, suppose the iteration limit \(n>0\) is reached without
-a period or escape. The Adaptive driver issues \(S_1,\ldots,S_n\).
+a period or escape. The Hierarchical driver issues \(S_1,\ldots,S_n\).
 ST and MT2 also publish on the current step. Ordinary MT3 observes
 the preceding worker result. Its first loop body fills the pipeline
 and the other \(n-1\) bodies publish \(S_1,\ldots,S_{n-1}\) in the
@@ -2052,13 +2057,13 @@ can overstate the total reference time.
 
 \begin{table}[!htbp]
 \centering
-\caption[Examples of Adaptive return-map work]{Logical successor
+\caption[Examples of Hierarchical return-map work]{Logical successor
 counts for HDR binary64 references. The two rightmost columns
 count CPU recurrence updates and physical GPU points, including
 prefix reconstruction, unused lookahead and recapture. Neither
 counts coefficient products. The deep comparisons recorded
 physical GPU work separately and are detailed in
-\cref{tab:hybrid-lengths,tab:adaptive-nested-full}.}
+\cref{tab:hybrid-lengths,tab:hierarchical-nested-full}.}
 \label{tab:return-map-work}
 \smallskip
 \small
@@ -2123,12 +2128,12 @@ to \(669{,}772-593{,}920=75{,}852\) device points relative to
 one per successor. None of the four jumps incurs a replay.
 A comparison at a different projection precision or with a
 different final batch can give a different count.
-\Cref{subsec:adaptive-nested-smaller} compares the same workload
+\Cref{subsec:hierarchical-nested-smaller} compares the same workload
 before and after the change in node selection.
 
 \paragraph{Counting the cost of a fit.}
 View~35 is a near-center case at \(P=4{,}928\) bits. In the
-Auto -- Adaptive example the ordinary work uses MT2. Its 147,354
+Auto -- Hierarchical example the ordinary work uses MT2. Its 147,354
 successors include the seed and 40,320 protected steps. Eight
 accepted endpoints and 304,914 copied interiors replace 304,922
 ordinary steps, about \(67.4\%\) of the 452,276 successors.
@@ -2145,7 +2150,7 @@ affect its leading digits. The ordinary ST and MT2 component
 multiplied by \(2^{2550}\) is approximately \(-0.82681\). The
 corresponding MT3 value is \(-0.83264\), and the two ordinary
 GPU products give \(-1.36835\). The regression in
-\cref{sec:testing} compares every Adaptive component with the
+\cref{sec:testing} compares every Hierarchical component with the
 appropriate ordinary calculation. These values alone do not rank
 the engines by distance from the mathematical orbit.
 
@@ -2196,7 +2201,7 @@ a margin of 22,920 before reconstruction. Charging another
 \emph{additional} scalar products. Many coefficients are much
 narrower than the orbit. Squares, mixed widths, serial joins,
 parallel reconstruction and transfers also have different costs.
-\Cref{subsec:proof-adaptive-segments,subsec:proof-adaptive-discovery}
+\Cref{subsec:proof-hierarchical-segments,subsec:proof-hierarchical-discovery}
 check the identities under the stated assumptions. Neither a skipped
 step nor a saved product is a measurement of wall time.
 
@@ -2212,7 +2217,7 @@ A chain may change lengths many times without ever using a prefix
 that contains a jump.
 
 Consider the full-width comparisons of
-\cref{tab:adaptive-nested-full}. Views~32 and~33 stopped at
+\cref{tab:hierarchical-nested-full}. Views~32 and~33 stopped at
 the same index, 22,680,804. Their arithmetic targets were
 811,904 and 1,080,896 bits, respectively. Both used the same
 rule for funding an interpolation. \Cref{tab:hybrid-lengths}

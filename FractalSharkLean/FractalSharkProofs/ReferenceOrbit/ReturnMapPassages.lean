@@ -18,7 +18,7 @@ Neither fact supplies high-precision interpolation observations. -/
 namespace FractalSharkProofs.ReferenceOrbit.ReturnMapPassages
 noncomputable section
 
-open AdaptiveReturnMap InterpolatedReturnMap ReturnMapGeometry
+open HierarchicalReturnMap InterpolatedReturnMap ReturnMapGeometry
 
 /-- Spare radius at the current occurrence of a word. It covers both
 the component's error after one more displacement and the magnitude

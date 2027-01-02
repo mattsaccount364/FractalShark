@@ -1,19 +1,19 @@
 add_library(FractalSharkLib STATIC)
 
 target_sources(FractalSharkLib PRIVATE
-    FeatureFinder/Detail/FeatureFinderAdaptiveMaps.h
-    FeatureFinder/Detail/FeatureFinderAdaptiveState.h
-    FeatureFinder/Detail/FeatureFinderAdaptiveTrajectory.h
+    FeatureFinder/Detail/FeatureFinderHierarchicalMaps.h
+    FeatureFinder/Detail/FeatureFinderHierarchicalState.h
+    FeatureFinder/Detail/FeatureFinderHierarchicalTrajectory.h
     FeatureFinder/Detail/FeatureFinderDerivativeMath.h
     FeatureFinder/FeatureFinder.cpp
     FeatureFinder/FeatureFinder.h
     FeatureFinder/FeatureFinderCheckpoint.h
-    FeatureFinder/FeatureFinderAdaptive.cpp
-    FeatureFinder/FeatureFinderAdaptive.h
-    FeatureFinder/FeatureFinderAdaptiveCheckpoint.cpp
-    FeatureFinder/FeatureFinderAdaptiveMaps.cpp
-    FeatureFinder/FeatureFinderAdaptivePolynomial.cpp
-    FeatureFinder/FeatureFinderAdaptiveTrajectory.cpp
+    FeatureFinder/FeatureFinderHierarchical.cpp
+    FeatureFinder/FeatureFinderHierarchical.h
+    FeatureFinder/FeatureFinderHierarchicalCheckpoint.cpp
+    FeatureFinder/FeatureFinderHierarchicalMaps.cpp
+    FeatureFinder/FeatureFinderHierarchicalPolynomial.cpp
+    FeatureFinder/FeatureFinderHierarchicalTrajectory.cpp
     FeatureFinder/FeatureFinderMode.h
     FeatureFinder/FeatureFinderOrchestrator.cpp
     FeatureFinder/FeatureFinderOrchestrator.h
@@ -22,15 +22,15 @@ target_sources(FractalSharkLib PRIVATE
     FeatureFinder/RefOrbitEndpointEvaluator.cpp
     FeatureFinder/RefOrbitEndpointEvaluator.h
 
-    RefOrbit/RefOrbitAdaptiveCapture.h
-    RefOrbit/RefOrbitAdaptiveFit.cpp
-    RefOrbit/RefOrbitAdaptiveGenerator.cpp
-    RefOrbit/RefOrbitAdaptiveGenerator.h
-    RefOrbit/RefOrbitAdaptiveInterpolation.cpp
-    RefOrbit/RefOrbitAdaptiveInterpolation.h
-    RefOrbit/RefOrbitAdaptivePolynomial.h
-    RefOrbit/RefOrbitAdaptiveRounding.h
-    RefOrbit/RefOrbitAdaptiveTrajectory.h
+    RefOrbit/RefOrbitHierarchicalCapture.h
+    RefOrbit/RefOrbitHierarchicalFit.cpp
+    RefOrbit/RefOrbitHierarchicalGenerator.cpp
+    RefOrbit/RefOrbitHierarchicalGenerator.h
+    RefOrbit/RefOrbitHierarchicalInterpolation.cpp
+    RefOrbit/RefOrbitHierarchicalInterpolation.h
+    RefOrbit/RefOrbitHierarchicalPolynomial.h
+    RefOrbit/RefOrbitHierarchicalRounding.h
+    RefOrbit/RefOrbitHierarchicalTrajectory.h
     RefOrbit/RefOrbitMT2.h
     RefOrbit/RefOrbitBackendPolicy.cpp
     RefOrbit/RefOrbitBackendPolicy.h
@@ -145,9 +145,9 @@ target_link_libraries(FractalSharkLib PUBLIC OpenGL::GL OpenGL::GLU)
 # Outward error bounds require binary64 operation ordering without fast-math rewrites.
 set(return_map_sources
     RefOrbit/RefOrbitPrecision.cpp
-    RefOrbit/RefOrbitAdaptiveFit.cpp
-    RefOrbit/RefOrbitAdaptiveGenerator.cpp
-    RefOrbit/RefOrbitAdaptiveInterpolation.cpp
+    RefOrbit/RefOrbitHierarchicalFit.cpp
+    RefOrbit/RefOrbitHierarchicalGenerator.cpp
+    RefOrbit/RefOrbitHierarchicalInterpolation.cpp
     ReturnMap/ReturnMapErrorBound.cpp
 )
 if(MSVC)

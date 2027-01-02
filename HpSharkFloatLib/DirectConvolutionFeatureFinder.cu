@@ -41,7 +41,7 @@ __maxnreg__(CaptureRegisterLimit)
 
 template <class P>
 typename Session<P>::Plan
-Session<P>::SelectAdaptiveFeatureFinder(uint32_t active)
+Session<P>::SelectHierarchicalFeatureFinder(uint32_t active)
 requires(P::EnableFeatureFinder)
 {
     auto plan =
@@ -52,7 +52,7 @@ requires(P::EnableFeatureFinder)
 
 template <class P>
 void
-Session<P>::AdvanceAdaptiveFeatureFinder(uint32_t count, FeatureFinderWindow window)
+Session<P>::AdvanceHierarchicalFeatureFinder(uint32_t count, FeatureFinderWindow window)
 requires(P::EnableFeatureFinder)
 {
     auto &s = *m_Storage;
@@ -62,7 +62,7 @@ requires(P::EnableFeatureFinder)
     void *args[]{&device, &work, &s.Active, &steps, &window};
     HpShark::RefOrbitArithmetic::CheckCuda(
         cudaLaunchCooperativeKernel(s.Kernel, s.Blocks, Threads, args, s.Shared, nullptr),
-        "cudaLaunchCooperativeKernel(Adaptive Newton columns)");
+        "cudaLaunchCooperativeKernel(Hierarchical Newton columns)");
     // The common capture owner waits for progress before reading any row.
 }
 

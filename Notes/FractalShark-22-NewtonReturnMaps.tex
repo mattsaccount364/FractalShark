@@ -1,4 +1,4 @@
-\section{Adaptive Return Maps for Newton--Raphson Refinement}
+\section{Hierarchical Return Maps for Newton--Raphson Refinement}
 \label{sec:newton-return-maps}
 
 A search for a center of period \(p\) solves \(F(c)=z_p(c)=0\).
@@ -8,8 +8,8 @@ of the critical orbit. For example, six corrections of a period
 before a separate final check. Repeated passages close to the
 critical point provide an opportunity to reduce that work.
 
-Choosing \emph{Auto -- Adaptive (Experimental)} or one of the four
-manual Adaptive engines in \emph{NR Inner Loop} replaces Phase~B of
+Choosing \emph{Auto -- Hierarchical (Experimental)} or one of the four
+manual Hierarchical engines in \emph{NR Inner Loop} replaces Phase~B of
 \cref{subsec:ff-design}. Phase~A supplies the same period, seed,
 search radius and target precision. The default \emph{Auto} keeps
 the ordinary solver. Both families permit serial CPU, multithreaded
@@ -221,7 +221,7 @@ value residual alone cannot establish the accuracy of a quotient.
 
 \begin{table}[!htbp]
 \centering
-\caption[Training products for adaptive refinement]{Complex
+\caption[Training products for hierarchical refinement]{Complex
 products per serial training iteration. Each count includes one
 base square, multiplication of the active coefficients by \(2Z_j\),
 and one product for each distinct unordered pair in \(P_j^2\).
@@ -279,7 +279,7 @@ for its first four diagonals. The schedule depends on the power
 and the training grid, independently of the enclosing degree.
 Clipping, accumulated arithmetic error and the analytic remainder
 still enter the acceptance checks. The sufficient bound in
-\cref{subsec:proof-newton-adaptive-precision} explains when the
+\cref{subsec:proof-newton-hierarchical-precision} explains when the
 input powers offset the precision reduction.
 
 \paragraph{Sharing work between nested lengths.}
@@ -686,7 +686,7 @@ For either bound \(2^e\), a helpful factor can save at most
 the sum over all available pairs is insufficient. A vanishing
 difference goes through the more detailed evaluation. A gap in
 the slopes alone cannot exclude a useful value approximation.
-\Cref{subsec:proof-newton-table,subsec:proof-newton-adaptive}
+\Cref{subsec:proof-newton-table,subsec:proof-newton-hierarchical}
 give the analytic and arithmetic arguments.
 
 \paragraph{When to collect more visits.}
@@ -737,13 +737,13 @@ storage and quadratically in checked divisions. In contrast to
 the reference count in
 \cref{subsec:hybrid-jumps}, the count here includes the entrance
 at zero. Rebuilding at a different scale incurs a separate
-cost. The bound in \cref{subsec:proof-newton-adaptive} explains
+cost. The bound in \cref{subsec:proof-newton-hierarchical} explains
 why closer labels can reduce the analytic remainder while the
 noise test remains necessary. A failed proposal leaves ordinary
 recurrence and other checked lengths available.
 
 \subsection{Choosing precision and an engine}
-\label{subsec:newton-adaptive-width}
+\label{subsec:newton-hierarchical-width}
 
 A usable jump needs enough precision for the next difficult
 return. The problem is visible even in a short prefix of View~32.
@@ -816,8 +816,8 @@ Local errors are charged at the width actually used. The slope
 forecast cannot predict all later cancellations.
 
 \paragraph{Ordinary stretches.}
-An explicit \emph{CPU ST -- Adaptive}, \emph{CPU MT -- Adaptive},
-\emph{GPU Direct -- Adaptive} or \emph{GPU NTT -- Adaptive} selection
+An explicit \emph{CPU ST -- Hierarchical}, \emph{CPU MT -- Hierarchical},
+\emph{GPU Direct -- Hierarchical} or \emph{GPU NTT -- Hierarchical} selection
 fixes the ordinary recurrence engine. The selection applies to
 every attempt, including a fresh retry, a pass without jumps and
 the independent validation. The width proposal, jump acceptance and
@@ -826,7 +826,7 @@ calling thread. Forced GPU evaluation requires CUDA and room for
 \(B\) bits in the selected engine, even for a narrow first stage.
 The solver reports an unavailable forced product.
 
-For \emph{Auto -- Adaptive}, the remaining length, working width,
+For \emph{Auto -- Hierarchical}, the remaining length, working width,
 available processors and CUDA availability feed the policy of
 \cref{subsec:ff-inner-gpu} at each stage. The guarded pass uses the
 whole period for this CPU versus GPU decision. On a GPU the product
@@ -841,11 +841,11 @@ and evaluates candidate jumps. A full state transfer occurs at
 a jump, a width change, a checkpoint, a requested anchor or
 the end of the pass.
 
-Auto -- Adaptive can enlist the existing seven multiplication workers
+Auto -- Hierarchical can enlist the existing seven multiplication workers
 earlier than Auto on a CPU stage. Three products update \(Z\)
 and four update \(D\), all from the same old triple. The caller
 advances \(Q\) while the workers compute the products. If the
-ordinary choice is serial, \code{SelectAdaptiveTeam} switches
+ordinary choice is serial, \code{SelectFeatureFinderHierarchicalTeam} switches
 to this team when at least eight logical processors are available,
 the coordinate width is at least \(4{,}096\) bits and at least
 \(2{,}048\) steps remain. A mapped stage counts the remaining
@@ -854,7 +854,7 @@ scan counts only the steps to the next divisor check. The
 thresholds govern scheduling and leave the arithmetic widths
 and the GPU choice unchanged. The fit and the ordinary recurrence
 borrow the same workers at separate times.
-When Auto -- Adaptive selects a serial CPU recurrence, a second
+When Auto -- Hierarchical selects a serial CPU recurrence, a second
 logical processor can consume the error bounds concurrently
 for batches of at least 256 steps. The producer publishes
 immutable groups of 32 observations with a release store.
@@ -867,10 +867,10 @@ CPU MT already uses the product team.
 \paragraph{Comparing the two automatic choices.}
 For the same seed, the target \(P_c\) is the same. Ordinary Auto
 selects a CPU or GPU backend using \(p\) and \(P_c\) before refinement.
-Adaptive prices each mapped suffix at its current width and can promote
+Hierarchical prices each mapped suffix at its current width and can promote
 a serial CPU span to the product team. For example, \(P_c=5{,}003\)
 gives \(B=5{,}184\) bits, or 162 words. With eight logical processors,
-ordinary Auto selects ST. Auto -- Adaptive can use the team on a
+ordinary Auto selects ST. Auto -- Hierarchical can use the team on a
 2,048-step span and ST on a shorter span at the same width.
 A comparison of automatic choices measures the complete policies.
 Matching the manual engine across solvers holds the product fixed
@@ -892,7 +892,7 @@ components before the update. Let \(\delta_z,\delta_D,\delta_Q\)
 cover the local arithmetic and parameter conversion errors at that
 step. Factoring differences in \eqref{eq:newton-jet-step} gives
 \begin{equation}
- \label{eq:newton-adaptive-errors}
+ \label{eq:newton-hierarchical-errors}
  \begin{aligned}
  e_z^+ &= (2A_z+e_z)e_z+\delta_z,\\
  e_D^+ &= 2\bigl((A_z+e_z)e_D+A_D e_z\bigr)+\delta_D,\\
@@ -907,7 +907,7 @@ value and \(2^{12-w_D}(1+A_D)\) for the slope. The curvature allowance is
 \(2^{8-h}(A_zA_Q+A_D^2)\) for an HDR significand of \(h\) bits
 (53 on the CPU, 24 in the device budget). Stage transfers have
 separate allowances. These local allowances are assumptions of
-the model in \cref{subsec:proof-newton-adaptive}, with the
+the model in \cref{subsec:proof-newton-hierarchical}, with the
 refinement below for CPU products. An increase in width does
 not erase earlier errors.
 
@@ -1094,14 +1094,14 @@ selection and cache rules. A valid cached render orbit may
 therefore remain in use after a fresh numerical check.
 
 \paragraph{Interruption and restart.}
-Each Adaptive selection has a separate checkpoint. The automatic
+Each Hierarchical selection has a separate checkpoint. The automatic
 choice reads \code{nr\_adaptive\_\allowbreak checkpoint.bin}.
 A manual choice inserts \code{cpu\_st\_}, \code{cpu\_mt\_},
 \code{gpu\_direct\_} or \code{gpu\_ntt\_} before the last part
 of that name. For CPU MT the resulting file name is
 \code{nr\_adaptive\_\allowbreak cpu\_mt\_\allowbreak checkpoint.bin}.
 The ordinary choices share \code{nr\_checkpoint.txt}
-(\cref{subsec:ff-checkpoint}). A cached Adaptive result also
+(\cref{subsec:ff-checkpoint}). A cached Hierarchical result also
 requires the same selection.
 The binary file records the original seed, radius, scale, period,
 requested bits, current coordinate, pass, accuracy goal, width,
@@ -1146,4 +1146,4 @@ Deferred interiors charge expansion only when another map
 needs them. Counts of deferred tables, fit fallbacks, retries
 and width changes help explain the remaining cost. A high
 skip fraction alone gives no time guarantee
-(\cref{subsec:proof-newton-adaptive-work}).
+(\cref{subsec:proof-newton-hierarchical-work}).

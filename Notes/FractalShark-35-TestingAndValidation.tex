@@ -14,7 +14,7 @@ regressions, including explicitly selected CUDA cases.
 \code{HpSharkFloatTest} checks the high-precision GPU arithmetic
 that supplies reference samples (\cref{subsec:ref-orbit-gpu}).
 The final image checks how those pieces work together.
-The Windows Release measurements in \cref{sec:adaptive-measurements}
+The Windows Release measurements in \cref{sec:hierarchical-measurements}
 pair the timing results with independent checks on reference words,
 pixel counts and refined coordinates.
 
@@ -41,12 +41,12 @@ useful investigation starts at the first observable discrepancy and
 checks the inputs to that stage.
 
 \paragraph{Testing a hybrid reference.}
-The cases in \code{TestRefOrbitAdaptive.cpp} check the actual
+The cases in \code{TestRefOrbitHierarchical.cpp} check the actual
 projections, storage, stopping, checkpoint recovery and restart
 separately from the rendered image. View~35 at 4,928 bits distinguishes
 the starting engines even though the earlier HDR binary32 pairs
-agree. \code{AdaptiveReturnMap\_\allowbreak Period452276Cpu} and
-\code{AdaptiveReturnMap\_\allowbreak Period452276Gpu} compare both
+agree. \code{HierarchicalReturnMap\_\allowbreak Period452276Cpu} and
+\code{HierarchicalReturnMap\_\allowbreak Period452276Gpu} compare both
 components throughout the orbit with their respective ordinary
 references. They align the HDR exponents, check the terminal return
 and period, require actual skipped work and exclude full restart
@@ -55,28 +55,27 @@ within a protected prefix. Agreement to within a spacing of a
 rounded control is a regression check. The strict bound against the
 finite unprojected state has separate arithmetic premises.
 
-\code{AdaptiveReturnMap\_\allowbreak View28Orbit} checks the
+\code{HierarchicalReturnMap\_\allowbreak View28Orbit} checks the
 320-bit reference for View~28 with both Auto selections. The
 checksums include both HDR binary64 significands and both
-exponents, including the origin. Adaptive must complete 55
+exponents, including the origin. Hierarchical must complete 55
 applications of the 16,045-step map and stop at \(Z_{898520}\)
 without a restart or a duplicate full projection buffer.
-\code{AdaptiveReturnMap\_\allowbreak View28Pixels} checks the
+\code{HierarchicalReturnMap\_\allowbreak View28Pixels} checks the
 iteration counts after conversion to HDR paired binary32 and
 LA~v3 rendering at \(1080\times1080\) with one sample per pixel.
 Setting \code{FS\_RETURN\_MAP\_VIEW28\_BENCH=1} adds eight
 alternating pairs of fresh reference builds after the correctness
 pass. Timing does not affect the verdict.
 
-\code{AdaptiveReturnMap\_\allowbreak ArithmeticGuard} checks
+\code{HierarchicalReturnMap\_\allowbreak ArithmeticGuard} checks
 the width decision in \cref{par:hybrid-guard}. It exercises a
 storage boundary, fixed precision, manual products, a short
 iteration limit and an actual automatic publication. The
 nominal MPIR precision must survive the widened computation.
 
-\code{AdaptiveReturnMap\_\allowbreak DevicePolynomial} checks the
-CUDA coefficient calculations independently against a high-precision
-host calculation. The distinction matters because correctly rounded
+\code{HierarchicalReturnMap\_\allowbreak DevicePolynomial} compares CUDA coefficients
+with an independent high-precision host calculation. The distinction matters because correctly rounded
 interiors alone give little information about subsequent endpoint
 error (\cref{subsec:proof-device-fit,subsec:proof-return-replay}).
 
@@ -85,7 +84,7 @@ Longer comparisons are opt-in extensions to Release tests run with
 Setting \code{FS\_RETURN\_MAP\_LONG=1} extends the View~30 MPIR
 comparison to 669,772 successors at 380,544 bits. The oracle
 independently advances the ST arithmetic on every step, even when
-Adaptive copies a whole interior. For a nonzero MPIR component
+Hierarchical copies a whole interior. For a nonzero MPIR component
 it derives the binary exponent from the highest occupied limb,
 reconstructs the actual HDR binary32 output and compares their
 absolute difference to the spacing at that exponent. Exact zero
@@ -103,15 +102,15 @@ For View~32,
 \code{FS\_RETURN\_MAP\_VIEW32\_WIDE=1} compares the fixed prefix
 with ST at the preset precision. The separate
 \code{FS\_RETURN\_MAP\_VIEW32\_FULL=1} test constructs complete
-HDR binary64 references using Adaptive and an ordinary GPU
+HDR binary64 references using Hierarchical and an ordinary GPU
 control at the same arithmetic width. It checks the period, counts, longest repeated run, presence of
 actual jumps, and every projected pair. It reports unequal pairs
 and permits adjacent values after aligning HDR exponents. The
 ordinary GPU comparison alone cannot establish the unprojected bound
-of \cref{subsec:proof-adaptive-accuracy}.
+of \cref{subsec:proof-hierarchical-accuracy}.
 
 The Release test
-\code{AdaptiveReturnMap\_\allowbreak View32DelayedFailure}
+\code{HierarchicalReturnMap\_\allowbreak View32DelayedFailure}
 compares the fitted polynomial and the publication gate against
 a direct MPIR prefix at 22,016 and 32,768 working bits.
 At the return \(17{,}726\), the first \(8{,}860\) HDR binary64
@@ -125,20 +124,20 @@ so many earlier matching samples leave the result undecided.
 \paragraph{Iteration limits and arithmetic guards.}
 The CPU test exercises both renderer ceilings. It also
 checks the full unsigned input to the planner in
-\code{AdaptiveReturnMap\_\allowbreak GuardPolicy},
+\code{HierarchicalReturnMap\_\allowbreak GuardPolicy},
 including each side of \(2^{31}\) and \(2^{63}\).
 For a fixed, eligible NTT allocation it checks the proposed
 reserve, effective width and available interpolation bits
 without constructing a reference of that length. The GPU test
-\code{AdaptiveReturnMap\_\allowbreak ArithmeticGuard} generates
+\code{HierarchicalReturnMap\_\allowbreak ArithmeticGuard} generates
 a short escaping reference with both counter sizes. A 64-bit
 limit of \(2^{32}+512\) must deliver 448 extra bits to the
 published reference. Truncation to the low word would give a
 limit of 512 and suppress the reserve entirely. The proof for
-the entire input range is in \cref{par:proof-adaptive-guard}.
+the entire input range is in \cref{par:proof-hierarchical-guard}.
 
 \paragraph{Wide interpolation and the View~33 regression.}
-\code{AdaptiveReturnMap\_\allowbreak InterpolationNodeBudget}
+\code{HierarchicalReturnMap\_\allowbreak InterpolationNodeBudget}
 keeps a synthetic history fixed while changing precision. The
 proposals exercise all five order ranges in \cref{subsec:hybrid-jumps}.
 An insufficient history and a shorter span with too little work
@@ -152,7 +151,7 @@ cancellation and collisions.
 
 Two additional Release GPU jobs require the exact name after
 \code{-{}-use-gpu -{}-run-long}. The
-\code{AdaptiveReturnMap\_\allowbreak MultiMillionDigits} job checks
+\code{HierarchicalReturnMap\_\allowbreak MultiMillionDigits} job checks
 a short NTT prefix against MPIR at ten million bits and checks a
 17-term endpoint at that width. It also evaluates all 128 nonzero
 terms at 2,200,000 bits. A separate quadratic calculation on a
@@ -166,7 +165,7 @@ Allow many minutes and several GiB of working space. The optional
 \code{FS\_RETURN\_MAP\_VIEW33\_WORDS} variable names an earlier
 native \code{RefOrbitSampleWords} trace including \(Z_0\).
 The comparison counts unequal pairs and checks adjacency after
-exponent alignment. Two Adaptive runs agreeing does not establish
+exponent alignment. Two Hierarchical runs agreeing does not establish
 the absolute error of either. For an independent comparison,
 set \code{FS\_RETURN\_MAP\_VIEW33\_FULL=1} when requesting
 \code{View33\_Reference}. It then builds a second file-backed
@@ -184,7 +183,7 @@ would amplify its ordinate error by the same factor. Other nodes
 are sufficient. The test requires the alternate choice to lead
 to a single checked endpoint enclosing the exact value.
 
-The CPU test \code{AdaptiveReturnMap\_\allowbreak InterpolationAnalyticRadius}
+The CPU test \code{HierarchicalReturnMap\_\allowbreak InterpolationAnalyticRadius}
 checks the two-node interpolation of \(F_2(t)=(1+t)^2+1\) at
 \(t=2^{-67}\) from \(0\) and \(2t\). The predicted point exceeds
 the true value by exactly \(t^2\). The outward error must contain
@@ -192,14 +191,14 @@ that difference after the 60-bit reduction in
 \eqref{eq:hybrid-radius}. The test also checks that a single
 later row with too little margin prevents enlargement.
 
-The GPU test \code{AdaptiveReturnMap\_\allowbreak InterpolationDeviceProducts}
+The GPU test \code{HierarchicalReturnMap\_\allowbreak InterpolationDeviceProducts}
 compares the sign, exponent, occupied limb count and each retained
 word with the host product. It includes both digit widths in
 \cref{par:hybrid-endpoint-products}, unequal inputs, maximum
 carries, precision clipping and a return to a shorter transform.
 An optional comparison of complete endpoints runs with
 \begin{lstlisting}
-FractalSharkTest.exe --use-gpu --run-long AdaptiveReturnMap_InterpolationTiming
+FractalSharkTest.exe --use-gpu --run-long HierarchicalReturnMap_InterpolationTiming
 \end{lstlisting}
 It compares the CPU team, a team with device products on the
 calling lane, and a single lane with device products. The latter
@@ -210,7 +209,7 @@ transfers and synchronization. They exclude the selection of
 the interpolation nodes and construction of the reference.
 
 \paragraph{A longer prefix containing shorter jumps.}
-The CPU test \code{AdaptiveReturnMap\_\allowbreak InterpolationHierarchy}
+The CPU test \code{HierarchicalReturnMap\_\allowbreak InterpolationHierarchy}
 exercises \cref{subsec:hybrid-promotion} with synthetic observations.
 At the first projected point the variation just exceeds half of
 the available margin. Reusing the same prefix twice must charge
@@ -228,7 +227,7 @@ succeed. Additional copies after the prefix was frozen cannot
 expand its allowance. The inputs exercise the selector
 independently of the geometry of any particular Mandelbrot orbit.
 
-The CPU test \code{AdaptiveReturnMap\_\allowbreak NestedOrbitOracle}
+The CPU test \code{HierarchicalReturnMap\_\allowbreak NestedOrbitOracle}
 uses the View~35 coordinate to check real orbit data at a smaller
 width. It deliberately withholds the first period of 452,276 as a
 candidate length, retaining the point as an observation. The
@@ -286,13 +285,13 @@ interactive checkpoint is unnecessary.
  writer. The orbit starts again at zero with no trained maps.
  A successful result must report a resume.
  \item[\code{View36\_Reference}.] Compare every HDR binary64
- component from automatic and pinned Adaptive NTT with the same ordinary GPU engine at the guarded
+ component from automatic and pinned Hierarchical NTT with the same ordinary GPU engine at the guarded
  width. Allow the same or an adjacent rounded word. Check the
  period with the origin included, require a majority of mapped
  steps and fewer than half a period of physical GPU samples,
  and reject a restart or replay.
  \item[\code{View36\_Pixels}.] Render independent automatic
- Adaptive, pinned Adaptive NTT and ordinary Auto sessions at \(1080\times1080\)
+ Hierarchical, pinned Hierarchical NTT and ordinary Auto sessions at \(1080\times1080\)
  with \(4\times4\) samples per pixel, HDR paired binary32,
  uncompressed orbits and LA~v3. The ordinary run uses the
  original precision. Check the stop and all \(18{,}662{,}400\)
@@ -302,17 +301,17 @@ The two orbit comparisons have different controls for the
 reason given in \cref{subsec:proof-hybrid-pipeline}. A separate
 \code{RefinementStudy} using a saved seed and
 \code{FS\_NEWTON\_CHECK\_SCAN} can also check the reported
-bounded result by full traversal (\cref{subsec:testing-adaptive-finder}). Timings
+bounded result by full traversal (\cref{subsec:testing-hierarchical-finder}). Timings
 and actual differences appear in \cref{subsec:measure-wide-hybrid}.
 
-\subsection{Testing work selection and recovery in Adaptive references}
-\label{subsec:testing-adaptive-reference}
+\subsection{Testing work selection and recovery in Hierarchical references}
+\label{subsec:testing-hierarchical-reference}
 
 The schedule in \cref{subsec:ref-return-decisions} can change the
 work even when it leaves every published pair unchanged. Testing
 therefore separates the arithmetic invariants from the observation
 of elapsed time. The following cases have the prefix
-\code{AdaptiveReturnMap\_}.
+\code{HierarchicalReturnMap\_}.
 \begin{description}
 \item[\code{DiscoveryIntervals} and \code{StreamingHandoff}.]
 A stop on the first useful return must not generate a training
@@ -335,7 +334,7 @@ These exercise a finite prefix at intermediate precision. The
 second case deliberately splits the coefficient training at a
 shorter length within the same binary length class. It checks
 domains and output bounds on each use.
-\Cref{subsec:proof-adaptive-discovery} explains the conditional work
+\Cref{subsec:proof-hierarchical-discovery} explains the conditional work
 saving. The case does not enable a second production cache or
 measure the sparse interpolation path of the full preset.
 \end{description}
@@ -350,9 +349,9 @@ purposes.
 \begin{description}
 \item[\code{auto,adaptive,matched}.]
 Each arm gets a fresh reference calculator. The first two request
-the ordinary and Adaptive automatic policies. The third uses the
+the ordinary and Hierarchical automatic policies. The third uses the
 ordinary engine with the initial arithmetic and width resolved
-for Adaptive. The timed operation constructs the reference from
+for Hierarchical. The timed operation constructs the reference from
 the same camera, excluding the LA tables and pixel work. The
 order reverses on alternate rounds and rotates after each pair.
 \code{FS\_REF\_ROUNDS} controls the number of timed rounds.
@@ -360,7 +359,7 @@ The default includes a separate warm-up pass. Setting
 \code{FS\_REF\_WARMED} omits it when the process has already
 initialized the GPU. No elapsed-time threshold controls a test.
 \item[\code{words}.]
-Build both the matched ordinary and Adaptive references in separate
+Build both the matched ordinary and Hierarchical references in separate
 directories. Check the represented coordinates, widths, row count
 and period. Compare both significand bit patterns and both HDR
 exponents at every index from zero through the last published row.
@@ -368,7 +367,7 @@ Report the number of unequal pairs. Fail for any nonadjacent
 component after aligning the exponents. This comparison is a
 regression check on two rounded results. The stronger statement
 about error relative to the unprojected state requires the
-hypotheses in \cref{subsec:proof-adaptive-discovery}.
+hypotheses in \cref{subsec:proof-hierarchical-discovery}.
 \item[\code{adaptive,auto} with \code{FS\_REF\_PIXELS} set.]
 Build and render each camera separately. Compare iteration counts
 before coloring at one sample per pixel. The fixed presets require
@@ -385,7 +384,7 @@ The 22 presets represent 15 neighborhoods. Views~3 and~4, 5 and~28,
 6 through~8, 11 with~31 and~35, and 12 with~14 form the nonsingleton
 groups. Closely related inputs should not count as independent
 evidence. For a time comparison take the median elapsed time for
-each arm at each location, divide the Adaptive median by the
+each arm at each location, divide the Hierarchical median by the
 baseline median and take geometric means within each neighborhood
 and then across neighborhoods. Report the individual losses as
 well. A ratio below one describes the aggregate cost on that set
@@ -403,12 +402,12 @@ cost of fitting. These related locations test sensitivity to small
 changes. They cannot determine the distribution of gains over
 all Mandelbrot parameters.
 
-\subsection{Adaptive Feature Finder checks}
-\label{subsec:testing-adaptive-finder}
+\subsection{Hierarchical Feature Finder checks}
+\label{subsec:testing-hierarchical-finder}
 
 A small initial residual can make an endpoint fixture much easier
-than an interactive search. The \code{AdaptiveNewton\_} tests in
-\code{TestFeatureFinderAdaptive.cpp} therefore use both prescribed
+than an interactive search. The \code{HierarchicalNewton\_} tests in
+\code{TestFeatureFinderHierarchical.cpp} therefore use both prescribed
 candidates and screen coordinates. \cref{sec:newton-return-maps}
 describes the two acceptance paths. To check an acceptance by
 bounds, the fixture reopens a completed checkpoint in a fresh
@@ -469,21 +468,21 @@ checks scalar and coefficient counts, storage reuse, and overlap
 of the resulting value, slope and curvature disks with a serial
 MPIR calculation (\cref{par:proof-newton-stream}).
 
-\code{AdaptiveReturnMap\_\allowbreak MillionDecimal} and
-\code{AdaptiveNewton\_\allowbreak MillionDecimal} exercise NTT
-arithmetic at \(3{,}322{,}240\) bits. The first compares eight
-HDR binary64 samples with an independent MPIR recurrence. The
-second refines a perturbation of the period-two center \(c=-1\)
+Two cases exercise NTT arithmetic at \(3{,}322{,}240\) bits.
+The reference test \code{HierarchicalReturnMap\_\allowbreak MillionDecimal}
+compares eight HDR binary64 samples with an independent MPIR recurrence.
+The solver test \code{HierarchicalNewton\_\allowbreak MillionDecimal}
+refines a perturbation of the period-two center \(c=-1\)
 and checks the known root. These short cases establish that the
 paths can use this width. They give no timing estimate for a
 long orbit at a million decimal places. The separate opt-in
-\code{AdaptiveNewton\_\allowbreak MultiMillionDigits} case requests
+\code{HierarchicalNewton\_\allowbreak MultiMillionDigits} case requests
 \(10{,}000{,}000\) bits for that period-two solve and for a
 nine-node derivative table with known answers. Run it with
-\code{--use-gpu --run-long AdaptiveNewton\_MultiMillionDigits}.
+\code{--use-gpu --run-long HierarchicalNewton\_MultiMillionDigits}.
 
 \paragraph{Reproducing a search.}
-The opt-in \code{AdaptiveNewton\_RefinementStudy} case reads
+The opt-in \code{HierarchicalNewton\_RefinementStudy} case reads
 \code{FS\_NEWTON\_BENCHMARK} as \code{auto} or \code{adaptive}.
 With \code{FS\_NEWTON\_CLICK} set to \code{PT} or \code{LA}
 and \code{FS\_NEWTON\_VIEW} set to a supported preset, the
@@ -507,14 +506,14 @@ selects a target at least as wide as the seed and takes precedence
 over \code{FS\_NEWTON\_WIDE}. The test copies the original dyadic
 values exactly before refining. Its output includes the number of
 accepted table jumps, peak node count and divisions.
-Alternatively, \code{FS\_NEWTON\_SEED} names an \emph{Auto -- Adaptive}
+Alternatively, \code{FS\_NEWTON\_SEED} names an \emph{Auto -- Hierarchical}
 checkpoint. The test reads its original seed and search
 parameters from a private copy, discards all refinement
 progress and starts a fresh solve. The variable
 \code{FS\_NEWTON\_ENGINE} can pin \code{st}, \code{mt},
 \code{direct} or \code{ntt}.
 
-With Adaptive selected, setting \code{FS\_NEWTON\_CHECK\_SCAN}
+With Hierarchical selected, setting \code{FS\_NEWTON\_CHECK\_SCAN}
 enables a separate scan comparison after timing. A result
 accepted by the bound must pass one complete guarded scan
 at exactly the stored coordinate. To check root identity as

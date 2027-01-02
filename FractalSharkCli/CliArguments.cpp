@@ -134,10 +134,11 @@ PrintUsage()
         << "  --reference-precision auto|BITS\n"
            "                    Base precision for new references. Zero also selects Auto.\n"
            "  --adaptive-guard-bits auto|off|BITS\n"
-           "                    Widen Adaptive arithmetic only. Auto respects explicit base precision.\n"
+           "                    Widen Hierarchical arithmetic only. Auto respects explicit base "
+           "precision.\n"
            "                    Custom bits round up to whole limbs. Zero turns guards off.\n"
         << "  --allow-adaptive-restart\n"
-           "                    Allow an ordinary rebuild if Adaptive fails (default is to fail)\n"
+           "                    Allow an ordinary rebuild if Hierarchical fails (default is to fail)\n"
            "  --clear-reference-orbits\n"
            "                    Clear all cached reference orbits before each render\n"
            "                    Combine with --perturbation-alg GPU to force GPU recalculation\n"
@@ -495,13 +496,13 @@ ParseArgs(int argc, char *argv[], CliArgs &a, std::ostream &errorOut)
             const auto *value = expectValue(i, "--adaptive-guard-bits");
             if (!value)
                 return false;
-            a.AdaptiveGuard = RefOrbitGuard::Parse(value);
-            if (!a.AdaptiveGuard) {
+            a.HierarchicalGuard = RefOrbitGuard::Parse(value);
+            if (!a.HierarchicalGuard) {
                 errorOut << "error: --adaptive-guard-bits requires auto, off or a supported bit count\n";
                 return false;
             }
         } else if (arg == "--allow-adaptive-restart") {
-            a.AllowAdaptiveRestart = true;
+            a.AllowHierarchicalRestart = true;
         } else if (arg == "--clear-reference-orbits") {
             a.ClearReferenceOrbits = true;
         } else if (arg == "--palette-map") {
@@ -654,9 +655,9 @@ ValidateServerArgs(const CliArgs &args, std::string &error)
     if (!args.FormulaMode.empty() || !args.FormulaFile.empty() || !args.RenderAlgorithm.empty() ||
         args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
         args.Iterations != 0 || args.Antialiasing != 0 || !args.PerturbationAlg.empty() ||
-        args.ClearReferenceOrbits || args.AllowAdaptiveRestart || args.ReferencePrecision ||
-        args.AdaptiveGuard || args.Storage || args.LAGrouping || args.LAStorage || args.LAAcceptance ||
-        !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+        args.ClearReferenceOrbits || args.AllowHierarchicalRestart || args.ReferencePrecision ||
+        args.HierarchicalGuard || args.Storage || args.LAGrouping || args.LAStorage ||
+        args.LAAcceptance || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
         args.LocationIndex != SIZE_MAX) {
         error = "server accepts only --endpoint, --width, --height, --commit-cap-bytes, --no-gpu, and "
                 "--quiet";
@@ -680,9 +681,9 @@ ValidateShutdownArgs(const CliArgs &args, std::string &error)
         args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
         args.WidthSet || args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
         args.CommitCapBytes != UINT64_MAX || !args.PerturbationAlg.empty() ||
-        args.ClearReferenceOrbits || args.AllowAdaptiveRestart || args.ReferencePrecision ||
-        args.AdaptiveGuard || args.Storage || args.LAGrouping || args.LAStorage || args.LAAcceptance ||
-        !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+        args.ClearReferenceOrbits || args.AllowHierarchicalRestart || args.ReferencePrecision ||
+        args.HierarchicalGuard || args.Storage || args.LAGrouping || args.LAStorage ||
+        args.LAAcceptance || !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
         args.LocationIndex != SIZE_MAX) {
         error = "--shutdown cannot be combined with render arguments";
         return false;
@@ -709,9 +710,10 @@ ValidateBatchArgs(const CliArgs &args, std::string &error)
         args.Source != ViewSource::None || !args.OutFile.empty() || args.Console || args.Color ||
         args.WidthSet || args.HeightSet || args.Iterations != 0 || args.Antialiasing != 0 ||
         args.CommitCapBytes != UINT64_MAX || args.GpuRuntimeMode == GpuMode::Disabled ||
-        !args.PerturbationAlg.empty() || args.ReferencePrecision || args.AdaptiveGuard || args.Storage ||
-        args.LAGrouping || args.LAStorage || args.LAAcceptance || !args.PaletteMapFile.empty() ||
-        args.PaletteDepth.has_value() || args.LocationIndex != SIZE_MAX || args.Quiet) {
+        !args.PerturbationAlg.empty() || args.ReferencePrecision || args.HierarchicalGuard ||
+        args.Storage || args.LAGrouping || args.LAStorage || args.LAAcceptance ||
+        !args.PaletteMapFile.empty() || args.PaletteDepth.has_value() ||
+        args.LocationIndex != SIZE_MAX || args.Quiet) {
         error = "render options for --batch belong in the batch file";
         return false;
     }

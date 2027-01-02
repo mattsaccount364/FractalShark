@@ -16,7 +16,7 @@ enum class FeatureFinderMode {
 };
 
 // GPU is an internal result of automatic selection, not another menu
-// setting. The four manual Adaptive choices only constrain the engine.
+// setting. The four manual Hierarchical choices only constrain the engine.
 enum class FeatureFinderBackend {
     GPU,
     CpuMT,
@@ -24,11 +24,11 @@ enum class FeatureFinderBackend {
     Auto,
     GpuDirect,
     GpuNtt,
-    AdaptiveReturnMap,
-    AdaptiveCpuST,
-    AdaptiveCpuMT,
-    AdaptiveGpuDirect,
-    AdaptiveGpuNtt
+    HierarchicalReturnMap,
+    HierarchicalCpuST,
+    HierarchicalCpuMT,
+    HierarchicalGpuDirect,
+    HierarchicalGpuNtt
 };
 
 // Record what executed, including a change of GPU product on a later
@@ -53,8 +53,8 @@ struct FeatureFinderExecution {
 // This value-only record can be copied to a presented frame. Physical work
 // counts every attempt. Skips count only committed main-pass intervals.
 // The final unaccelerated scan is included in the hardware totals.
-struct FeatureFinderAdaptiveStats {
-    FeatureFinderBackend Choice{FeatureFinderBackend::AdaptiveReturnMap};
+struct FeatureFinderHierarchicalStats {
+    FeatureFinderBackend Choice{FeatureFinderBackend::HierarchicalReturnMap};
     FeatureFinderExecution Execution{};
     uint64_t Period{};
     uint64_t GoalBits{};
@@ -126,21 +126,21 @@ struct FeatureFinderAdaptiveStats {
     }
 };
 
-inline constexpr char FeatureFinderAdaptiveCheckpointName[] = "nr_adaptive_checkpoint.bin";
+inline constexpr char FeatureFinderHierarchicalCheckpointName[] = "nr_adaptive_checkpoint.bin";
 
 // The filename is policy-specific but the numerical checkpoint layout is
 // shared. Switching engines must not silently import a completed solve.
-const char *FeatureFinderAdaptiveCheckpointFor(FeatureFinderBackend choice);
+const char *FeatureFinderHierarchicalCheckpointFor(FeatureFinderBackend choice);
 const char *FeatureFinderBackendName(FeatureFinderBackend choice);
 
 constexpr bool
-IsAdaptiveFeatureFinderBackend(FeatureFinderBackend backend)
+IsHierarchicalFeatureFinderBackend(FeatureFinderBackend backend)
 {
-    return backend == FeatureFinderBackend::AdaptiveReturnMap ||
-           backend == FeatureFinderBackend::AdaptiveCpuST ||
-           backend == FeatureFinderBackend::AdaptiveCpuMT ||
-           backend == FeatureFinderBackend::AdaptiveGpuDirect ||
-           backend == FeatureFinderBackend::AdaptiveGpuNtt;
+    return backend == FeatureFinderBackend::HierarchicalReturnMap ||
+           backend == FeatureFinderBackend::HierarchicalCpuST ||
+           backend == FeatureFinderBackend::HierarchicalCpuMT ||
+           backend == FeatureFinderBackend::HierarchicalGpuDirect ||
+           backend == FeatureFinderBackend::HierarchicalGpuNtt;
 }
 
 // Remove just the algorithm qualifier. Auto still needs resolution by
@@ -149,15 +149,15 @@ constexpr FeatureFinderBackend
 FeatureFinderEngineChoice(FeatureFinderBackend backend)
 {
     switch (backend) {
-        case FeatureFinderBackend::AdaptiveReturnMap:
+        case FeatureFinderBackend::HierarchicalReturnMap:
             return FeatureFinderBackend::Auto;
-        case FeatureFinderBackend::AdaptiveCpuST:
+        case FeatureFinderBackend::HierarchicalCpuST:
             return FeatureFinderBackend::CpuST;
-        case FeatureFinderBackend::AdaptiveCpuMT:
+        case FeatureFinderBackend::HierarchicalCpuMT:
             return FeatureFinderBackend::CpuMT;
-        case FeatureFinderBackend::AdaptiveGpuDirect:
+        case FeatureFinderBackend::HierarchicalGpuDirect:
             return FeatureFinderBackend::GpuDirect;
-        case FeatureFinderBackend::AdaptiveGpuNtt:
+        case FeatureFinderBackend::HierarchicalGpuNtt:
             return FeatureFinderBackend::GpuNtt;
         default:
             return backend;

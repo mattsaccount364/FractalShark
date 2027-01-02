@@ -5,7 +5,7 @@ import Mathlib.Tactic.NormNum
 
 namespace FractalSharkProofs.ReferenceOrbit.ReturnMapAccuracy
 
-open AdaptiveReturnMap AdaptiveReturnMap.Predictor
+open HierarchicalReturnMap HierarchicalReturnMap.Predictor
 
 -- The two conversion paths have the same relative bound at a given precision.
 example : unit .hdr32 = (2:ℝ)^(-23:ℤ) ∧ unit .float32 = unit .hdr32 := by

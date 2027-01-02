@@ -119,24 +119,24 @@ executable entry points.
   \code{private\_prefix}, \code{whole\_commit}, \code{whole\_restart},
   \code{certified\_commit}.
 
-\item[Adaptive engine selection.] Manual selection, stage crossovers,
+\item[Hierarchical engine selection.] Manual selection, stage crossovers,
   guarded widths and checkpoint identity for both consumers.
-  See \cref{subsec:proof-adaptive-engines,subsec:proof-newton-engines}.
+  See \cref{subsec:proof-hierarchical-engines,subsec:proof-newton-engines}.
 
-  Modules \code{AdaptiveEngines}, \code{AdaptiveEnginesChecks}.
+  Modules \code{HierarchicalEngines}, \code{HierarchicalEnginesChecks}.
 
   Results \code{slot\_unique}, \code{guard\_width}, \code{pinned},
   \code{direct\_capacity}, \code{cpu\_team}, \code{auto\_difference},
   \code{Attempt.manual}, \code{trace\_pinned},
   \code{NewtonStage.no\_mt2}.
 
-\item[Adaptive reference engines.] A fixed finite target,
+\item[Hierarchical reference engines.] A fixed finite target,
   serial and two-thread factored updates, the three-thread expanded
   update, both fused GPU products, active precision and transport.
-  See \cref{subsec:proof-adaptive-engines,subsec:proof-hybrid-work}.
+  See \cref{subsec:proof-hierarchical-engines,subsec:proof-hybrid-work}.
 
-  Modules \code{AdaptiveReferenceArithmetic}, \code{AdaptiveReferencePath},
-  \code{AdaptiveEnginesChecks}.
+  Modules \code{HierarchicalReferenceArithmetic}, \code{HierarchicalReferencePath},
+  \code{HierarchicalEnginesChecks}.
 
   Results \code{TwoStep.serial}, \code{copied\_square},
   \code{team\_error}, \code{host\_error}, \code{coarser},
@@ -155,11 +155,11 @@ executable entry points.
 \item[CPU discovery and continuation.] Projection from full-width MPIR
   operands, interval reconstruction, forecasts, bounded trial orders,
   delayed history expansion, protected replay, the work comparison
-  and the gap between Adaptive and ordinary rounded samples.
-  See \cref{subsec:proof-adaptive-discovery}.
+  and the gap between Hierarchical and ordinary rounded samples.
+  See \cref{subsec:proof-hierarchical-discovery}.
 
-  Modules \code{AdaptiveReferenceContinuation},
-  \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+  Modules \code{HierarchicalReferenceContinuation},
+  \code{HierarchicalReferencePipeline}, \code{HierarchicalEnginesChecks}.
 
   Results \code{normal\_of\_limb}, \code{normal\_mpir}, \code{normal\_allowance},
   \code{exact\_gate}, \code{mpir\_bin}, \code{fast\_conversion},
@@ -185,10 +185,10 @@ executable entry points.
 
 \item[Exact continuation.] Agreement at the full-width successor,
   silent repair, strict rejection and ordinary replacement.
-  See \cref{subsec:proof-adaptive-rejoin}.
+  See \cref{subsec:proof-hierarchical-rejoin}.
 
-  Modules \code{AdaptiveReferenceRounding}, \code{AdaptiveReferencePath},
-  \code{AdaptiveEnginesChecks}.
+  Modules \code{HierarchicalReferenceRounding}, \code{HierarchicalReferencePath},
+  \code{HierarchicalEnginesChecks}.
 
   Results \code{cell\_of\_bits}, \code{Cell.same}, \code{Cell.clear},
   \code{Cell.compare}, \code{Cell.magnitude}, \code{Cell.coarsen},
@@ -200,10 +200,10 @@ executable entry points.
 
 \item[Polynomial pieces and reuse.] Independent training, order
   changes, protected cuts, repeated visits, joins and work.
-  See \cref{subsec:proof-adaptive-segments}.
+  See \cref{subsec:proof-hierarchical-segments}.
 
-  Modules \code{AdaptiveReferenceSegments}, \code{AdaptiveReferencePath},
-  \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+  Modules \code{HierarchicalReferenceSegments}, \code{HierarchicalReferencePath},
+  \code{HierarchicalReferencePipeline}, \code{HierarchicalEnginesChecks}.
 
   Results \code{MapEntry.valid}, \code{zero\_extend},
   \code{coefficient\_step}, \code{CoefficientTrace.valid},
@@ -221,8 +221,8 @@ executable entry points.
   clipping, low guard columns, output grids and warp ownership.
   See \cref{subsec:proof-device-fit}.
 
-  Modules \code{AdaptiveDeviceFit}, \code{AdaptiveDeviceColumns},
-  \code{AdaptiveReferenceSegments}, \code{AdaptiveEnginesChecks}.
+  Modules \code{HierarchicalDeviceFit}, \code{HierarchicalDeviceColumns},
+  \code{HierarchicalReferenceSegments}, \code{HierarchicalEnginesChecks}.
 
   Results in \code{DeviceFit} include \code{radix\_pos}, \code{base\_pos},
   \code{overlap\_iff},
@@ -242,9 +242,9 @@ executable entry points.
 \item[Hybrid arithmetic and nested blocks.] Width proposals, variable-grid noise,
   capture layout, weighted convolution, endpoint chains, silent recovery and
   the distinct exact and bounded publication contracts.
-  See \cref{subsec:proof-hybrid-return,subsec:proof-adaptive-accuracy,subsec:proof-hybrid-work}.
+  See \cref{subsec:proof-hybrid-return,subsec:proof-hierarchical-accuracy,subsec:proof-hybrid-work}.
 
-  Modules \code{AdaptiveReturnMap}, \code{AdaptiveReturnMapChecks}.
+  Modules \code{HierarchicalReturnMap}, \code{HierarchicalReturnMapChecks}.
 
   Results \code{Predictor.\allowbreak guarded\_\allowbreak step},
   \code{Predictor.\allowbreak preview\_\allowbreak range},
@@ -275,13 +275,13 @@ executable entry points.
   \code{Evidence.\allowbreak bounds}, \code{exact\_\allowbreak stream},
   \code{spacing\_\allowbreak lower}, \code{binade\_\allowbreak floor},
   \code{checked\_\allowbreak word}, \code{promoted\_\allowbreak repeat},
-  \code{linear\_\allowbreak tile}, \code{adaptive\_\allowbreak commit},
-  \code{adaptive\_\allowbreak stopped}.
+  \code{linear\_\allowbreak tile}, \code{hierarchical\_\allowbreak commit},
+  \code{hierarchical\_\allowbreak stopped}.
 
 \item[Precision and component accuracy.] Least proposed limb width,
   inverse noise threshold, finite reduction budget, component signs, relative
   pair error and separated comparisons.
-  See \cref{subsec:proof-adaptive-accuracy}.
+  See \cref{subsec:proof-hierarchical-accuracy}.
 
   Modules \code{ReturnMapAccuracy}, \code{ReturnMapAccuracyChecks}.
 
@@ -368,10 +368,10 @@ executable entry points.
   Per-component reserve transfer, separate observation and endpoint
   budgets, partial publication, scan work and the comparison with
   an existing schedule. See
-  \cref{subsec:hybrid-promotion,par:proof-adaptive-promotion,subsec:proof-interpolated-return}.
+  \cref{subsec:hybrid-promotion,par:proof-hierarchical-promotion,subsec:proof-interpolated-return}.
 
   Modules \code{ReturnMapHierarchy}, \code{ReturnMapHierarchyChecks},
-  \code{InterpolatedReturnMap}, \code{AdaptiveReferencePipeline}.
+  \code{InterpolatedReturnMap}, \code{HierarchicalReferencePipeline}.
 
   Results \code{Reserved.fast}, \code{Reserved.transfer},
   \code{credit\_pos}, \code{credit\_add}, \code{credit\_mono},
@@ -398,7 +398,7 @@ executable entry points.
 
 \item[Analytic radius of an endpoint fit.]
   A larger weighted disk available from the original variation scan.
-  See \cref{par:proof-adaptive-radius} and \eqref{eq:hybrid-radius}.
+  See \cref{par:proof-hierarchical-radius} and \eqref{eq:hybrid-radius}.
 
   Module \code{ReturnMapRadius}.
   Results \code{grow}, \code{exponent\_room}, \code{wider},
@@ -407,7 +407,7 @@ executable entry points.
 \item[Parallel endpoint evaluation.]
   Dependence of the terms, exact convolution of clipped MPIR
   significands, carry merging and final rounding. See
-  \cref{par:hybrid-endpoint-products,par:proof-adaptive-products}.
+  \cref{par:hybrid-endpoint-products,par:proof-hierarchical-products}.
 
   Modules \code{ReturnMapHierarchy}, \code{ReturnMapProducts},
   \code{ReturnMapProductsChecks}.
@@ -444,7 +444,7 @@ executable entry points.
 
 \item[Arithmetic of a jump.] Measured projection error,
   upper magnitude, distinct nodes and accumulated residual checks.
-  See \cref{subsec:proof-adaptive-accuracy,subsec:proof-interpolated-return}.
+  See \cref{subsec:proof-hierarchical-accuracy,subsec:proof-interpolated-return}.
 
   Modules \code{ReturnMapCertificates}, \code{ReturnMapCertificatesChecks}.
 
@@ -508,12 +508,12 @@ executable entry points.
   \code{Trace.\allowbreak quadratic\_\allowbreak order},
   \code{Trace.\allowbreak no\_\allowbreak reuse}.
 
-\item[Adaptive guard bits and interpolation order.] Limb alignment, the local
+\item[Hierarchical guard bits and interpolation order.] Limb alignment, the local
   interpolation allowance, the conditional suffix bound and the
   unchanged dyadic parameter of a widened reference.
-  See \cref{par:proof-adaptive-guard,subsec:proof-hybrid-pipeline}.
+  See \cref{par:proof-hierarchical-guard,subsec:proof-hybrid-pipeline}.
 
-  Modules \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+  Modules \code{HierarchicalReferencePipeline}, \code{HierarchicalEnginesChecks}.
 
   Results \code{guard\_size}, \code{guard\_u64}, \code{guarded\_noise},
   \code{guard\_charge\_iff}, \code{guard\_minimal}, \code{spend\_maximal},
@@ -529,7 +529,7 @@ executable entry points.
   on fixed affine paths, sufficient ULP margin, checked endpoints
   and a limit of width-only guarantees. See \cref{par:proof-guard-chain}.
 
-  Modules \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+  Modules \code{HierarchicalReferencePipeline}, \code{HierarchicalEnginesChecks}.
 
   Results \code{guardCharge\_pos}, \code{charge\_sum},
   \code{summed\_charge\_iff}, \code{guard\_bit\_slack},
@@ -910,7 +910,7 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{lift\_grid}, \code{frozen}, \code{pass\_dominance} and
   \code{sign\_tails}. Module \code{GPU.Research.Proposals} checks
   \code{predictor}, \code{early\_budget} and \code{bound\_cost}.
-\item[Adaptive correction.]
+\item[Hierarchical correction.]
   In \code{GPU.Research.Halley}, \code{guarded}, \code{cubic\_identity},
   \code{sensitivity}, \code{perturb}, \code{enclose}, \code{mixed},
   \code{expansion}, \code{coefficients}, \code{third},
@@ -918,7 +918,7 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   to the correction. In \code{StepBound}, \code{equations}, \code{cubic},
   \code{local\_step}, \code{curvature}, \code{guard\_bits} and
   \code{ideal\_ceiling} bound input errors and ideal higher orders.
-\item[Adaptive prices.]
+\item[Hierarchical prices.]
   Module \code{GPU.Research.Solver} checks \code{weighted}, \code{minimal},
   \code{allocation}, \code{third\_precision}, \code{finite}, \code{flat},
   \code{tail}, \code{threshold}, \code{discrete}, \code{bound},
@@ -989,7 +989,7 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{GPU.Research.Architectures} checks \code{bracket}, \code{resource}, \code{balanced},
   \code{tree\_count}, \code{unfoldDot}, \code{dotPacking}, \code{ceiling\_exact}
   and \code{byteTileLimit}.
-\item[Adaptive controller.]
+\item[Hierarchical controller.]
   \code{GPU.Research.Control} checks \code{increasing}, \code{stall}, \code{recovery},
   \code{width}, \code{checkpoint}, \code{nested}, \code{intersection}, \code{tangent},
   \code{shooting} and \code{retry}.
@@ -1129,10 +1129,10 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{certified\_root}, \code{consume\_append}, \code{pipeline\_eq},
   \code{integer\_root}, \code{publication\_gate}, \code{published\_root}.
 
-\item[Adaptive error transport.] Component disks for an ordinary recurrence, observation, representation change, and rollback.
-  See \cref{subsec:proof-newton-adaptive}.
+\item[Hierarchical error transport.] Component disks for an ordinary recurrence, observation, representation change, and rollback.
+  See \cref{subsec:proof-newton-hierarchical}.
 
-  Modules \code{NewtonAdaptiveTransport}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalTransport}, \code{NewtonHierarchicalChecks}.
 
   Results \code{Radii.\allowbreak refl}, \code{Radii.\allowbreak Holds.\allowbreak widen},
   \code{Radii.\allowbreak Holds.\allowbreak transfer},
@@ -1141,9 +1141,9 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{resume}.
 
 \item[Trained blocks.] Conservation of low degrees, total coefficient mass, and the analytic tail of a skipped block.
-  See \cref{subsec:proof-newton-adaptive}.
+  See \cref{subsec:proof-newton-hierarchical}.
 
-  Modules \code{NewtonAdaptivePolynomial}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalPolynomial}, \code{NewtonHierarchicalChecks}.
 
   Results \code{scalar\_\allowbreak mul}, \code{scalar\_\allowbreak add},
   \code{Term.\allowbreak eval\_\allowbreak join}, \code{Term.\allowbreak degree\_\allowbreak join},
@@ -1159,7 +1159,7 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   captured prefixes and extension on a common coefficient grid.
   See \cref{subsec:proof-newton-device}.
 
-  Modules \code{NewtonAdaptivePieces}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalPieces}, \code{NewtonHierarchicalChecks}.
 
   Results \code{Model.\allowbreak join}, \code{Pieces.\allowbreak model}, \code{regroup},
   \code{same\_\allowbreak train}, \code{trained}, \code{entrance}, \code{checkpoint},
@@ -1169,9 +1169,9 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
 \item[Replay and precision scheduling.] Scalar anchors, deferred
   interiors, ordered observation, width proposals and rejection
   of unaffordable translations.
-  See \cref{subsec:proof-newton-device,subsec:proof-newton-adaptive-precision}.
+  See \cref{subsec:proof-newton-device,subsec:proof-newton-hierarchical-precision}.
 
-  Modules \code{NewtonAdaptiveReplay}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalReplay}, \code{NewtonHierarchicalChecks}.
 
   Results \code{anchor}, \code{replay}, \code{floor\_\allowbreak safe}, \code{tape}, \code{split},
   \code{Journal.\allowbreak envelope}, \code{Journal.\allowbreak domain}, \code{forecast},
@@ -1189,7 +1189,7 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   work at intermediate cuts, window bounds and preservation of
   the packed sequence. See \cref{par:proof-newton-stream}.
 
-  Modules \code{NewtonAdaptiveReplay}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalReplay}, \code{NewtonHierarchicalChecks}.
 
   Results \code{suffix}, \code{cut\_saved}, \code{cut\_index},
   \code{cut\_exact}, \code{cut\_work}, \code{cut\_span}, \code{cut\_pair},
@@ -1200,11 +1200,11 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   indexing, error propagation and ordered Horner merges on a
   cooperative grid. See \cref{subsec:proof-newton-device}.
 
-  Modules \code{NewtonAdaptiveDevice}, \code{NewtonAdaptiveMajorant},
-  \code{NewtonAdaptiveReduction}, \code{NewtonAdaptiveFitExecution},
-  \code{NewtonAdaptiveRounds}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalDevice}, \code{NewtonHierarchicalMajorant},
+  \code{NewtonHierarchicalReduction}, \code{NewtonHierarchicalFitExecution},
+  \code{NewtonHierarchicalRounds}, \code{NewtonHierarchicalChecks}.
 
-  Results in \code{NewtonAdaptive.Device} include \code{budget},
+  Results in \code{NewtonHierarchical.Device} include \code{budget},
   \code{entrance\_\allowbreak budget}, \code{shape\_\allowbreak budget}, \code{triangle},
   \code{representative\_\allowbreak exact}, \code{impulse\_\allowbreak value},
   \code{impulse\_\allowbreak column}, \code{unit\_\allowbreak exact},
@@ -1213,31 +1213,31 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{disjoint}, \code{normalize}, \code{sign\_\allowbreak magnitude},
   \code{unpack\_\allowbreak folds}, \code{unpack\_\allowbreak error}.
 
-  Results in \code{NewtonAdaptive.Majorant} include \code{Paid.\allowbreak cell},
+  Results in \code{NewtonHierarchical.Majorant} include \code{Paid.\allowbreak cell},
   \code{Paid.\allowbreak mul}, \code{folding}, \code{square\_\allowbreak error},
   \code{row\_\allowbreak paid}, \code{slots}.
 
-  Module \code{NewtonAdaptiveHostFit} uses the same majorant
+  Module \code{NewtonHierarchicalHostFit} uses the same majorant
   for MPIR training. See \cref{par:proof-newton-host-fit}.
-  Results in \code{NewtonAdaptive.HostFit} include
+  Results in \code{NewtonHierarchical.HostFit} include
   \code{plus}, \code{minus}, \code{times}, \code{grid},
   \code{gauss}, \code{square}, \code{complex\_\allowbreak sum},
   \code{bilinear}, \code{leading}, \code{Fold.\allowbreak price},
   \code{term\_\allowbreak count}, \code{diagonal}, \code{absolute},
   \code{terms\_\allowbreak le}, \code{host\_\allowbreak row}.
 
-  Results in \code{NewtonAdaptive.Reduction} include \code{read\_\allowbreak column},
+  Results in \code{NewtonHierarchical.Reduction} include \code{read\_\allowbreak column},
   \code{copied\_\allowbreak exact}, \code{horner\_\allowbreak column}, \code{selected},
   \code{dot\_\allowbreak paid}, \code{plan\_\allowbreak diagonal}, \code{stage}, \code{reduction},
   \code{owner}, \code{commute}, \code{phase}, \code{uniform},
   \code{gather\_\allowbreak eq}, \code{protected\_\allowbreak join},
   \code{diagonal}, \code{roll\_\allowbreak sum}, \code{useful\_\allowbreak merge}.
 
-  Results in \code{NewtonAdaptive.FitExecution} include \code{start}, \code{advance},
+  Results in \code{NewtonHierarchical.FitExecution} include \code{start}, \code{advance},
   \code{piece}, \code{Stages.\allowbreak valid}, \code{horner\_\allowbreak join},
   \code{translated}.
 
-  Results in \code{NewtonAdaptiveRounds} include
+  Results in \code{NewtonHierarchicalRounds} include
   \code{transport}, \code{norm}, \code{HostProduct.\allowbreak price},
   \code{HostAxis.\allowbreak price}, \code{host\_\allowbreak slope},
   \code{host\_\allowbreak scale}, \code{slope\_\allowbreak bill},
@@ -1245,28 +1245,28 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{of\_\allowbreak product} and \code{SlopeRow.\allowbreak charged}.
 
 \item[Entrance and parameter terms.] Pure entrance evaluation, omitted mixed derivatives and the quadratic translation at a new parameter.
-  See \cref{subsec:proof-newton-adaptive}.
+  See \cref{subsec:proof-newton-hierarchical}.
 
-  Modules \code{NewtonAdaptiveAxes}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalAxes}, \code{NewtonHierarchicalChecks}.
 
   Results \code{mixed\_\allowbreak term}, \code{mixed}, \code{no\_\allowbreak constant},
   \code{entrance}, \code{predict\_\allowbreak add}, \code{constant}, \code{origin},
   \code{predict\_\allowbreak term}, \code{predict\_\allowbreak triangle}, \code{shift},
   \code{power\_\allowbreak z}, \code{axis\_\allowbreak z}, \code{separate}.
 
-\item[Adaptive interpolation.] Division of triples with an uncertain scalar pivot and evaluation of the checked diagonal.
-  See \cref{subsec:proof-newton-adaptive}.
+\item[Hierarchical interpolation.] Division of triples with an uncertain scalar pivot and evaluation of the checked diagonal.
+  See \cref{subsec:proof-newton-hierarchical}.
 
-  Modules \code{NewtonAdaptiveTable}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalTable}, \code{NewtonHierarchicalChecks}.
 
   Results \code{difference}, \code{fold}, \code{channel}, \code{Triangular.\allowbreak solve},
   \code{Diagonal.\allowbreak distinct}, \code{Diagonal.\allowbreak correct},
   \code{Diagonal.\allowbreak factor}, \code{Prepared.\allowbreak evaluate}.
 
-\item[Chained adaptive jumps.] Observation labels, analytic domains and the retained endpoint after ordinary steps, jumps and restarts.
-  See \cref{subsec:proof-newton-adaptive}.
+\item[Chained hierarchical jumps.] Observation labels, analytic domains and the retained endpoint after ordinary steps, jumps and restarts.
+  See \cref{subsec:proof-newton-hierarchical}.
 
-  Modules \code{NewtonAdaptivePath}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalPath}, \code{NewtonHierarchicalChecks}.
 
   Results \code{magnitude\_\allowbreak pos}, \code{tube}, \code{gain\_\allowbreak eq}, \code{label},
   \code{entrance}, \code{Trained.\allowbreak sound}, \code{EntranceFit.\allowbreak sound},
@@ -1282,9 +1282,9 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{Path.\allowbreak sound}, \code{Path.\allowbreak account}, \code{Path.\allowbreak restart}.
 
 \item[Precision of the continuation.] Envelopes through skipped interiors, backward amplification of channel errors and sufficient dyadic widths and degrees.
-  See \cref{subsec:proof-newton-adaptive-precision}.
+  See \cref{subsec:proof-newton-hierarchical-precision}.
 
-  Modules \code{NewtonAdaptivePrecision}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalPrecision}, \code{NewtonHierarchicalChecks}.
 
   Results \code{difference}, \code{extend}, \code{envelope\_\allowbreak ge}, \code{observation},
   \code{price}, \code{positive}, \code{Stretch.\allowbreak input},
@@ -1297,28 +1297,28 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{entrance\_\allowbreak response}, \code{predict\_\allowbreak chain}.
 
 \item[Corrections at stored precision.] Newton and Halley divisor margins, displacement errors and the extra conditions required for convergence.
-  See \cref{subsec:proof-newton-adaptive}.
+  See \cref{subsec:proof-newton-hierarchical}.
 
-  Modules \code{NewtonAdaptiveCorrection}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalCorrection}, \code{NewtonHierarchicalChecks}.
 
   Results \code{divisor}, \code{halley\_\allowbreak margin}, \code{Delivered.\allowbreak sound},
   \code{allowance}, \code{bridge}, \code{advance}.
 
-\item[Adaptive rate tests.] Applying the scalar Newton and Halley budgets to
+\item[Hierarchical rate tests.] Applying the scalar Newton and Halley budgets to
   the three endpoint disks and the stored correction, with a period-one
   counterexample and a period-two example for each method.
   See \cref{subsec:proof-variable-newton,subsec:proof-variable-budget}.
 
-  Modules \code{NewtonAdaptiveRates}, \code{NewtonAdaptiveRatesChecks}.
+  Modules \code{NewtonHierarchicalRates}, \code{NewtonHierarchicalRatesChecks}.
 
   Results \code{remainder}, \code{linear}, \code{stored}, \code{center},
   \code{mixed\_minimum}, \code{mixed\_slope}, \code{newton}, \code{halley}.
-  The slope reserve is derived in \cref{subsec:proof-newton-adaptive}.
+  The slope reserve is derived in \cref{subsec:proof-newton-hierarchical}.
 
 \item[Guarded numerical acceptance.] Positive restart, coverage of every proper divisor and conditions for turning a measured residual into a mathematical bound.
-  See \cref{subsec:proof-newton-adaptive}.
+  See \cref{subsec:proof-newton-hierarchical}.
 
-  Modules \code{NewtonAdaptivePublication}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalPublication}, \code{NewtonHierarchicalChecks}.
 
   Results \code{divisors}, \code{Scan.\allowbreak same}, \code{Scan.\allowbreak coverage},
   \code{CpuRow.\allowbreak scheduled\_\allowbreak eq}, \code{cpu\_\allowbreak resume},
@@ -1333,7 +1333,7 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   publication routes for all five engines.
   See \cref{subsec:proof-newton-bounded,subsec:proof-newton-engines}.
 
-  Modules \code{NewtonAdaptiveValidation}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalValidation}, \code{NewtonHierarchicalChecks}.
 
   Results \code{Budget.\allowbreak positive}, \code{Budget.\allowbreak response},
   \code{Response.\allowbreak shift}, \code{Budget.\allowbreak disk},
@@ -1350,10 +1350,10 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{same\_\allowbreak scan}, \code{end\_\allowbreak to\_\allowbreak end}, \code{auto},
   \code{st}, \code{mt}, \code{direct}, \code{ntt}.
 
-\item[Adaptive scheduling and costs.] Bounded retries, charged work, geometric limits on training and the number of archived visits.
-  See \cref{subsec:proof-newton-adaptive-work}.
+\item[Hierarchical scheduling and costs.] Bounded retries, charged work, geometric limits on training and the number of archived visits.
+  See \cref{subsec:proof-newton-hierarchical-work}.
 
-  Modules \code{NewtonAdaptiveWork}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalWork}, \code{NewtonHierarchicalChecks}.
 
   Results \code{Families.\allowbreak total}, \code{measured\_\allowbreak break\_\allowbreak even},
   \code{bounded\_\allowbreak break\_\allowbreak even}, \code{capacity\_\allowbreak mono},
@@ -1376,21 +1376,21 @@ The packed representation uses modules \code{LosslessWords}, \code{LosslessBlock
   \code{GridCharges.\allowbreak account}, \code{GridCharges.\allowbreak break\_\allowbreak even},
   \code{promoted\_\allowbreak rows}.
 
-\item[Adaptive refinement ending in a scan.] Concrete quotient residuals,
+\item[Hierarchical refinement ending in a scan.] Concrete quotient residuals,
   accepted corrections and the independent terminal scan of the final coordinate.
-  See \cref{subsec:proof-newton-adaptive}.
+  See \cref{subsec:proof-newton-hierarchical}.
 
-  Modules \code{NewtonAdaptiveSolver}, \code{NewtonAdaptiveChecks}.
+  Modules \code{NewtonHierarchicalSolver}, \code{NewtonHierarchicalChecks}.
 
   Results \code{top\_\allowbreak ok}, \code{bottom\_\allowbreak ok}, \code{update},
   \code{Run.\allowbreak contract}, \code{end\_\allowbreak to\_\allowbreak end}.
 
-\item[Adaptive Newton engine choices.] Checked jet operations,
+\item[Hierarchical Newton engine choices.] Checked jet operations,
   resumed trajectories, retained corrections, discarded work and
   the numerical scan for every selected engine.
   See \cref{subsec:proof-newton-engines}.
 
-  Modules \code{NewtonAdaptiveOptions}, \code{AdaptiveEnginesChecks}.
+  Modules \code{NewtonHierarchicalOptions}, \code{HierarchicalEnginesChecks}.
 
   Results \code{DeviceRow.holds}, \code{Local.holds},
   \code{Receipt.pinned}, \code{Receipt.capacity}, \code{Trail.path},
@@ -1595,7 +1595,7 @@ The following entries use the namespace
 The module \code{Checks} instantiates both fields, the clipped
 precision rules, an exact target threshold and two curvature
 counterexamples. The orbit specialization is listed under
-\code{NewtonAdaptiveRates} in the preceding subsection.
+\code{NewtonHierarchicalRates} in the preceding subsection.
 
 \begin{description}
 \item[Sharp Newton accuracy.] Segment remainders, the stored displacement,
@@ -2877,12 +2877,12 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
   The same scalar threshold enters the decision replay and
   leading-component results indexed under \code{GPU.Research}.
 
-\item[Adaptive reference choices through the iteration array.]
+\item[Hierarchical reference choices through the iteration array.]
   Manual or automatic generation through the actual observer, selected
   readers, row storage and screen writes.
   See \cref{subsec:proof-hybrid-pipeline}.
 
-  Modules \code{AdaptiveReferencePipeline}, \code{AdaptiveEnginesChecks}.
+  Modules \code{HierarchicalReferencePipeline}, \code{HierarchicalEnginesChecks}.
 
   Results \code{FullReference.reference}, \code{Completed.rows},
   \code{Completed.publish}, \code{Completed.respects}, \code{contract},
@@ -2897,7 +2897,7 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
   Results \code{Reference.mpir}, \code{fromSteps},
   \code{Publication.\allowbreak numeric}, \code{member},
   \code{Strict.\allowbreak agree}, \code{Strict.\allowbreak converted}, \code{issued},
-  \code{walked}, \code{adaptive\_\allowbreak charge}, \code{Accepted.\allowbreak cost},
+  \code{walked}, \code{hierarchical\_\allowbreak charge}, \code{Accepted.\allowbreak cost},
   \code{Accepted.\allowbreak origin}, \code{Accepted.\allowbreak exit},
   \code{Publication.\allowbreak read}, \code{Strict.\allowbreak packed},
   \code{commit\_\allowbreak eq}, \code{Strict.\allowbreak builder},
@@ -2934,7 +2934,7 @@ rules apply to all five orbit storage choices (\cref{subsec:la-v3-selection}).
 
   Modules \code{HybridExample}, \code{HybridExampleChecks}.
 
-  Results \code{certified}, \code{adaptive}, \code{high\_\allowbreak word}, \code{strict},
+  Results \code{certified}, \code{hierarchical}, \code{high\_\allowbreak word}, \code{strict},
   \code{converted}, \code{upper}, \code{raised}, \code{adjacent}, \code{centered},
   \code{same\_\allowbreak count}, \code{opposite\_\allowbreak decisions}, \code{raster}.
 

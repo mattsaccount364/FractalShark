@@ -9,7 +9,7 @@
 namespace FractalShark {
 
 // Solver-independent description for checkpoint inspection and resuming a
-// feature. The ordinary text stream keeps its field labels. The Adaptive
+// feature. The ordinary text stream keeps its field labels. The Hierarchical
 // binary stream also stores error bounds and a private rollback endpoint.
 struct FeatureFinderDiagnostics {
     // Zero in legacy checkpoints. During a pass the precision is immutable.

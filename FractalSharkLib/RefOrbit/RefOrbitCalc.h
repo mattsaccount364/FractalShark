@@ -52,10 +52,10 @@ namespace Tests {
 class RefOrbitStorageTraceAccess;
 }
 
-// An exhausted adaptive attempt has already discarded its private output.
+// An exhausted hierarchical attempt has already discarded its private output.
 // The render queue can reject this one operation and keep its last final frame.
-struct AdaptiveRestartRequired final : RefOrbitRenderError {
-    explicit AdaptiveRestartRequired(const std::string &message) : RefOrbitRenderError(message) {}
+struct HierarchicalRestartRequired final : RefOrbitRenderError {
+    explicit HierarchicalRestartRequired(const std::string &message) : RefOrbitRenderError(message) {}
 };
 
 class RefOrbitCalc {
@@ -241,20 +241,20 @@ public:
 
     void SetPerturbationAlg(PerturbationAlg alg);
     void
-    SetFailOnAdaptiveRestart(bool fail) noexcept
+    SetFailOnHierarchicalRestart(bool fail) noexcept
     {
-        m_FailOnAdaptiveRestart.store(fail);
+        m_FailOnHierarchicalRestart.store(fail);
     }
     bool
-    FailOnAdaptiveRestart() const noexcept
+    FailOnHierarchicalRestart() const noexcept
     {
-        return m_FailOnAdaptiveRestart.load();
+        return m_FailOnHierarchicalRestart.load();
     }
-    void SetAdaptiveGuard(RefOrbitGuard guard);
+    void SetHierarchicalGuard(RefOrbitGuard guard);
     RefOrbitGuard
-    GetAdaptiveGuard() const noexcept
+    GetHierarchicalGuard() const noexcept
     {
-        return m_AdaptiveGuard.load();
+        return m_HierarchicalGuard.load();
     }
     void SetReferencePrecisionOverride(uint64_t bits);
     uint64_t GetReferencePrecisionOverride() const;
@@ -542,7 +542,7 @@ private:
 
     // The popup can read the requested radio selection during a long build.
     std::atomic<PerturbationAlg> m_PerturbationAlg;
-    std::atomic<bool> m_FailOnAdaptiveRestart{true};
+    std::atomic<bool> m_FailOnHierarchicalRestart{true};
     std::optional<FractalShark::RefOrbitDynamicPrecisionStats> m_LastDynamicPrecisionStats;
     FractalShark::RefOrbitMT9DiagnosticObserver *m_MT9DiagnosticObserver{};
     // These teams survive cache invalidation, precision changes and LA-only
@@ -596,7 +596,7 @@ private:
     RefOrbitUpload m_LastUpload{};
     // Written under the cache lock on the render queue, also read by the GUI dialog.
     std::atomic<uint64_t> m_ReferencePrecisionOverride{};
-    std::atomic<RefOrbitGuard> m_AdaptiveGuard{};
+    std::atomic<RefOrbitGuard> m_HierarchicalGuard{};
 
     // Helper to strip const and reference qualifiers
     template <typename T> struct StripQualifiers {

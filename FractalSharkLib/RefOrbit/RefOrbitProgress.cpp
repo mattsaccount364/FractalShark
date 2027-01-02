@@ -231,10 +231,10 @@ RefOrbitProgressFrame::RefreshStatus(std::span<Color16> pixels,
             case RefOrbitPhase::Advancing:
                 switch (Info.Backend) {
                     case RefOrbitProgressBackend::Ntt:
-                    case RefOrbitProgressBackend::AdaptiveGpuNtt:
+                    case RefOrbitProgressBackend::HierarchicalGpuNtt:
                         return "GPU NTT BATCH";
                     case RefOrbitProgressBackend::Direct:
-                    case RefOrbitProgressBackend::AdaptiveGpuDirect:
+                    case RefOrbitProgressBackend::HierarchicalGpuDirect:
                         return "GPU DIRECT BATCH";
                     default:
                         return "ADVANCING ORBIT";

@@ -203,24 +203,24 @@ public:
         return m_RefOrbit.ReferenceOrbitPinned();
     }
     void
-    SetFailOnAdaptiveRestart(bool fail) noexcept
+    SetFailOnHierarchicalRestart(bool fail) noexcept
     {
-        m_RefOrbit.SetFailOnAdaptiveRestart(fail);
+        m_RefOrbit.SetFailOnHierarchicalRestart(fail);
     }
     bool
-    FailOnAdaptiveRestart() const noexcept
+    FailOnHierarchicalRestart() const noexcept
     {
-        return m_RefOrbit.FailOnAdaptiveRestart();
+        return m_RefOrbit.FailOnHierarchicalRestart();
     }
     RefOrbitCalc::PerturbationAlg GetPerturbationAlg() const;
     RefOrbitCalc::PerturbationAlg GetRequestedPerturbationAlg() const;
     void SetReferencePrecisionOverride(uint64_t bits);
     uint64_t GetReferencePrecisionOverride() const;
-    void SetAdaptiveGuard(RefOrbitGuard guard);
+    void SetHierarchicalGuard(RefOrbitGuard guard);
     RefOrbitGuard
-    GetAdaptiveGuard() const noexcept
+    GetHierarchicalGuard() const noexcept
     {
-        return m_RefOrbit.GetAdaptiveGuard();
+        return m_RefOrbit.GetHierarchicalGuard();
     }
     void ClearPerturbationResults(RefOrbitCalc::PerturbationResultType type);
     void SavePerturbationOrbits();

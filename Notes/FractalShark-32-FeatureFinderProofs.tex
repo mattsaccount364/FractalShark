@@ -226,7 +226,7 @@ Consequently two certified runs with the same seed, squared radius
 and period identify the same root. Their returned coordinates differ
 by at most the sum of their tolerances (\code{StoredCorrection.agreement}).
 The ordinary interactive backends use the numerical stopping rule in
-\cref{subsec:proof-interactive-newton}. The adaptive solver has
+\cref{subsec:proof-interactive-newton}. The hierarchical solver has
 the numerical scan of \cref{subsec:newton-return-acceptance}.
 The independent verifier can instead establish uniqueness on a
 smaller disk surrounding a stored result. The scope of that
@@ -239,7 +239,7 @@ The identities used for return maps can be studied separately
 from the decision to accept a center. The following results in
 \code{CertifiedReturnMap} include an independent integer test
 used in regression checks. That test establishes a stronger
-conclusion than the adaptive publication rule. The displacement
+conclusion than the hierarchical publication rule. The displacement
 law of \cref{subsec:proof-certified-map} also gives the derivative
 change \(2(z+\delta)\eta+2\delta D\) for orbit difference
 \(\delta\), slope difference \(\eta\) and original slope \(D\).
@@ -323,9 +323,9 @@ The theorem \code{agreement\_needs\_check} exhibits the other
 limit of the test. Two copies of any estimate agree, yet publication
 without a successful independent check fails. In the retry model,
 \code{fresh\_on\_failure} reduces a rejected reuse to a fresh
-estimate at the unchanged current parameter. The adaptive solver
+estimate at the unchanged current parameter. The hierarchical solver
 uses propagated bounds and a quotient residual, as detailed in
-\cref{subsec:proof-newton-adaptive}.
+\cref{subsec:proof-newton-hierarchical}.
 
 \paragraph{Independent isolation and publication model.}
 Let \(y\) be the proposed dyadic, \(p\) the requested period,
@@ -367,8 +367,8 @@ and forbids a new completion write for an existing complete
 checkpoint. Combining that gate with \code{integer\_root},
 \code{published\_root} gives the correction, distance, least-period
 and local uniqueness guarantees for every result passing this
-stronger gate with \(p>0\). The interactive Adaptive solver uses
-the numerical scan of \cref{subsec:proof-newton-adaptive}. Its
+stronger gate with \(p>0\). The interactive Hierarchical solver uses
+the numerical scan of \cref{subsec:proof-newton-hierarchical}. Its
 success alone does not supply the premises of the integer model.
 
 The proofs assume exact encoding of the dyadics, the stated outward
@@ -393,7 +393,7 @@ Halley correction.
 The following results give the algebra and error estimates behind
 \cref{sec:newton-return-maps}. They also describe sufficient
 conditions for convergence and isolation beyond those required by
-the interactive solver. \Cref{subsec:proof-newton-adaptive}
+the interactive solver. \Cref{subsec:proof-newton-hierarchical}
 connects the estimates to the three separate error radii, retries
 and guarded scan in the implementation. The reference generator
 in \cref{subsec:proof-hybrid-return} has a different output contract.
@@ -559,7 +559,7 @@ evaluation at that level. If \(G_m\le2^g\) and \(P\ge g+j\),
 \subsection{Which endpoints can be used again?}
 \label{subsec:proof-newton-reuse}
 
-The adaptive solver combines jumps of different lengths with
+The hierarchical solver combines jumps of different lengths with
 ordinary steps and retries. Requiring a second full evaluation
 for each observation would remove much of the potential saving.
 \code{NewtonHybridTrace.Walk} records
@@ -1140,8 +1140,8 @@ Useful inputs combine repeated, well-conditioned entrances,
 sufficient accuracy at the next difficult return, and enough
 successful reuse to pay for setup and validation.
 
-\subsection{The adaptive solver from observations to publication}
-\label{subsec:proof-newton-adaptive}
+\subsection{The hierarchical solver from observations to publication}
+\label{subsec:proof-newton-hierarchical}
 
 The solver of \cref{sec:newton-return-maps} combines three kinds
 of arithmetic. A CPU or GPU recurrence advances the wide state.
@@ -1159,8 +1159,8 @@ For a computed triple \(x\), an exact triple \(y\), and radii
 \[
   |x_z-y_z|\le e_z,\quad |x_D-y_D|\le e_D,\quad |x_Q-y_Q|\le e_Q .
 \]
-In \code{NewtonAdaptiveTransport}, \code{ordinary} proves
-\eqref{eq:newton-adaptive-errors} by expanding the differences
+In \code{NewtonHierarchicalTransport}, \code{ordinary} proves
+\eqref{eq:newton-hierarchical-errors} by expanding the differences
 of products around the old estimates. The result assumes a
 bound on each represented magnitude and on the discrepancy of
 the computed update from an exact update of the represented
@@ -1172,7 +1172,7 @@ and the inverse component bounds of \cref{subsec:newton-return-shift}
 follow from \code{Radii.Holds.weighted} and \code{unweight}.
 
 \paragraph{What the fitted polynomial omits.}
-\code{NewtonAdaptivePolynomial} represents a term by a complex
+\code{NewtonHierarchicalPolynomial} represents a term by a complex
 coefficient and two natural exponents. Multiplication adds both
 exponents. Once a term exceeds the chosen total degree, multiplying
 by future terms cannot recover a lower degree. Thus
@@ -1230,7 +1230,7 @@ pieces and their composition appears in
 \cref{subsec:proof-newton-device}.
 
 The cheaper cases need separate reasoning.
-In \code{NewtonAdaptiveAxes}, \code{shift} identifies the
+In \code{NewtonHierarchicalAxes}, \code{shift} identifies the
 quadratic parameter translation with the degree-two response at
 zero entrance. \code{entrance} bounds the terms containing both
 variables. \code{axis\_z} shows that every mixed term has value
@@ -1241,7 +1241,7 @@ two parameters. A merely small shift does not suffice.
 
 The slope matters through its product with the correction.
 For a target \(G\) and predicted displacement exponent \(n\),
-\code{NewtonAdaptiveRates.mixed\_minimum} identifies the least
+\code{NewtonHierarchicalRates.mixed\_minimum} identifies the least
 integer \(k\) satisfying both \(k\ge128\) and \(n+k\ge G\).
 Write \(M\) for the mixed remainder in value units and \(S\)
 for a nonnegative slope scale. Given \(r>0\) and the reserve
@@ -1254,11 +1254,11 @@ forecast proposes a fit. The measured displacement and the
 remaining correction hypotheses still require verification.
 
 \paragraph{Reusing an observed response.}
-\code{NewtonAdaptivePath.tube} derives the common domain of
+\code{NewtonHierarchicalPath.tube} derives the common domain of
 \cref{subsec:proof-newton-table} from \eqref{eq:newton-map-mass}.
 The lemmas \code{entrance}, \code{gain\_eq} and \code{label}
 account for squaring an uncertain entrance and moving an
-ordinate to a fixed label. In \code{NewtonAdaptivePrecision},
+ordinate to a fixed label. In \code{NewtonHierarchicalPrecision},
 \code{difference} bounds a skipped interior by the propagated
 variation, and \code{extend} obtains its absolute upper magnitude
 from a previously checked path. \code{envelope\_ge} replaces
@@ -1270,7 +1270,7 @@ the uncertain label.
 
 The three weights in \eqref{eq:newton-part-weights} let the
 solver use accurate values even when the curvature is uncertain.
-In \code{NewtonAdaptivePath}, \code{JetPart.bounds},
+In \code{NewtonHierarchicalPath}, \code{JetPart.bounds},
 \code{JetPart.observed} and \code{JetPart.product} prove
 domination by the full weight, coverage by the corresponding
 input radii and submultiplicativity for each prefix of the triple.
@@ -1281,14 +1281,14 @@ to those prefixes. For \(r>0\), \code{part\_components}
 recovers radii for the value and the two true derivatives
 using \(1,1/r,2/r^2\).
 
-\code{NewtonAdaptiveTable.Triangular.solve} bounds the three
+\code{NewtonHierarchicalTable.Triangular.solve} bounds the three
 scalar divisions of a triple quotient. Only the constant
 denominator needs a positive lower bound. The terms containing
 the computed value or slope enter later residuals. Given an
 accepted diagonal, \code{Diagonal.distinct} proves that all
 constant nodes are distinct. With valid ordinate bounds,
 \code{Diagonal.correct} encloses the Newton interpolation value.
-For the analytic remainder, \code{NewtonAdaptivePath.part\_remainder}
+For the analytic remainder, \code{NewtonHierarchicalPath.part\_remainder}
 applies synthetic division once per node. The quotient still
 pays the full mass and uses \(R-W_r(x_i)\ge R/2\). Each
 numerator uses just the needed prefix, giving
@@ -1361,7 +1361,7 @@ contributes no endpoint to that proof.
 \paragraph{The actual stored displacement.}
 Let \(N,H\) denote the numerator and divisor of the selected
 correction in \cref{subsec:newton-return-acceptance}.
-The theorem \code{NewtonAdaptiveCorrection.divisor} obtains
+The theorem \code{NewtonHierarchicalCorrection.\allowbreak divisor} obtains
 a positive lower bound by retaining half a nonzero component's
 leading power when the uncertainty fits in the other half.
 The Halley gate yields the explicit margin
@@ -1373,7 +1373,7 @@ For a stored trial quotient \(v\) and an exact endpoint \(J\),
 the solver needs an upper bound on
 \(|N(J)-H(J)v|\) and a lower bound on \(|H(J)|\).
 The theorems \code{top\_ok}, \code{bottom\_ok} and \code{update}
-in \code{NewtonAdaptiveSolver} give one explicit sufficient
+in \code{NewtonHierarchicalSolver} give one explicit sufficient
 check. With bounds \(\Delta_N,\Delta_H\) obtained from the
 three component radii at the computed endpoint \(x\), use
 \[
@@ -1395,7 +1395,7 @@ Taylor and root hypotheses of \cref{subsec:proof-newton-solve}.
 
 \paragraph{What a successful scan guarantees.}
 The final scan uses the computed squared magnitudes at the
-stored parameter \(y\). In \code{NewtonAdaptivePublication},
+stored parameter \(y\). In \code{NewtonHierarchicalPublication},
 the theorem \code{divisors} proves that enumerating both factors
 for \(j\le p/j\) covers exactly the positive divisors. Theorems \code{Scan.same} and \code{Scan.coverage}
 handle a fresh or resumed ordinary scan. A positive restart
@@ -1423,7 +1423,7 @@ worker reads the same old state, writes its own slot and finishes
 before consumption. It also requires identical scalar rounding
 and value-preserving copies of the represented results on the
 two paths. It makes no equality claim between CPU and GPU results.
-In \code{NewtonAdaptiveValidation}, \code{omit\_curvature}
+In \code{NewtonHierarchicalValidation}, \code{omit\_curvature}
 proves that the value and slope are unchanged over an arbitrary
 number of serial steps if curvature is replaced by zero.
 \code{same\_scan} transfers this equality to each divisor test
@@ -1433,9 +1433,9 @@ when the readout depends only on the first two components.
 test, nonzero final slope, \eqref{eq:newton-guard} on the
 represented squared magnitudes and rejection of the small-return
 predicate at every proper divisor. For solves ending in a scan,
-\code{NewtonAdaptiveSolver.end\_to\_end} connects these facts
+\code{NewtonHierarchicalSolver.end\_to\_end} connects these facts
 at the \emph{last} stored parameter with the displacement bounds
-for all retained adaptive corrections. An ordinary correction
+for all retained hierarchical corrections. An ordinary correction
 requires a new scan too. No estimate from a discarded trial,
 or from a successful test at a different coordinate, can supply
 the last comparison. The theorem allows any ordinary engine
@@ -1472,7 +1472,7 @@ length is fixed. The notation \(t,b,r,R,M_j\) is that of
 
 \paragraph{Which polynomial does a worker compute?}
 Let \(X\) be an indeterminate over the ring of triples.
-In \code{NewtonAdaptivePieces}, agreement through
+In \code{NewtonHierarchicalPieces}, agreement through
 degree \(d\) means divisibility of the difference by \(X^{d+1}\).
 Supplying \(Xt\) and \(Xb\) records the total input degree.
 In particular, substituting a series divisible by \(X\) into
@@ -1493,15 +1493,15 @@ The host and device can evaluate the substitution one entrance
 power at a time. Each remaining outer multiplication raises
 the degree by at least one. Consequently a stage with \(i\)
 outer multiplications left needs only degrees through \(d-i\).
-In \code{NewtonAdaptiveFitExecution}, \code{Stages.valid} and
+In \code{NewtonHierarchicalFitExecution}, \code{Stages.valid} and
 \code{horner\_join} prove this shrinking Horner rule.
-\code{protected\_join} in \code{NewtonAdaptiveReduction}
+\code{protected\_join} in \code{NewtonHierarchicalReduction}
 requires each requested boundary to lie outside the open
 merged interval. Induction preserves an ordered map at every
 snapshot, regardless of how the other pieces are paired.
 
 \paragraph{Scalar history and deferred intervals.}
-\code{NewtonAdaptiveReplay.anchor} pays for the incoming disk
+\code{NewtonHierarchicalReplay.anchor} pays for the incoming disk
 of a retained sample and its copy onto the chosen grid.
 \code{replay} bounds each subsequent scalar update with the
 local rounding error and a separate parameter error. With
@@ -1521,7 +1521,7 @@ bound. Theorem \code{Journal.envelope} proves coverage of
 every row through the last record even when a source itself
 came from a jump. \code{Journal.domain} allows a later shift
 only after the weighted domain tests. Theorem \code{translated}
-in \code{NewtonAdaptiveFitExecution} combines this evidence with
+in \code{NewtonHierarchicalFitExecution} combines this evidence with
 a trained polynomial, a bound on evaluation and the charged tail.
 It advances an engine trace by \(m\) logical indices and adds
 \(m\) skips without recording an ordinary hardware step.
@@ -1530,7 +1530,7 @@ It advances an engine trace by \(m\) logical indices and adds
 \label{par:proof-newton-stream}
 The objective of \cref{par:newton-fit-stream} is to release
 reconstructed rows as soon as their packed inputs are complete.
-Theorems \code{NewtonAdaptiveReplay.\allowbreak suffix} and \code{cut\_saved}
+Theorems \code{NewtonHierarchicalReplay.\allowbreak suffix} and \code{cut\_saved}
 propagate a valid disk from any saved row. In a gap of \(g>0\)
 updates with stride \(a>0\), \code{cut\_index} identifies the
 saved row \(a\lfloor i/a\rfloor\) for an offset \(i\le g\).
@@ -1587,7 +1587,7 @@ between significant digits and terms per column.
 
 At degree \(k\le7\), the term \(t^i b^{k-i}\) admits
 \((i+1)(k-i+1)-2\le18\) ordered nonlinear products.
-Module \code{NewtonAdaptiveDevice} checks this count, the triangular
+Module \code{NewtonHierarchicalDevice} checks this count, the triangular
 addresses and selection of a representative of each symmetric
 pair. Doubling a cross product charges both orders. The doubled
 linear term costs four signed real products per component.
@@ -1624,7 +1624,7 @@ back by the host.
 \paragraph{Error through a training row and a join.}
 The import of a scalar disk, truncation to device digits and
 last-column clipping are separate charges. In
-\code{NewtonAdaptiveMajorant}, a paid diagonal bounds a sum
+\code{NewtonHierarchicalMajorant}, a paid diagonal bounds a sum
 of absolute coefficient values. If \(P\) is the stored
 polynomial and \(E\) bounds coefficient errors, the error in
 its square is bounded coefficientwise by the convolution of
@@ -1650,11 +1650,11 @@ discarded tail still require the tests at the jump and correction.
 \paragraph{MPIR rounding on a homogeneous diagonal.}
 \label{par:proof-newton-host-fit}
 The host processes the coefficients in decreasing order of
-total degree (\code{FeatureFinderAdaptive\allowbreak Polynomial.cpp}). Each output
+total degree (\code{FeatureFinderHierarchical\allowbreak Polynomial.cpp}). Each output
 therefore uses the preceding row even though the update
 overwrites its inputs. A single charge per degree is safe
 only if it pays for every operation in every occupied slot.
-The module \code{NewtonAdaptiveHostFit} derives that charge.
+The module \code{NewtonHierarchicalHostFit} derives that charge.
 
 Let \(w\ge64\) be the number of destination bits in
 \eqref{eq:newton-diagonal-grid} and put \(\epsilon=2^{-w}\).
@@ -1713,14 +1713,14 @@ or move can affect either endpoint of that interval. The proof
 assumes that the host supplies these intervals and reads the
 corresponding immutable digit and error arrays correctly.
 On a host batch, \code{Received.prefix}, \code{Received.drain}
-and \code{Received.failed} in \code{NewtonAdaptiveReplay}
+and \code{Received.failed} in \code{NewtonHierarchicalReplay}
 establish sequential consumption of published prefixes,
 including an unfinished suffix and a rejected row. The proofs
 assume release and acquire visibility, a completed worker join,
 legal residency and CUDA synchronization. They do not model the
 runtime scheduler or guarantee deadlock freedom of compiled code.
 
-\code{NewtonAdaptiveRounds.transport} verifies each intermediate
+\code{NewtonHierarchicalRounds.transport} verifies each intermediate
 range of the native binary64 error update. The model assumes
 a positive argument in \([2^{-1022},2^{1022}]\) rounds outward
 to at most twice that argument. Inputs for the represented
@@ -1773,7 +1773,7 @@ and summing both component errors gives
 \]
 by \code{host\_slope}. Here \(Z,D\) are the incoming stored
 values. The propagation of their existing errors is separate
-in \eqref{eq:newton-adaptive-errors}.
+in \eqref{eq:newton-hierarchical-errors}.
 
 Theorem \code{host\_scale} checks the powers of two used in
 \eqref{eq:newton-host-slope-scale}. The inequalities
@@ -1795,7 +1795,7 @@ still hide a shorter return. The question for
 \(c\) proves the relevant inequalities at the rounded point
 \(y\), even if some of its earlier rows were never calculated
 individually. The following results are in
-\code{NewtonAdaptiveValidation}. They concern the critical
+\code{NewtonHierarchicalValidation}. They concern the critical
 orbit at the represented complex parameters.
 
 \paragraph{Coverage before the last index.}
@@ -1961,7 +1961,7 @@ original search disk.
 \label{subsec:proof-variable-newton}
 
 A step can pass the displacement test in
-\cref{subsec:proof-newton-adaptive} and still gain only a fixed
+\cref{subsec:proof-newton-hierarchical} and still gain only a fixed
 number of bits. A different question is which errors permit the
 number of accurate bits to double. The modules under
 \code{FractalSharkProofs.\allowbreak VariablePrecision} answer
@@ -2065,7 +2065,7 @@ allows the defect since
 For every \(K\ge0\) and every neighborhood of zero,
 \code{Newton.allowance\_not\_quadratic} supplies such an
 \(x\) with \(y>Kx^2\), even with zero absolute floor.
-For each dyadic \(x=2^{-n}\), \code{NewtonAdaptiveRatesChecks}
+For each dyadic \(x=2^{-n}\), \code{NewtonHierarchicalRatesChecks}
 also constructs a period-one path and a \code{Delivered}
 witness with the same error fraction. The example tests the
 allowance without predicting how the native division rounds.
@@ -2088,7 +2088,7 @@ guarantee from the defect measured on one run.
 \subsection{Allocating bits to Newton and Halley corrections}
 \label{subsec:proof-variable-budget}
 
-The independent disks of \cref{subsec:proof-newton-adaptive}
+The independent disks of \cref{subsec:proof-newton-hierarchical}
 allow a different error target for each derivative. To see how
 many bits each disk needs, the Halley estimate first has to
 preserve the cancellation in \cref{subsec:proof-newton-solve}.
@@ -2183,10 +2183,10 @@ tend to infinity. Neither theorem identifies a certified radius
 with the actual current error. The criterion for the actual
 quadratic inequality is in \cref{subsec:proof-variable-newton}.
 
-\paragraph{Applying the tests to the adaptive solver.}
-The module \code{NewtonAdaptiveRates} uses \code{Path.sound}
+\paragraph{Tests for hierarchical refinement.}
+The module \code{NewtonHierarchicalRates} uses \code{Path.sound}
 and the \code{Delivered} witness from
-\cref{subsec:proof-newton-adaptive}. For \(f(x)=z_p(x)\),
+\cref{subsec:proof-newton-hierarchical}. For \(f(x)=z_p(x)\),
 the hypothesis \code{Tail} of \eqref{eq:newton-hybrid-tail}
 must cover the root displacement. Its recurrence gives
 \(|P_{\rm exact}(u)|\le B_p|u|^3\). Theorems
@@ -2206,7 +2206,7 @@ residual to \(J\), and charge the three radii individually to
 \(A,B,C\). Adding the full box cost again would count uncertainty
 twice.
 
-In \code{NewtonAdaptiveRatesChecks}, \(p=2\),
+In \code{NewtonHierarchicalRatesChecks}, \(p=2\),
 \(x=-1025/1024\), \(\alpha=-1\), \(\rho=1/4\) and \(n=8\).
 Two direct steps give exact value and slope, and a conversion
 replaces the curvature \(2\) by \(511/256\) with radius \(1/256\).
@@ -2214,7 +2214,7 @@ The observed slope has magnitude \(513/512\). With lower
 bound \(1/2\), the Halley screen passes since
 \((1025/1048576)\cdot2<(1/2)^2/64\).
 Both trial lengths exceed twice the lower power \(2^{-12}\).
-For each method \code{NewtonAdaptiveSolver.checked} uses a
+For each method \code{NewtonHierarchicalSolver.checked} uses a
 nonzero solve residual with total cost strictly below
 \(2^{-12}/2^{16}\). The Newton example stores \(-1-2^{-20}\) and
 certifies \(t=16\). The Halley example starts at the same
@@ -2224,12 +2224,12 @@ The native \code{FeatureFinderCorrector} uses local curvature
 to forecast a goal and tests the delivered displacement.
 The scale tests \eqref{eq:vp-newton-scale} and
 \eqref{eq:vp-halley-scale} are additional hypotheses.
-In \code{FeatureFinder\allowbreak Adaptive\allowbreak Trajectory.cpp},
+In \code{FeatureFinder\allowbreak Hierarchical\allowbreak Trajectory.cpp},
 the CPU and device paths use different curvature formats.
 The accumulated radius determines the available \(k\) in
 \eqref{eq:vp-curvature}. Format width alone cannot supply it.
 The fallback and publication conditions remain those of
-\cref{subsec:proof-newton-adaptive}.
+\cref{subsec:proof-newton-hierarchical}.
 
 \subsection{When curvature error limits Halley convergence}
 \label{subsec:proof-variable-curvature}
@@ -2364,14 +2364,14 @@ A controlled comparison should keep the requested engine through
 an interrupted pass, a rejected jump and the final validation. The
 engine still evaluates variable-width states. The model therefore
 separates the selection for an ordinary span from the numerical
-evidence for its updates (\cref{subsec:newton-adaptive-width}).
+evidence for its updates (\cref{subsec:newton-hierarchical-width}).
 
 \paragraph{Engine selection and checkpoint identity.}
-The module \code{AdaptiveEngines} shares the selection type of
-\cref{subsec:proof-adaptive-engines}. \code{NewtonStage.no\_mt2}
+The module \code{HierarchicalEngines} shares the selection type of
+\cref{subsec:proof-hierarchical-engines}. \code{NewtonStage.no\_mt2}
 excludes the reference-only MT2 choice for automatic and pinned
 Newton requests. Newton still has four engines, with the CPU
-team performing the seven products of \cref{subsec:proof-newton-adaptive}.
+team performing the seven products of \cref{subsec:proof-newton-hierarchical}.
 For fixed stage inputs, \code{auto\_difference} proves that the
 extra team rule can only replace a serial CPU choice by the team,
 and only with at least eight logical processors, 4,096 bits and
@@ -2390,7 +2390,7 @@ proof assumes the caller maps those slots to the indicated files
 and checks the candidate and saved state.
 
 \paragraph{From one step to an accepted parameter.}
-In \code{NewtonAdaptiveOptions}, a \code{Receipt} links a stage to
+In \code{NewtonHierarchicalOptions}, a \code{Receipt} links a stage to
 the returned engine and the solve's target precision.
 \code{Local.holds} converts each of the four implementations
 into an error bound for \eqref{eq:newton-jet-step}. The CPU case
@@ -2419,15 +2419,15 @@ for a CPU team and retaining the actual GPU grids. The specialized
 \code{Guarded.pinned} fixes the same engine at every row.
 
 On the scan route, \code{Solve.erase} supplies the solver proof of
-\cref{subsec:proof-newton-adaptive} with an error-checked path for
-each accepted mapped correction. \code{NewtonAdaptiveOptions.end\_to\_end}
+\cref{subsec:proof-newton-hierarchical} with an error-checked path for
+each accepted mapped correction. \code{NewtonHierarchicalOptions.\allowbreak end\_to\_end}
 establishes the radius and divisor checks, the displacement
 bounds of retained mapped corrections, the matching checkpoint
 slot and full guarded width on the successful scan.
 
 The solver can also use the final traversal to justify publication
 (\cref{subsec:proof-newton-bounded}). In the
-\code{NewtonAdaptiveValidation.\allowbreak Bounded} model, the
+\code{NewtonHierarchicalValidation.\allowbreak Bounded} model, the
 last pass must begin at index zero at the current parameter.
 It must cover the earlier indices and supply the linear residual
 at the actual stored point. The theorem \code{Bounded.sound}
@@ -2435,7 +2435,7 @@ allows a zero displacement or charges the final correction against
 the correction budget. Discarded attempts still contribute
 engine selections, even if they supply no numerical evidence.
 \code{Finished} permits either route. The combined theorem
-\code{NewtonAdaptiveValidation.end\_to\_end} and the specializations
+\code{NewtonHierarchicalValidation.end\_to\_end} and the specializations
 \code{auto}, \code{st}, \code{mt}, \code{direct} and \code{ntt}
 give the measured radius test, reliable reported displacements,
 at most 32 corrections and 198 controller transitions, and the
@@ -2451,13 +2451,13 @@ They establish neither convergence nor identical rounding across
 different choices.
 
 \subsection{How much precision must survive a jump?}
-\label{subsec:proof-newton-adaptive-precision}
+\label{subsec:proof-newton-hierarchical-precision}
 
 The two questions at a block boundary differ. The first asks
 how many bits the block delivers. The second asks how much
 subsequent arithmetic can amplify its error. The example in
 \cref{subsec:proof-newton-jump} shows why a test at the block
-exit alone can be misleading. \code{NewtonAdaptivePrecision}
+exit alone can be misleading. \code{NewtonHierarchicalPrecision}
 supplies sufficient conditions for both questions.
 
 \paragraph{Degree and accuracy at the exit.}
@@ -2478,7 +2478,7 @@ roundoff.
 \paragraph{Propagation through the remaining steps.}
 A precise way to account for the future effect of an error
 is to propagate a weight on each component backward. For
-an ordinary step in \eqref{eq:newton-adaptive-errors}, let
+an ordinary step in \eqref{eq:newton-hierarchical-errors}, let
 \(e\) be the incoming vector of radii and \(\delta\) the vector
 of local allowances. Define
 \[
@@ -2521,7 +2521,7 @@ Suppose a channel has local error at most \(2^{a-w}\) at
 width \(w\) bits and its downstream weight is at most \(2^g\).
 Theorem \code{sufficient\_width} bounds the weighted contribution
 by \(2^{-b-k}\) whenever \(w\ge b+k+g+a\). For the native
-allowances of \cref{subsec:newton-adaptive-width}, put
+allowances of \cref{subsec:newton-hierarchical-width}, put
 \[
  G_w=v_z+(1+A_D)v_D,\qquad
  G_Q=(A_z A_Q+A_D^2)v_Q .
@@ -2582,7 +2582,7 @@ radius \(r>0\), a scalar remainder \(E\) contributes
 \[
   E\,T,\qquad T=v_z+v_D/r+2v_Q/r^2 .
 \]
-Theorem \code{split\_price} in \code{NewtonAdaptivePrecision}
+Theorem \code{split\_price} in \code{NewtonHierarchicalPrecision}
 checks the conversion. When the outgoing curvature weight
 is zero, \code{no\_curvature} gives zero incoming curvature
 weight through an ordinary update. This property explains why
@@ -2628,7 +2628,7 @@ requires its own evidence. The forecast is a sufficient test,
 not a claim that the implementation predicts every later visit.
 
 \paragraph{Limits of the scheduling estimates.}
-In \code{NewtonAdaptiveReplay}, \code{first\_bid} gives the
+In \code{NewtonHierarchicalReplay}, \code{first\_bid} gives the
 power-of-two estimate for a quadratic correction error assuming
 bounds on the starting step and curvature ratio. The initial
 search supplies estimates only. \code{firstGoal\_bounds},
@@ -2697,13 +2697,13 @@ the width floor and the condition for moving to a smaller NTT
 grid. None of these decisions authorizes a jump or publication.
 
 \subsection{Retained work, retries and the cost of training}
-\label{subsec:proof-newton-adaptive-work}
+\label{subsec:proof-newton-hierarchical-work}
 
 The general comparison in \cref{subsec:proof-newton-work}
 concerns a family of workloads. The implementation also needs
 a finite accounting rule for one search, including the work
 discarded by retries. The following results are in
-\code{NewtonAdaptiveWork}.
+\code{NewtonHierarchicalWork}.
 
 \paragraph{Progress at a fixed coordinate.}
 Give the initial mapped pass rank six, a rollback with a fresh
@@ -2779,7 +2779,7 @@ lengths \(1{,}058\) and \(1{,}901\) in slots 20 and 21.
 Both lengths can therefore coexist. Their usefulness depends
 on the orbit and available precision.
 
-The validation summary of \cref{subsec:proof-newton-adaptive}
+The validation summary of \cref{subsec:proof-newton-hierarchical}
 can be deferred until a jump needs it. With a single replay of
 the \(m-1\) immutable interior brackets for each such length,
 \code{Packed.replay} bounds the additional reads by \(9p/4\)
@@ -2882,7 +2882,7 @@ give load bounds for greedy assignment to a least-loaded
 worker. That comparison applies to the indicated schedule
 and does not assert balanced execution of the device grid.
 
-The examples in \code{NewtonAdaptiveChecks} replay the integer
+The examples in \code{NewtonHierarchicalChecks} replay the integer
 work totals of the native View~5, 15, 28 and 31 regressions and
 the \(35{,}452\)-step prefix of View~32. The cases distinguish
 clicks from controlled centers and include both terminal checks. They check a restart

@@ -11,7 +11,7 @@
 #include "Environment.h"
 #include "Exceptions.h"
 #include "FeatureFinder/FeatureFinder.h"
-#include "FeatureFinder/FeatureFinderAdaptive.h"
+#include "FeatureFinder/FeatureFinderHierarchical.h"
 #include "FeatureFinder/FeatureSummary.h"
 #include "FeatureFinder/RefOrbitEndpointEvaluator.h"
 #include "FloatComplex.h"
@@ -58,16 +58,16 @@ FeatureFinderBackendName(FeatureFinderBackend choice)
             return "GPU Direct";
         case FeatureFinderBackend::GpuNtt:
             return "GPU NTT";
-        case FeatureFinderBackend::AdaptiveReturnMap:
-            return "Auto - Adaptive (Experimental)";
-        case FeatureFinderBackend::AdaptiveCpuST:
-            return "CPU ST - Adaptive";
-        case FeatureFinderBackend::AdaptiveCpuMT:
-            return "CPU MT - Adaptive";
-        case FeatureFinderBackend::AdaptiveGpuDirect:
-            return "GPU Direct - Adaptive";
-        case FeatureFinderBackend::AdaptiveGpuNtt:
-            return "GPU NTT - Adaptive";
+        case FeatureFinderBackend::HierarchicalReturnMap:
+            return "Auto - Hierarchical (Experimental)";
+        case FeatureFinderBackend::HierarchicalCpuST:
+            return "CPU ST - Hierarchical";
+        case FeatureFinderBackend::HierarchicalCpuMT:
+            return "CPU MT - Hierarchical";
+        case FeatureFinderBackend::HierarchicalGpuDirect:
+            return "GPU Direct - Hierarchical";
+        case FeatureFinderBackend::HierarchicalGpuNtt:
+            return "GPU NTT - Hierarchical";
     }
     throw FractalSharkSeriousException("Unknown Newton backend");
 }
@@ -2490,18 +2490,19 @@ FeatureFinder<IterType, T, PExtras>::RefinePeriodicPoint_HighPrecision(
     if (!cand)
         return false;
 
-    // Adaptive owns Phase B, including its checkpoint and publication
-    // check. A previous ordinary result has no adaptive validation scan.
-    if (IsAdaptiveFeatureFinderBackend(backend)) {
+    // Hierarchical owns Phase B, including its checkpoint and publication
+    // check. A previous ordinary result has no hierarchical validation scan.
+    if (IsHierarchicalFeatureFinderBackend(backend)) {
         if (cand->period > std::numeric_limits<IterType>::max())
             return false;
-        FeatureFinderAdaptive solver(m_RefinementWorkers ? *m_RefinementWorkers : m_StandaloneWorkers,
-                                     backend,
-                                     gpuAvailable,
-                                     checkpointSavePolicy);
-        return solver.RefineAdaptiveCandidate(feature);
+        FeatureFinderHierarchical solver(
+            m_RefinementWorkers ? *m_RefinementWorkers : m_StandaloneWorkers,
+            backend,
+            gpuAvailable,
+            checkpointSavePolicy);
+        return solver.RefineHierarchicalCandidate(feature);
     }
-    if (feature.IsRefined() && !feature.IsAdaptive())
+    if (feature.IsRefined() && !feature.IsHierarchical())
         return true;
 
     HighPrecision cXHp = cand->cX_hp;

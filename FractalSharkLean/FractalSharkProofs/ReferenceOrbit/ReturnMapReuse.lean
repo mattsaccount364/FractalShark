@@ -20,7 +20,7 @@ blocks may use different observations and a different number of nodes. -/
 namespace FractalSharkProofs.ReferenceOrbit.ReturnMapReuse
 noncomputable section
 
-open AdaptiveReturnMap InterpolatedReturnMap ReturnMapGeometry ReturnMapChain
+open HierarchicalReturnMap InterpolatedReturnMap ReturnMapGeometry ReturnMapChain
 open scoped Classical
 
 /-- A = sensitivity to t, U = maximum magnitude of the stored input,

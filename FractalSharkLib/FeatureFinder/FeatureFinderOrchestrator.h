@@ -75,10 +75,10 @@ public:
         return m_LastExecution;
     }
 
-    std::optional<FeatureFinderAdaptiveStats>
-    GetLastFeatureFinderAdaptiveStats() const
+    std::optional<FeatureFinderHierarchicalStats>
+    GetLastFeatureFinderHierarchicalStats() const
     {
-        return m_LastAdaptiveFeatureFinder;
+        return m_LastHierarchicalFeatureFinder;
     }
 
 private:
@@ -101,7 +101,7 @@ private:
     std::vector<std::unique_ptr<FeatureSummary>> m_FeatureSummaries;
     FeatureFinderBackend m_FeatureFinderBackend = FeatureFinderBackend::Auto;
     FeatureFinderExecution m_LastExecution{};
-    std::optional<FeatureFinderAdaptiveStats> m_LastAdaptiveFeatureFinder;
+    std::optional<FeatureFinderHierarchicalStats> m_LastHierarchicalFeatureFinder;
 };
 
 } // namespace FractalShark

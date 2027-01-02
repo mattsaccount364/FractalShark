@@ -187,7 +187,7 @@ TEST(MovieExport_CapturesViewAndPalette)
     ASSERT_NE(FractalShark::CaptureMovieConfiguration(fractal).Ini, configuration.Ini);
 }
 
-TEST(AdaptiveReturnMap_MovieAndBatchPolicy)
+TEST(HierarchicalReturnMap_MovieAndBatchPolicy)
 {
     MPIRPrecision restorePrecision{HighPrecision::defaultPrecisionInBits()};
     MovieTestDirectory directory;
@@ -196,27 +196,27 @@ TEST(AdaptiveReturnMap_MovieAndBatchPolicy)
         .EnqueueMutation("export restart opt-out",
                          [](Fractal &current) {
                              current.View(5, false);
-                             current.SetPerturbationAlg(RefOrbitBackend::AdaptiveCpuMT3);
+                             current.SetPerturbationAlg(RefOrbitBackend::HierarchicalCpuMT3);
                              current.SetReferencePrecisionOverride(1024);
-                             current.SetAdaptiveGuard({RefOrbitGuardMode::Custom, 65});
-                             current.SetFailOnAdaptiveRestart(false);
+                             current.SetHierarchicalGuard({RefOrbitGuardMode::Custom, 65});
+                             current.SetFailOnHierarchicalRestart(false);
                          })
         .Wait();
     const auto output =
-        BuildMovieCommandExport(directory.Path / "adaptive.ini", "cli", MovieCommandShell::Posix);
+        BuildMovieCommandExport(directory.Path / "hierarchical.ini", "cli", MovieCommandShell::Posix);
     SaveMovieConfiguration(output, CaptureMovieConfiguration(fractal));
     auto config = Cli::MovieConfig::Load(output.ConfigurationPath);
     const auto request = Cli::BuildMovieSettings(config, UINT64_MAX).Request;
-    ASSERT_TRUE(request.AllowAdaptiveRestart);
+    ASSERT_TRUE(request.AllowHierarchicalRestart);
     ASSERT_EQ(request.ReferencePrecision, 1024u);
-    ASSERT_EQ(request.AdaptiveGuard.Bits, 65u);
-    ASSERT_TRUE(request.AdaptiveGuard.Mode == RefOrbitGuardMode::Custom);
+    ASSERT_EQ(request.HierarchicalGuard.Bits, 65u);
+    ASSERT_TRUE(request.HierarchicalGuard.Mode == RefOrbitGuardMode::Custom);
     config.Values["adaptive-guard-bits"] = "-1";
     ASSERT_THROWS(Cli::BuildMovieSettings(config, UINT64_MAX), FractalSharkSeriousException);
     config.Values["adaptive-guard-bits"] = "auto";
     config.Values["reference-precision"] = "0";
     ASSERT_EQ(Cli::BuildMovieSettings(config, UINT64_MAX).Request.ReferencePrecision, 0u);
-    ASSERT_TRUE(request.Perturbation == RefOrbitBackend::AdaptiveCpuMT3);
+    ASSERT_TRUE(request.Perturbation == RefOrbitBackend::HierarchicalCpuMT3);
     config.Values["allow-adaptive-restart"] = "ignore";
     ASSERT_THROWS(Cli::BuildMovieSettings(config, UINT64_MAX), FractalSharkSeriousException);
 
@@ -232,8 +232,9 @@ TEST(AdaptiveReturnMap_MovieAndBatchPolicy)
     std::string error;
     ASSERT_TRUE(Cli::LoadBatchFile(file, batch, error));
     ASSERT_EQ(batch.Images.size(), 3u);
-    const RefOrbitBackend expected[] = {
-        RefOrbitBackend::AdaptiveReturnMap, RefOrbitBackend::AdaptiveCpuMT2, RefOrbitBackend::Auto};
+    const RefOrbitBackend expected[] = {RefOrbitBackend::HierarchicalReturnMap,
+                                        RefOrbitBackend::HierarchicalCpuMT2,
+                                        RefOrbitBackend::Auto};
     for (size_t i = 0; i < batch.Images.size(); ++i) {
         ASSERT_TRUE(batch.Images[i].Error.empty());
         Cli::CliArgs args;
@@ -242,9 +243,9 @@ TEST(AdaptiveReturnMap_MovieAndBatchPolicy)
         ASSERT_TRUE(Cli::ValidateRenderArgs(args, error, false));
         RenderRequest image;
         ASSERT_EQ(Cli::BuildRenderRequest(args, image, error, 16, 16, UINT64_MAX), 0);
-        ASSERT_EQ(image.AllowAdaptiveRestart, i == 1);
+        ASSERT_EQ(image.AllowHierarchicalRestart, i == 1);
         ASSERT_EQ(image.ReferencePrecision, i == 1 ? 1024u : 0u);
-        ASSERT_TRUE(image.AdaptiveGuard.Mode ==
+        ASSERT_TRUE(image.HierarchicalGuard.Mode ==
                     (i == 1 ? RefOrbitGuardMode::Off : RefOrbitGuardMode::Auto));
         ASSERT_TRUE(image.Perturbation == expected[i]);
     }

@@ -9,7 +9,7 @@ import Mathlib.Tactic.NormNum
 import Mathlib.Tactic.Positivity
 import Mathlib.Tactic.Ring
 
-/-! # End-to-end composition for adaptive interpolation
+/-! # End-to-end composition for hierarchical interpolation
 
 The scheduler can interleave ordinary work, transfers and jumps of unrelated
 lengths. The state that flows between them is a high-precision center and
@@ -21,7 +21,7 @@ rows and can stop inside a jump. A replay must not overwrite an earlier row. -/
 namespace FractalSharkProofs.ReferenceOrbit.ReturnMapChain
 noncomputable section
 
-open AdaptiveReturnMap InterpolatedReturnMap ReturnMapGeometry
+open HierarchicalReturnMap InterpolatedReturnMap ReturnMapGeometry
 open scoped Classical
 
 structure Point where
@@ -311,7 +311,7 @@ theorem Walk.strict_saving {extra gpu : ℕ}
 
 open HybridReturnMap
 
-/-- An actual adaptive driver run, not a freely selected set of indices.
+/-- An actual hierarchical driver run, not a freely selected set of indices.
 A completed mathematical jump may contain the final logical probe. Only
 the prefix through that probe reaches the storage fold. On cancellation
 even that private fold is discarded. -/
